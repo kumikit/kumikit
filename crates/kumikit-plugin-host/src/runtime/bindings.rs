@@ -219,3 +219,25 @@ pub mod usage_reader {
         },
     });
 }
+
+/// `kumikit:host/extras@0.3.0`: plugin topics, workspace files and confirmations outside
+/// a turn (ADR 0040), linked for every plugin world.
+#[allow(missing_docs, clippy::all)]
+pub mod host_v3 {
+    wasmtime::component::bindgen!({
+        path: [
+            "../../wit/kumikit-host@0.2.0",
+            "../../wit/kumikit-host@0.3.0",
+        ],
+        world: "kumikit:host/extras@0.3.0",
+        imports: {
+            "kumikit:host/files@0.3.0.[method]watcher.subscribe": async | trappable,
+            default: async,
+        },
+        with: {
+            "kumikit:host/types@0.2.0": super::base::kumikit::host::types,
+            "kumikit:host/files@0.3.0.watcher": crate::runtime::files::WatchRes,
+            "wasi:io/poll": wasmtime_wasi::p2::bindings::io::poll,
+        },
+    });
+}

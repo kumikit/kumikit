@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
@@ -139,6 +139,28 @@ fn cancelled() -> Error {
     err(ErrorCode::Cancelled, "the turn was cancelled")
 }
 
+/// A confirmation prompt sent by a plugin during a client-initiated method or command
+/// (`kumikit:host/confirm`, ADR 0040).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmPrompt {
+    /// The plugin asking.
+    pub plugin: String,
+    /// Short summary of the action.
+    pub summary: String,
+    /// Optional longer detail.
+    pub detail: Option<String>,
+}
+
+/// Routes a confirmation prompt to the calling client connection and waits for an answer.
+/// Returns `None` when no client is attached or the connection closes before answering.
+pub trait Confirmer: Send + Sync + std::fmt::Debug {
+    /// Asks the user to confirm `prompt`.
+    fn confirm(
+        &self,
+        prompt: ConfirmPrompt,
+    ) -> Pin<Box<dyn Future<Output = Option<bool>> + Send + '_>>;
+}
+
 /// Who an instance is and what it may do.
 #[derive(Debug, Clone)]
 pub struct Identity {
@@ -150,6 +172,8 @@ pub struct Identity {
     pub grants: Grants,
     /// Workspace roots the instance acts for (a session's workspace, or none).
     pub workspaces: Vec<PathBuf>,
+    /// Topics declared in this plugin's manifest (`name -> scope`).
+    pub topics: HashMap<String, crate::manifest::Scope>,
 }
 
 /// The data in each instance's store.
@@ -164,13 +188,17 @@ pub struct HostState {
     pub(crate) owner: OwnerId,
     pub(crate) session: Arc<SessionShared>,
     pub(crate) settings_schema: Option<PathBuf>,
-    /// Workspace of the calling thread during a gateway `tool.call`, if any.
+    /// Workspace of the current call (gateway `tool.call` or `workspace`-scoped method/command).
     pub(crate) call_workspace: Option<kumikit_protocol::model::WorkspaceId>,
     /// The calling thread during a gateway `tool.call`, if any. A thread a tool creates
     /// is bound to it (ADR 0034, ADR 0036).
     pub(crate) call_thread: Option<kumikit_protocol::model::ThreadId>,
     /// Model settings reported during the running `list-models`; `None` outside it.
     pub(crate) model_options: Option<ModelOptions>,
+    /// Confirmation handler of the calling connection during `rpc.handle` or `commands.run`.
+    pub(crate) confirmer: Option<Arc<dyn Confirmer>>,
+    /// Count of open plugin-owned resources (file watches, etc.) keeping this instance alive.
+    pub(crate) owned_resources: Arc<AtomicUsize>,
 }
 
 /// Model settings by model id, as reported through `kumikit:models/options`.
@@ -855,5 +883,98 @@ impl super::bindings::usage_report::kumikit::usage::report::Host for HostState {
             .await
             .map(|_| ())
             .map_err(kernel_err)
+    }
+}
+
+// ---- topics & confirm (kumikit:host@0.3.0, ADR 0040) ----
+
+/// Maximum JSON payload for one plugin topic event (1 MiB).
+const MAX_TOPIC_BYTES: usize = 1 << 20;
+
+impl super::bindings::host_v3::kumikit::host0_3_0::topics::Host for HostState {
+    async fn publish(
+        &mut self,
+        name: String,
+        workspace: Option<String>,
+        kind: String,
+        data: String,
+    ) -> Result<(), Error> {
+        let Some(&scope) = self.id.topics.get(&name) else {
+            return Err(err(
+                ErrorCode::InvalidArgument,
+                format!("topic `{name}` is not declared in this plugin's manifest"),
+            ));
+        };
+        if kind.trim().is_empty() {
+            return Err(err(
+                ErrorCode::InvalidArgument,
+                "event kind must not be empty",
+            ));
+        }
+        if data.len() > MAX_TOPIC_BYTES {
+            return Err(err(ErrorCode::Limit, "topic event payload exceeds 1 MiB"));
+        }
+        let parsed: serde_json::Value = serde_json::from_str(&data)
+            .map_err(|e| err(ErrorCode::InvalidArgument, format!("data is not JSON: {e}")))?;
+        let ws = match scope {
+            crate::manifest::Scope::Core => {
+                if workspace.is_some() {
+                    return Err(err(
+                        ErrorCode::InvalidArgument,
+                        format!("topic `{name}` is core-scoped and must not name a workspace"),
+                    ));
+                }
+                None
+            }
+            crate::manifest::Scope::Workspace => {
+                let ws_id = match workspace {
+                    Some(w) => kumikit_protocol::model::WorkspaceId(w),
+                    None => self.call_workspace.clone().ok_or_else(|| {
+                        err(
+                            ErrorCode::InvalidArgument,
+                            format!("topic `{name}` is workspace-scoped and needs a workspace id"),
+                        )
+                    })?,
+                };
+                self.kernel
+                    .workspace_require(&ws_id)
+                    .await
+                    .map_err(kernel_err)?;
+                Some(ws_id)
+            }
+        };
+        self.kernel.publish_plugin_topic(
+            self.id.plugin.clone(),
+            name,
+            ws,
+            kumikit_protocol::PluginTopicEvent::Event(kumikit_protocol::event::PluginEvent {
+                plugin: self.id.plugin.clone(),
+                kind,
+                data: parsed,
+            }),
+        );
+        Ok(())
+    }
+}
+
+impl super::bindings::host_v3::kumikit::host0_3_0::confirm::Host for HostState {
+    async fn ask(&mut self, summary: String, detail: Option<String>) -> Result<bool, Error> {
+        let Some(confirmer) = self.confirmer.clone() else {
+            return Err(err(
+                ErrorCode::Cancelled,
+                "no client is attached to confirm this action",
+            ));
+        };
+        let prompt = ConfirmPrompt {
+            plugin: self.id.plugin.clone(),
+            summary,
+            detail,
+        };
+        confirmer.confirm(prompt).await.ok_or_else(|| {
+            err(
+                ErrorCode::Cancelled,
+                "the client disconnected before confirming",
+            )
+        })
     }
 }

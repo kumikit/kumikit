@@ -22,6 +22,12 @@ pub const CLIENT_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_TEST_CLIENT");
 /// The client test plugin's manifest.
 pub const CLIENT_MANIFEST: &str = include_str!("../../client/plugin.toml");
 
+/// A plugin that exercises `kumikit:host@0.3.0` (`files`, `topics`, `confirm`; ADR 0040).
+pub const FILES_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_TEST_FILES");
+
+/// The files test plugin's manifest.
+pub const FILES_MANIFEST: &str = include_str!("../../files/plugin.toml");
+
 /// Tools for the gateway (`test-plugins/tool`): `echo`, `cwd` (read) and `touch` (write).
 pub const TOOL_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_TEST_TOOL");
 

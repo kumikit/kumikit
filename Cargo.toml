@@ -25,6 +25,7 @@ members = [
   "test-plugins/probe",
   "test-plugins/limits",
   "test-plugins/client",
+  "test-plugins/files",
   "test-plugins/tool",
   "test-plugins/kumikit-test-plugins",
   "test-plugins/web-relay",

@@ -137,6 +137,37 @@ async fn sample(with_plugins: bool) -> Sample {
     }
 }
 
+/// Phase 6 (M10, ADR 0040): a plugin installed offline, activated with one open file
+/// watch that stays resident and idle.
+async fn sample_idle_watch() -> Option<u64> {
+    let dirs = Dirs::new();
+    let wasm = std::fs::read(kumikit_test_plugins::FILES_WASM).unwrap();
+    let pkg = kkp(
+        &dirs,
+        "files-watch",
+        kumikit_test_plugins::FILES_MANIFEST,
+        &[("plugin.wasm", &wasm)],
+    );
+    let (ok, out, err) = plugin_cli(&dirs, &["add", pkg.to_str().unwrap(), "--yes"]).await;
+    assert!(ok, "{out}{err}");
+    let core = Core::start(&dirs).await;
+    let mut client = Client::hello(&dirs.address).await;
+    let ws = client
+        .call("workspace.open", json!({ "path": dirs.workspace() }))
+        .await;
+    client
+        .call(
+            "test.files/watch",
+            json!({ "workspace": ws["workspace"]["id"], "path": "", "recursive": true, "forward": "changes" }),
+        )
+        .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let kb = rss_kb(core.pid());
+    drop(client);
+    core.stop().await;
+    kb
+}
+
 fn check_start_and_idle(label: &str, samples: &[Sample]) -> Option<u64> {
     let start = median(samples.iter().map(|s| s.start).collect());
     println!(
@@ -211,7 +242,7 @@ async fn sample_remote() -> (Duration, Sample) {
         (
             2,
             "core.hello",
-            json!({"protocol":"0.14", "client": {"name": "footprint", "version": "0"}}),
+            json!({"protocol":"0.15", "client": {"name": "footprint", "version": "0"}}),
         ),
     ] {
         ws.send(Message::text(
@@ -423,6 +454,25 @@ async fn core_footprint_is_within_budget() {
         m5.push(sample_m5_idle().await);
     }
     check_start_and_idle("M5 plugins enabled, idle", &m5);
+
+    let mut watch_rss = Vec::new();
+    for _ in 0..RUNS {
+        if let Some(kb) = sample_idle_watch().await {
+            watch_rss.push(kb);
+        }
+    }
+    if !watch_rss.is_empty() {
+        let kb = median(watch_rss);
+        println!(
+            "one plugin with an open idle watch (median of {RUNS}): idle RSS {:.1} MB",
+            mb(kb)
+        );
+        assert!(
+            kb <= RSS_BUDGET_KB + ACTIVATE_RSS_BUDGET_KB,
+            "idle RSS with one open watch {kb} KiB exceeds {} KiB",
+            RSS_BUDGET_KB + ACTIVATE_RSS_BUDGET_KB
+        );
+    }
 
     println!("core binary: {:.1} MiB", bytes as f64 / (1024.0 * 1024.0));
     // Reported, not gated, during M5: the binary may pass its budget while M5's plugins

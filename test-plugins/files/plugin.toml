@@ -1,0 +1,32 @@
+# Test plugin exercising kumikit:host@0.3.0 (files, topics, confirm).
+id = "test.files"
+name = "Files test"
+version = "0.1.0"
+kind = ["integration"]
+api = "^0.2"
+[runtime]
+wasm = "plugin.wasm"
+worlds = ["kumikit:plugin/plugin@0.2.0"]
+[permissions]
+files = "workspace"
+[contributes]
+methods = [
+  { name = "list", scope = "workspace" },
+  { name = "stat", scope = "workspace" },
+  { name = "read", scope = "workspace" },
+  { name = "write", scope = "workspace" },
+  { name = "rename", scope = "workspace" },
+  { name = "remove", scope = "workspace" },
+  { name = "create-dir", scope = "workspace" },
+  { name = "watch", scope = "workspace" },
+  { name = "unwatch", scope = "core" },
+  { name = "watch-next", scope = "core" },
+  { name = "publish", scope = "core" },
+  { name = "confirm", scope = "core" },
+  { name = "list-no-ws", scope = "core" },
+]
+topics = [
+  { name = "changes", scope = "workspace" },
+  { name = "status", scope = "core" },
+  { name = "count", scope = "workspace" },
+]

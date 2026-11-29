@@ -29,8 +29,8 @@ use crate::manager::{HostError, Manager, PluginView};
 use crate::manifest::{Manifest, check_backend_entry};
 use crate::runtime::bindings::provider::kumikit::provider::types as wit;
 use crate::runtime::{
-    CallContext, CallError, CommandResult, Identity, Instance, InstanceConfig, SessionShared,
-    WorkspaceRef,
+    CallContext, CallError, CommandResult, Confirmer, Identity, Instance, InstanceConfig,
+    SessionShared, WorkspaceRef,
 };
 
 /// Lifecycle settings.
@@ -684,6 +684,21 @@ impl PluginHost {
             .ok_or_else(|| HostError::NotFound(format!("{plugin} has no command {command}")))
     }
 
+    /// The scope of `topic` declared by the enabled `plugin`.
+    pub fn topic_scope(
+        &self,
+        plugin: &str,
+        topic: &str,
+    ) -> Result<crate::manifest::Scope, HostError> {
+        let m = self.enabled_manifest(plugin)?;
+        m.contributes
+            .topics
+            .iter()
+            .find(|x| x.name == topic)
+            .map(|x| x.scope)
+            .ok_or_else(|| HostError::NotFound(format!("{plugin} has no topic {topic}")))
+    }
+
     /// Calls a plugin method in its control instance (`<plugin>/<method>`), acting for
     /// `workspace`. `params` and the result are JSON.
     pub async fn call_method(
@@ -693,6 +708,20 @@ impl PluginHost {
         params: &serde_json::Value,
         workspace: Option<WorkspaceRef>,
     ) -> Result<serde_json::Value, HostError> {
+        self.call_method_with_confirmer(plugin, method, params, workspace, None)
+            .await
+    }
+
+    /// Calls a plugin method with an optional confirmation handler routed to the calling
+    /// connection (`kumikit:host/confirm`, ADR 0040).
+    pub async fn call_method_with_confirmer(
+        &self,
+        plugin: &str,
+        method: &str,
+        params: &serde_json::Value,
+        workspace: Option<WorkspaceRef>,
+        confirmer: Option<Arc<dyn Confirmer>>,
+    ) -> Result<serde_json::Value, HostError> {
         self.enabled_manifest(plugin)?;
         let control = self
             .control(plugin)
@@ -700,7 +729,7 @@ impl PluginHost {
             .map_err(|e| HostError::PluginFailed(e.to_string()))?;
         let ctx = CallContext { workspace };
         let r = control
-            .handle_rpc(method.to_owned(), params.to_string(), ctx)
+            .handle_rpc(method.to_owned(), params.to_string(), ctx, confirmer)
             .await;
         let text = self.guest_result(plugin, r).await?;
         serde_json::from_str(&text).map_err(|e| {
@@ -719,6 +748,20 @@ impl PluginHost {
         args: &serde_json::Value,
         workspace: Option<WorkspaceRef>,
     ) -> Result<(Option<String>, Option<serde_json::Value>), HostError> {
+        self.run_command_with_confirmer(plugin, command, args, workspace, None)
+            .await
+    }
+
+    /// Runs a plugin command with an optional confirmation handler routed to the calling
+    /// connection (`kumikit:host/confirm`, ADR 0040).
+    pub async fn run_command_with_confirmer(
+        &self,
+        plugin: &str,
+        command: &str,
+        args: &serde_json::Value,
+        workspace: Option<WorkspaceRef>,
+        confirmer: Option<Arc<dyn Confirmer>>,
+    ) -> Result<(Option<String>, Option<serde_json::Value>), HostError> {
         self.command_scope(plugin, command)?;
         let control = self
             .control(plugin)
@@ -726,7 +769,7 @@ impl PluginHost {
             .map_err(|e| HostError::PluginFailed(e.to_string()))?;
         let ctx = CallContext { workspace };
         let r = control
-            .run_command(command.to_owned(), args.to_string(), ctx)
+            .run_command(command.to_owned(), args.to_string(), ctx, confirmer)
             .await;
         let CommandResult { message, view } = self.guest_result(plugin, r).await?;
         let view = view
@@ -967,12 +1010,19 @@ impl PluginHost {
             .record
             .granted
             .unwrap_or_default();
+        let topics = manifest
+            .contributes
+            .topics
+            .iter()
+            .map(|t| (t.name.clone(), t.scope))
+            .collect();
         Ok(InstanceConfig {
             identity: Identity {
                 plugin: backend.to_owned(),
                 grants_from: grants_from.to_owned(),
                 grants,
                 workspaces,
+                topics,
             },
             data_dir: self.inner.manager.dirs().plugin_data(backend),
             memory: manifest.memory_limit(),
@@ -1205,6 +1255,7 @@ impl PluginHost {
                     !idle
                 });
                 if let Some((i, used)) = &run.control
+                    && !i.is_busy()
                     && now.saturating_duration_since(*used) >= idle_after
                 {
                     dropped.push((None, i.clone()));

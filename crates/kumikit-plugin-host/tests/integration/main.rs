@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stderr)]
 
 mod activation;
+mod host_v3;
 mod imports;
 mod lifecycle;
 mod published_wit;

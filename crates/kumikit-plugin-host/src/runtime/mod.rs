@@ -11,11 +11,12 @@
 
 pub mod bindings;
 pub mod client;
+pub mod files;
 pub mod host;
 pub mod outbound;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use kumikit_kernel::Kernel;
@@ -30,7 +31,7 @@ use crate::manifest::{WORLD_PLUGIN, WORLD_PROVIDER, WORLD_TOOL, WORLD_USAGE_READ
 use bindings::base::kumikit::host::types::Error as GuestError;
 pub use bindings::base::kumikit::plugin::types::{CallContext, CommandResult, WorkspaceRef};
 use bindings::provider::kumikit::provider::types::{Model, ProviderRef, SessionConfig, UserInput};
-pub use host::{HostState, Identity, ModelOptions, SessionShared};
+pub use host::{ConfirmPrompt, Confirmer, HostState, Identity, ModelOptions, SessionShared};
 
 /// Where a guest's data directory appears inside the sandbox.
 pub const GUEST_DATA_DIR: &str = "/data";
@@ -125,6 +126,15 @@ fn add_base_imports(l: &mut Linker<HostState>) -> wasmtime::Result<()> {
     Ok(())
 }
 
+fn add_host_v3_imports(l: &mut Linker<HostState>) -> wasmtime::Result<()> {
+    use bindings::host_v3::kumikit::host0_3_0 as host;
+    type D = HasSelf<HostState>;
+    host::topics::add_to_linker::<HostState, D>(l, |s| s)?;
+    host::files::add_to_linker::<HostState, D>(l, |s| s)?;
+    host::confirm::add_to_linker::<HostState, D>(l, |s| s)?;
+    Ok(())
+}
+
 fn wasi_linker(engine: &wasmtime::Engine) -> wasmtime::Result<Linker<HostState>> {
     let mut linker = Linker::new(engine);
     wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
@@ -155,6 +165,7 @@ impl Runtime {
                     PluginEngine::new(&self.config, &self.cache_dir).map_err(|e| e.to_string())?;
                 let mut base = wasi_linker(engine.engine()).map_err(|e| e.to_string())?;
                 add_base_imports(&mut base).map_err(|e| e.to_string())?;
+                add_host_v3_imports(&mut base).map_err(|e| e.to_string())?;
                 bindings::turn_client::kumikit::turn::client::add_to_linker::<
                     HostState,
                     HasSelf<HostState>,
@@ -211,12 +222,14 @@ impl Runtime {
                     |s| s,
                 )
                 .map_err(|e| e.to_string())?;
+                add_host_v3_imports(&mut provider).map_err(|e| e.to_string())?;
                 let mut tool = wasi_linker(engine.engine()).map_err(|e| e.to_string())?;
                 bindings::tool::Plugin::add_to_linker::<HostState, HasSelf<HostState>>(
                     &mut tool,
                     |s| s,
                 )
                 .map_err(|e| e.to_string())?;
+                add_host_v3_imports(&mut tool).map_err(|e| e.to_string())?;
                 bindings::base::kumikit::host::client::add_to_linker::<
                     HostState,
                     HasSelf<HostState>,
@@ -381,6 +394,8 @@ struct InstanceInner {
     plugin: String,
     owner: OwnerId,
     kernel: Kernel,
+    in_flight: Arc<AtomicUsize>,
+    owned_resources: Arc<AtomicUsize>,
 }
 
 impl Drop for InstanceInner {
@@ -452,6 +467,7 @@ impl Instance {
             "{plugin}#{}",
             NEXT_OWNER.fetch_add(1, Ordering::Relaxed)
         ));
+        let owned_resources = Arc::new(AtomicUsize::new(0));
         let state = HostState {
             wasi: wasi.build(),
             http: wasmtime_wasi_http::WasiHttpCtx::new(),
@@ -469,6 +485,8 @@ impl Instance {
             call_workspace: None,
             call_thread: None,
             model_options: None,
+            confirmer: None,
+            owned_resources: Arc::clone(&owned_resources),
         };
         let mut store = Store::new(engine.engine(), state);
         engine::apply_limits(&mut store);
@@ -497,8 +515,22 @@ impl Instance {
                 plugin,
                 owner,
                 kernel,
+                in_flight: Arc::new(AtomicUsize::new(0)),
+                owned_resources,
             }),
         })
+    }
+
+    /// Whether a call is currently running or this instance holds plugin-owned resources
+    /// (such as open file watches) that prevent idle unloading (ADR 0040).
+    pub fn is_busy(&self) -> bool {
+        self.inner.in_flight.load(Ordering::Acquire) > 0
+            || self.inner.owned_resources.load(Ordering::Acquire) > 0
+    }
+
+    /// Number of open plugin-owned resources (file watches, etc.) held by this instance.
+    pub fn owned_resources(&self) -> usize {
+        self.inner.owned_resources.load(Ordering::Acquire)
     }
 
     /// Becomes `true` once the instance's task has dropped its store (closing its
@@ -529,6 +561,14 @@ impl Instance {
         > + Send
         + 'static,
     ) -> Result<T, CallError> {
+        struct InFlight(Arc<AtomicUsize>);
+        impl Drop for InFlight {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+        self.inner.in_flight.fetch_add(1, Ordering::AcqRel);
+        let _guard = InFlight(Arc::clone(&self.inner.in_flight));
         let (tx, rx) = oneshot::channel();
         let job: Job = Box::new(move |store, b| {
             Box::pin(async move {
@@ -612,11 +652,13 @@ impl Instance {
         method: String,
         params: String,
         ctx: CallContext,
+        confirmer: Option<Arc<dyn Confirmer>>,
     ) -> Result<Result<String, GuestError>, CallError> {
         let plugin = self.inner.plugin.clone();
         self.call(move |store, b| {
             Box::pin(async move {
-                let acting = act_for(store, &ctx);
+                let (acting, prev_ws) = act_for(store, &ctx);
+                let prev_confirm = std::mem::replace(&mut store.data_mut().confirmer, confirmer);
                 let r = match b {
                     Bindings::Base(p) => {
                         p.kumikit_plugin_rpc()
@@ -635,11 +677,11 @@ impl Instance {
                             .await
                     }
                     Bindings::Reader(_) => {
-                        store.data_mut().id.workspaces = acting;
+                        restore_call_scope(store, acting, prev_ws, prev_confirm);
                         return (Err(CallError::WrongWorld(WORLD_PLUGIN)), true);
                     }
                 };
-                store.data_mut().id.workspaces = acting;
+                restore_call_scope(store, acting, prev_ws, prev_confirm);
                 finish(&plugin, store, r)
             })
         })
@@ -652,11 +694,13 @@ impl Instance {
         id: String,
         args: String,
         ctx: CallContext,
+        confirmer: Option<Arc<dyn Confirmer>>,
     ) -> Result<Result<CommandResult, GuestError>, CallError> {
         let plugin = self.inner.plugin.clone();
         self.call(move |store, b| {
             Box::pin(async move {
-                let acting = act_for(store, &ctx);
+                let (acting, prev_ws) = act_for(store, &ctx);
+                let prev_confirm = std::mem::replace(&mut store.data_mut().confirmer, confirmer);
                 let r = match b {
                     Bindings::Base(p) => {
                         p.kumikit_plugin_commands()
@@ -675,11 +719,11 @@ impl Instance {
                             .await
                     }
                     Bindings::Reader(_) => {
-                        store.data_mut().id.workspaces = acting;
+                        restore_call_scope(store, acting, prev_ws, prev_confirm);
                         return (Err(CallError::WrongWorld(WORLD_PLUGIN)), true);
                     }
                 };
-                store.data_mut().id.workspaces = acting;
+                restore_call_scope(store, acting, prev_ws, prev_confirm);
                 finish(&plugin, store, r)
             })
         })
@@ -871,16 +915,36 @@ impl Instance {
     }
 }
 
-/// Turns a call's outcome into the caller's result and whether the instance survives.
 /// Makes the instance act for the context's workspace (or none) for one call; returns
 /// what it acted for before, to restore afterwards.
-fn act_for(store: &mut Store<HostState>, ctx: &CallContext) -> Vec<PathBuf> {
+fn act_for(
+    store: &mut Store<HostState>,
+    ctx: &CallContext,
+) -> (Vec<PathBuf>, Option<kumikit_protocol::model::WorkspaceId>) {
     let now = ctx
         .workspace
         .as_ref()
         .map(|w| vec![PathBuf::from(&w.root)])
         .unwrap_or_default();
-    std::mem::replace(&mut store.data_mut().id.workspaces, now)
+    let ws_id = ctx
+        .workspace
+        .as_ref()
+        .map(|w| kumikit_protocol::model::WorkspaceId(w.id.clone()));
+    let prev_roots = std::mem::replace(&mut store.data_mut().id.workspaces, now);
+    let prev_ws = std::mem::replace(&mut store.data_mut().call_workspace, ws_id);
+    (prev_roots, prev_ws)
+}
+
+fn restore_call_scope(
+    store: &mut Store<HostState>,
+    acting: Vec<PathBuf>,
+    prev_ws: Option<kumikit_protocol::model::WorkspaceId>,
+    prev_confirm: Option<Arc<dyn Confirmer>>,
+) {
+    let data = store.data_mut();
+    data.id.workspaces = acting;
+    data.call_workspace = prev_ws;
+    data.confirmer = prev_confirm;
 }
 
 fn finish<T>(

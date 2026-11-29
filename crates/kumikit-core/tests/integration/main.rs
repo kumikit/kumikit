@@ -18,6 +18,7 @@ mod exit_m7;
 mod fork_and_side;
 mod gateway;
 mod handoff;
+mod host_v3;
 mod http;
 mod permission_wording;
 mod plugins;

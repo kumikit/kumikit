@@ -11,7 +11,7 @@ use kumikit_protocol::model::{
     ApprovalId, PermissionMode, Resolution, Thread, ThreadId, ThreadStatus, Timestamp, TurnOutcome,
     Workspace, WorkspaceId,
 };
-use kumikit_protocol::{ThreadEvent, WorkspaceEvent};
+use kumikit_protocol::{PluginTopicEvent, ThreadEvent, WorkspaceEvent};
 use tokio::sync::{broadcast, watch};
 
 use crate::clock::{Clock, IdGen, SystemClock, UlidGen};
@@ -32,6 +32,25 @@ const REPLAY_BATCH: usize = 256;
 
 /// Workspace changes buffered per listener before it lags.
 const WORKSPACE_EVENTS: usize = 256;
+
+/// Plugin topic events buffered per listener before it lags.
+const PLUGIN_TOPIC_EVENTS: usize = 512;
+
+/// One live event published by a plugin on a `plugin:<id>/<name>[/<workspace>]` topic
+/// (ADR 0040).
+#[derive(Debug, Clone)]
+pub struct PluginTopicMessage {
+    /// The plugin id that published it.
+    pub plugin: String,
+    /// The topic name declared in its manifest.
+    pub name: String,
+    /// The workspace id, for a `workspace`-scoped topic.
+    pub workspace: Option<WorkspaceId>,
+    /// When the core received it.
+    pub time: Timestamp,
+    /// The plugin-defined kind and JSON data.
+    pub event: PluginTopicEvent,
+}
 
 /// How to open a kernel.
 #[derive(Debug, Clone)]
@@ -93,6 +112,8 @@ pub(crate) struct Inner {
     /// Live changes to threads, for `workspace:<id>` topics. Nothing is kept for late
     /// listeners.
     workspace_events: broadcast::Sender<WorkspaceEvent>,
+    /// Live events published by plugins on `plugin:<id>/<name>[/<workspace>]` topics.
+    plugin_topics: broadcast::Sender<PluginTopicMessage>,
     /// Ids of revoked devices, for closing their connections.
     pub(crate) revocations: broadcast::Sender<String>,
     /// Threads with a running turn.
@@ -155,6 +176,7 @@ impl Kernel {
                 heads: Mutex::new(HashMap::new()),
                 providers: Mutex::new(Vec::new()),
                 workspace_events: broadcast::Sender::new(WORKSPACE_EVENTS),
+                plugin_topics: broadcast::Sender::new(PLUGIN_TOPIC_EVENTS),
                 revocations: broadcast::Sender::new(crate::devices::REVOCATIONS),
                 runs: Mutex::new(HashMap::new()),
                 dispatch: tokio::sync::Mutex::new(()),
@@ -934,6 +956,32 @@ impl Kernel {
     /// list the threads again.
     pub fn workspace_changes(&self) -> broadcast::Receiver<WorkspaceEvent> {
         self.inner.workspace_events.subscribe()
+    }
+
+    /// Live events published by plugins on `plugin:<id>/<name>[/<workspace>]` topics
+    /// (ADR 0040). Listeners filter by plugin, topic name and workspace.
+    pub fn plugin_topic_changes(&self) -> broadcast::Receiver<PluginTopicMessage> {
+        self.inner.plugin_topics.subscribe()
+    }
+
+    /// Publishes one live event on a plugin topic. No listener is not an error.
+    pub fn publish_plugin_topic(
+        &self,
+        plugin: String,
+        name: String,
+        workspace: Option<WorkspaceId>,
+        event: PluginTopicEvent,
+    ) {
+        if self.inner.plugin_topics.receiver_count() == 0 {
+            return;
+        }
+        let _ = self.inner.plugin_topics.send(PluginTopicMessage {
+            plugin,
+            name,
+            workspace,
+            time: self.inner.clock.now(),
+            event,
+        });
     }
 
     /// Fails with `not_found` if the workspace does not exist.
