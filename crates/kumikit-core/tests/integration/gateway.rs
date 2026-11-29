@@ -410,14 +410,9 @@ async fn kumikit_threads_list_models_and_start_thread_end_to_end() {
             .call("workspace.open", json!({ "path": dirs.workspace() }))
             .await["workspace"]
             .clone();
-        c.call(
-            "plugin.setWorkspaces",
-            json!({ "plugin": "kumikit.threads", "workspaces": [ws["id"]] }),
-        )
-        .await;
 
-        // Parent thread with `accept_edits` so we also verify the side thread defaults to
-        // `standard` unless explicitly requested, and rejects `full_access`.
+        // Parent thread with `accept_edits`: spawned side threads inherit `accept_edits`
+        // by default (ADR 0038) and still cannot escalate to `full_access`.
         let parent = c
             .call(
                 "thread.create",
@@ -531,12 +526,13 @@ async fn kumikit_threads_list_models_and_start_thread_end_to_end() {
         assert!(started["structuredContent"]["turn"].is_string());
 
         // Verify the spawned thread is a side thread of `parent`, hidden from default
-        // thread.list, visible with includeSide, titled as requested, and in standard mode.
+        // thread.list, visible with includeSide, titled as requested, and inherits
+        // `parent`'s `accept_edits` permission mode (ADR 0038).
         let snap = c.call("thread.get", json!({ "thread": child_id })).await;
         assert_eq!(snap["thread"]["parent"], parent.as_str());
         assert_eq!(snap["thread"]["side"], true);
         assert_eq!(snap["thread"]["title"], "Echo worker");
-        assert_eq!(snap["thread"]["permissionMode"], Value::Null);
+        assert_eq!(snap["thread"]["permissionMode"], "accept_edits");
 
         let plain = c
             .call("thread.list", json!({ "workspace": ws["id"] }))
@@ -625,7 +621,7 @@ async fn kumikit_threads_list_models_and_start_thread_end_to_end() {
             "{opts_done}"
         );
 
-        // 4. full_access is always refused.
+        // 4. Escalating past parent's accept_edits to full_access is refused.
         let denied = agent
             .tool(
                 "kumikit_threads__start_thread",
@@ -638,6 +634,72 @@ async fn kumikit_threads_list_models_and_start_thread_end_to_end() {
         assert_eq!(denied["isError"], true, "{denied}");
 
         c.call("thread.cancel", json!({ "thread": parent })).await;
+        c.events_until("turn.ended").await;
+
+        // 5. A full_access parent thread spawns full_access side threads by default (ADR 0038).
+        let full_parent = c
+            .call(
+                "thread.create",
+                json!({
+                    "workspace": ws["id"],
+                    "provider": "test.probe/probe",
+                    "model": "probe",
+                    "title": "Full coordinator",
+                    "permissionMode": "full_access"
+                }),
+            )
+            .await["thread"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        c.call(
+            "events.subscribe",
+            json!({ "topic": format!("thread:{full_parent}"), "after": 0 }),
+        )
+        .await;
+        c.call(
+            "thread.send",
+            json!({ "thread": full_parent, "input": { "text": format!("mcp-info {full_parent}") } }),
+        )
+        .await;
+        let full_events = c.events_until("turn.ended").await;
+        let full_done = full_events.iter().find(|e| e["kind"] == "text.done").unwrap();
+        let full_record: Value =
+            serde_json::from_str(full_done["data"]["text"].as_str().unwrap()).unwrap();
+        let mut full_agent = Agent::start(&full_record);
+        full_agent
+            .call(
+                "initialize",
+                json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "0" } }),
+            )
+            .await;
+        c.call(
+            "thread.send",
+            json!({ "thread": full_parent, "input": { "text": "hang" } }),
+        )
+        .await;
+        c.events_until("turn.started").await;
+        let full_started = full_agent
+            .tool(
+                "kumikit_threads__start_thread",
+                json!({
+                    "provider": "test.probe/probe",
+                    "model": "echo",
+                    "title": "Full worker"
+                }),
+            )
+            .await;
+        assert_ne!(full_started["isError"], true, "{full_started}");
+        let full_child = full_started["structuredContent"]["thread"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let full_snap = c.call("thread.get", json!({ "thread": full_child })).await;
+        assert_eq!(full_snap["thread"]["permissionMode"], "full_access");
+        assert_eq!(full_snap["thread"]["parent"], full_parent.as_str());
+        assert_eq!(full_snap["thread"]["side"], true);
+
+        c.call("thread.cancel", json!({ "thread": full_parent })).await;
         c.events_until("turn.ended").await;
     })
     .await;

@@ -377,8 +377,10 @@ async fn a_client_plugin_creates_threads_with_settings_and_bounded_modes() {
             Err("permission_denied".into())
         );
 
-        // ADR 0036: with no mode asked for, a side thread of an accept_edits origin gets
-        // standard. The kernel would inherit accept_edits if the host left the mode out.
+        // Outside a tool call, with no mode asked for, a side thread of an accept_edits
+        // origin gets standard (ADR 0034). Only a tool call's calling thread passes its own
+        // mode down (ADR 0038, covered in gateway.rs). The kernel would inherit accept_edits
+        // if the host left the mode out.
         let loose = c
             .call(
                 "thread.create",
@@ -396,6 +398,45 @@ async fn a_client_plugin_creates_threads_with_settings_and_bounded_modes() {
         let snap = run(&mut c, "get", json!({ "thread": child["id"] })).await.unwrap();
         // The kernel stores standard as no mode, so the snapshot shows null.
         assert_eq!(mode(&snap), Value::Null);
+        // Still cannot escalate past accept_edits to full_access.
+        assert_eq!(
+            run(
+                &mut c,
+                "create-with",
+                json!({ "workspace": w, "provider": "test.probe/probe", "origin": loose, "permissionMode": "full_access" }),
+            )
+            .await,
+            Err("permission_denied".into())
+        );
+
+        let full = c
+            .call(
+                "thread.create",
+                json!({ "workspace": w, "provider": "test.probe/probe", "model": "echo", "permissionMode": "full_access" }),
+            )
+            .await["thread"]["id"]
+            .clone();
+        // Naming a full_access thread as origin doesn't let a plugin borrow its mode.
+        let full_child = run(
+            &mut c,
+            "create-with",
+            json!({ "workspace": w, "provider": "test.probe/probe", "origin": full }),
+        )
+        .await
+        .unwrap();
+        let snap = run(&mut c, "get", json!({ "thread": full_child["id"] }))
+            .await
+            .unwrap();
+        assert_eq!(mode(&snap), Value::Null);
+        assert_eq!(
+            run(
+                &mut c,
+                "create-with",
+                json!({ "workspace": w, "provider": "test.probe/probe", "origin": full, "permissionMode": "full_access" }),
+            )
+            .await,
+            Err("permission_denied".into())
+        );
     })
     .await;
 }

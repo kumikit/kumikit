@@ -260,14 +260,17 @@ pub fn parse_model_options(input: &Value) -> Result<Vec<(String, String)>, Strin
     }
 }
 
-/// Reads `start_thread`'s `permissionMode`: `plan`, `standard` or `accept_edits`.
+/// Reads `start_thread`'s `permissionMode`: `plan`, `standard`, `accept_edits` or
+/// `full_access`. The host enforces that it is never looser than the calling thread.
 pub fn parse_permission_mode(input: &Value) -> Result<Option<String>, String> {
     match input.get("permissionMode") {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(m)) if ["plan", "standard", "accept_edits"].contains(&m.as_str()) => {
+        Some(Value::String(m))
+            if ["plan", "standard", "accept_edits", "full_access"].contains(&m.as_str()) =>
+        {
             Ok(Some(m.clone()))
         }
-        Some(_) => Err("permissionMode must be plan, standard or accept_edits".into()),
+        Some(_) => Err("permissionMode must be plan, standard, accept_edits or full_access".into()),
     }
 }
 
@@ -395,13 +398,16 @@ mod tests {
     }
 
     #[test]
-    fn permission_mode_excludes_full_access() {
+    fn permission_mode_accepts_known_modes() {
         assert_eq!(parse_permission_mode(&json!({})), Ok(None));
         assert_eq!(
             parse_permission_mode(&json!({ "permissionMode": "plan" })),
             Ok(Some("plan".into()))
         );
-        assert!(parse_permission_mode(&json!({ "permissionMode": "full_access" })).is_err());
+        assert_eq!(
+            parse_permission_mode(&json!({ "permissionMode": "full_access" })),
+            Ok(Some("full_access".into()))
+        );
         assert!(parse_permission_mode(&json!({ "permissionMode": "yolo" })).is_err());
     }
 

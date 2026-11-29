@@ -4,11 +4,52 @@
 
 use std::path::{Path, PathBuf};
 
-use kumikit_kernel::grants::Grants;
-use kumikit_kernel::plugins::PluginSource;
+use kumikit_kernel::grants::{FilesGrant, Grants};
+use kumikit_kernel::plugins::{PluginSource, PluginState};
 use kumikit_plugin_host::lifecycle::PluginHost;
 use kumikit_plugin_host::manager::PluginView;
 use kumikit_plugin_host::manifest::Manifest;
+
+/// Client operations that only act on Kumikit's own threads and workspaces, so a bundled
+/// plugin asking for nothing else is enabled by default (ADR 0038). `approvals.respond` is
+/// left out on purpose: answering approvals would let a plugin approve an agent's actions.
+const INTERNAL_CLIENT_OPS: &[&str] = &[
+    "workspaces.list",
+    "threads.read",
+    "threads.create",
+    "threads.send",
+    "threads.steer",
+    "threads.defer",
+    "threads.queue",
+    "threads.title.suggest",
+    "threads.cancel",
+];
+
+/// Whether a bundled plugin's requested grants stay strictly inside Kumikit itself, so a
+/// distribution enables it by default (`docs/spec/10-distribution.md`, ADR 0038). This is
+/// an allow-list: the exhaustive destructuring makes a new kind of grant fail to compile
+/// here until someone decides whether it is internal.
+fn auto_enable_eligible(grants: &Grants) -> bool {
+    let Grants {
+        spawn,
+        network,
+        files,
+        secrets,
+        tools,
+        client,
+        workspaces: _,
+        schedules,
+    } = grants;
+    spawn.is_empty()
+        && network.is_empty()
+        && *files == FilesGrant::None
+        && secrets.is_empty()
+        && !tools
+        && !schedules
+        && client
+            .iter()
+            .all(|op| INTERNAL_CLIENT_OPS.contains(&op.as_str()))
+}
 
 /// What happened to one bundled package.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,8 +137,9 @@ async fn seed_one(host: &PluginHost, file: &Path) -> Result<Seeded, String> {
         .plugin_mark_seeded(&id, &manifest.version)
         .await
         .map_err(|e| e.to_string())?;
-    if view.requested() == Grants::default() {
-        host.enable(&id, &Grants::default())
+    let requested = view.requested();
+    if auto_enable_eligible(&requested) {
+        host.enable(&id, &requested)
             .await
             .map_err(|e| e.to_string())?;
         tracing::info!(plugin = %id, "seeded and enabled a bundled plugin");
@@ -109,8 +151,9 @@ async fn seed_one(host: &PluginHost, file: &Path) -> Result<Seeded, String> {
 }
 
 /// Replaces the bundled copy with the distribution's bundled package
-/// (`docs/spec/10-distribution.md#bundled-core-plugins`): the grant is kept when the new
-/// version asks for no more; otherwise it is installed without one and waits for the user.
+/// (`docs/spec/10-distribution.md#bundled-core-plugins`): internal-only eligible plugins
+/// keep or receive their grant (staying disabled only if the user disabled them); any
+/// other keeps its grant when the new version asks for no more, or waits for the user.
 async fn update(
     host: &PluginHost,
     file: &Path,
@@ -118,17 +161,29 @@ async fn update(
     view: &PluginView,
 ) -> Result<Seeded, String> {
     let id = manifest.id.clone();
+    let requested_grants = manifest.permissions.to_grants();
+    let eligible = auto_enable_eligible(&requested_grants);
+    let was_installed = view.record.state == PluginState::Installed;
     let requested = manifest.requested();
     let widens =
         kumikit_registry::resolve::widens(&crate::registry::current_permissions(view), &requested);
-    let grant = match (&view.record.granted, widens) {
-        (Some(_), false) => Some(manifest.permissions.to_grants()),
-        _ => None,
+    let grant = if eligible {
+        Some(requested_grants.clone())
+    } else {
+        match (&view.record.granted, widens) {
+            (Some(_), false) => Some(requested_grants.clone()),
+            _ => None,
+        }
     };
     let kept = grant.is_some();
     host.update(&id, file, PluginSource::Bundled, None, grant)
         .await
         .map_err(|e| e.to_string())?;
+    if eligible && was_installed {
+        host.enable(&id, &requested_grants)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
     host.manager()
         .kernel()
         .plugin_mark_seeded(&id, &manifest.version)
@@ -140,4 +195,58 @@ async fn update(
         tracing::info!(plugin = %id, version = %manifest.version, "updated a bundled plugin; it waits for a grant");
     }
     Ok(Seeded::Updated(id, kept))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_client(ops: &[&str]) -> Grants {
+        Grants {
+            client: ops.iter().map(|op| (*op).to_owned()).collect(),
+            ..Grants::default()
+        }
+    }
+
+    #[test]
+    fn internal_thread_operations_are_eligible() {
+        assert!(auto_enable_eligible(&Grants::default()));
+        assert!(auto_enable_eligible(&with_client(&[
+            "workspaces.list",
+            "threads.read",
+            "threads.create",
+            "threads.send",
+        ])));
+    }
+
+    #[test]
+    fn anything_outside_the_allow_list_waits_for_the_user() {
+        assert!(!auto_enable_eligible(&with_client(&["approvals.respond"])));
+        // An operation the list doesn't know yet is not eligible by default.
+        assert!(!auto_enable_eligible(&with_client(&[
+            "threads.read",
+            "threads.unknown"
+        ])));
+        let mut g = Grants::default();
+        g.spawn.insert("git".into());
+        assert!(!auto_enable_eligible(&g));
+        let mut g = Grants::default();
+        g.network.insert("example.com".into());
+        assert!(!auto_enable_eligible(&g));
+        let mut g = Grants::default();
+        g.secrets.insert("token".into());
+        assert!(!auto_enable_eligible(&g));
+        assert!(!auto_enable_eligible(&Grants {
+            files: FilesGrant::ReadWorkspace,
+            ..Grants::default()
+        }));
+        assert!(!auto_enable_eligible(&Grants {
+            tools: true,
+            ..Grants::default()
+        }));
+        assert!(!auto_enable_eligible(&Grants {
+            schedules: true,
+            ..Grants::default()
+        }));
+    }
 }

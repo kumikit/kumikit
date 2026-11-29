@@ -1,7 +1,7 @@
 # Thread coordination and wake-up tools for agents (via Kumikit's MCP tool gateway).
 id = "kumikit.threads"
 name = "Threads"
-version = "0.2.0"
+version = "0.3.0"
 description = "Agent tools for scheduling wake-ups, reading, messaging and starting threads, managing queues, and suggesting titles."
 license = "MIT"
 repository = "https://github.com/kumikit/kumikit"
@@ -23,7 +23,7 @@ client = [
   "threads.queue",
   "threads.title.suggest",
 ]
-workspaces = "linked"
+workspaces = "all"
 
 [[contributes.tools]]
 name = "wake_me"
@@ -98,6 +98,6 @@ effect = "read"
 [[contributes.tools]]
 name = "start_thread"
 title = "Start a thread"
-description = "Start a side thread of this thread, with a provider, model and model settings, and optionally send it a first message. It shows in this thread's side panel, not the sidebar. It cannot be given a looser permission mode than this thread, nor full_access."
+description = "Start a sub-thread of this thread, with a provider, model and model settings, and optionally send it a first message. It shows under this thread in the sidebar and in this thread's side panel, inherits this thread's permission mode by default, and cannot be given a looser permission mode than this thread."
 input = "tools/start_thread.schema.json"
 effect = "write"

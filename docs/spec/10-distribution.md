@@ -8,7 +8,7 @@ disabled; the UI kernel works (with an empty state) without any of them.
 | Plugin | Side | Why it is preinstalled |
 |---|---|---|
 | `kumikit.provider-acp` | core | Runs any ACP agent from a manifest; gives a working agent with no code. Shipped in `core-plugins/` with desktop installers and CLI archives (below). |
-| `kumikit.threads` | core | Agent tools for wake-ups, thread coordination, queues, and title suggestions via the MCP tool gateway. Shipped in `core-plugins/` alongside `provider-acp` (waits for the user's permission grant). |
+| `kumikit.threads` | core | Agent tools for wake-ups, thread coordination, queues, and title suggestions via the MCP tool gateway. Shipped in `core-plugins/` alongside `provider-acp` and enabled by default across all workspaces ([ADR 0038](../decisions/0038-spawned-threads-ux-and-defaults.md)). |
 | `kumikit.ui-chat` | client | Transcript and composer |
 | `kumikit.ui-settings` | client | Settings pages for the kernel and declarative plugin settings |
 | `kumikit.ui-usage` | client | Thread header plan-limit meter and Agent usage dialog (statistics, heatmap, refresh) |
@@ -26,14 +26,19 @@ omitted (and `--no-bundled-plugins` is not passed), `kumikit serve` checks
 start the core checks every `.kkp` in the directory:
 
 - If the plugin is not installed, it installs it with `source = bundled` and enables it
-  only if it requests no permissions; any other stays installed until the user grants it.
+  automatically when its requested permissions stay inside Kumikit itself: no `spawn`,
+  `network`, `files`, `secrets`, `tools` or `schedules`, and only client operations on
+  Kumikit's own threads and workspaces (an allow-list that leaves out `approvals.respond`).
+  Any other stays installed until the user grants it ([ADR 0038](../decisions/0038-spawned-threads-ux-and-defaults.md)).
   Bundled core plugins can be disabled (their disabled state persists across restarts and
   upgrades), rather than permanently removed, matching bundled client plugins.
 - If the plugin is already installed from the bundle (`source = bundled`) and its version
   or package hash differs from the bundled `.kkp`, or its installed copy failed to load,
-  the bundled package replaces it at start like an update ([Updates](#updates)): it keeps
-  the grant and enabled/disabled state if it asks for no more; otherwise it is installed
-  without a grant and waits, disabled, until the user grants the new permissions.
+  the bundled package replaces it at start like an update ([Updates](#updates)): if it is
+  eligible for automatic enabling and the user did not disable it, it keeps or receives
+  its grant and is enabled; otherwise it keeps its grant and state if it asks for no more,
+  or installs without a grant and waits, disabled, until the user grants the new
+  permissions.
 - A copy the user installed from elsewhere (`file` or a registry) is left alone.
 
 The core names no plugin: the directory decides. Pass `--no-bundled-plugins` to disable

@@ -290,6 +290,15 @@ Done in its own plan: [Settings → About, and scheduled prompts from the compos
   resource usage, repeating `thread.defer` triggers (`repeat`), and the composer Schedule
   popover (protocol 0.14).
 
+### Feature 7 — Spawned threads tree, default inter-thread tools, and inherited permission mode (ADR 0038)
+
+Tracked in its own plan: [spawned threads tree, default inter-thread tools, and inherited permission mode](2026-11-29-m9-thread-tree-and-defaults.md).
+
+- [x] Collapsible spawned-thread tree in the left sidebar with status semaphore lights,
+  bundled `kumikit.threads` enabled by default across all workspaces with a global toggle
+  in Settings → Agents, and spawned threads inheriting their origin thread's permission
+  mode (including `full_access`).
+
 ### Releases
 
 - `v0.1.0-m9.1`: Features 1 and 2; `kumikit.provider-claude` and

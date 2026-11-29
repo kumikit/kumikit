@@ -1,6 +1,6 @@
 # 0036 — Threads a tool starts are side threads of the calling thread
 
-- **Status:** Accepted
+- **Status:** Accepted (sidebar visibility and permission inheritance amended by [0038](0038-spawned-threads-ux-and-defaults.md))
 - **Date:** 2026-11-28
 - **Amends:** [0034](0034-agents-start-threads.md) (the note that started threads are
   ordinary sidebar threads)
