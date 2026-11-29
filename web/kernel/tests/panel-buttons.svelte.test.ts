@@ -146,6 +146,8 @@ describe('pressing a button', () => {
     await settle();
     flushSync();
     expect(b.getAttribute('aria-expanded')).toBe('false');
+    // Focus returns to the button even when clicking it did not move focus (WebKit).
+    expect(document.activeElement).toBe(b);
     unmount(bar);
   });
 });

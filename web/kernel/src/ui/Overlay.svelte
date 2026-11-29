@@ -102,7 +102,7 @@
   aria-labelledby={kind === 'dialog' ? `${id}-title` : undefined}
   tabindex="-1"
   onkeydown={onKey}
-  use:trapFocus
+  use:trapFocus={{ restore: false }}
 >
   {#if kind === 'dialog'}
     <header>

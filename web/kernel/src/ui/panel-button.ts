@@ -61,7 +61,7 @@ export function pressPanelButton(
     k.slots,
     opens.in === 'popover'
       ? { kind: 'popover', plugin, content, anchor, label: button.title }
-      : { kind: 'dialog', plugin, content, label: button.title, ...(opens.size ? { size: opens.size } : {}) },
+      : { kind: 'dialog', plugin, content, anchor, label: button.title, ...(opens.size ? { size: opens.size } : {}) },
     anchor.ownerDocument,
   );
   open.set(key, handle);

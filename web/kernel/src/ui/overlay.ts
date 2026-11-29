@@ -54,7 +54,7 @@ export function openOverlay(slots: SlotRegistry, req: OverlayRequest, doc: Docum
       opened.delete(entry);
       if (component) void unmount(component);
       host.remove();
-      const back = req.kind === 'popover' && req.anchor?.isConnected ? req.anchor : before;
+      const back = req.anchor?.isConnected ? req.anchor : before;
       if (back?.isConnected) back.focus();
       resolve();
     },
@@ -70,7 +70,7 @@ export function openOverlay(slots: SlotRegistry, req: OverlayRequest, doc: Docum
     label: req.label,
     onclose: closeSoon,
   };
-  if (req.anchor) props.anchor = req.anchor;
+  if (req.kind === 'popover' && req.anchor) props.anchor = req.anchor;
   if (req.placement === 'below') props.placement = 'below';
   if (req.size === 'small' || req.size === 'large') props.size = req.size;
   component = mount(Overlay, { target: host, props: props as never });
