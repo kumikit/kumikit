@@ -244,12 +244,14 @@ existing workspace checks.
 
 ## M9 — Agent orchestration
 
-An open milestone: features that let agents coordinate other agents, added as they come.
+Features that let agents coordinate other agents, plus the client polish that came with
+them. It was an open milestone, closed on 2026-11-29; further work goes to M10.
 
 - Agents start threads with a chosen provider, model, model settings and permission mode
   (`start_thread` and `list_models` in `kumikit.threads`, `kumikit:threads@0.2.0`,
-  [ADR 0034](../decisions/0034-agents-start-threads.md)). A plugin never creates a
-  `full_access` thread, nor one looser than the thread it acts for.
+  [ADR 0034](../decisions/0034-agents-start-threads.md)). A started thread is never
+  looser than the thread it acts for, and only a `full_access` thread's tool call can
+  start a `full_access` one ([ADR 0038](../decisions/0038-spawned-threads-ux-and-defaults.md)).
 - Usage statistics and plan limits: kernel-derived per-turn usage statistics
   (`usage_records`), per-provider plan-limit snapshots (`usage.summary`, `usage.limits`,
   `usage.refresh`, `usage` topic in protocol `0.12`), `kumikit:usage@0.1.0` (`reporter`
@@ -271,14 +273,20 @@ An open milestone: features that let agents coordinate other agents, added as th
   popover schedules one-shot or repeating deferred prompts (`QueueRepeat` on `thread.defer`,
   protocol `0.14`; [06](06-client.md#about)).
 
-Released so far: `v0.1.0-m9.1` (agents start threads, usage and limits) and `v0.1.0-m9.2`
-(side threads, themes, Agents page).
+- Spawned threads nest under the thread that started them in the sidebar; the bundled
+  inter-thread tools are on by default with one toggle in Settings → Agents
+  ([ADR 0038](../decisions/0038-spawned-threads-ux-and-defaults.md)).
 
-**Status:** in progress. Plan:
+Released: `v0.1.0-m9.1` (agents start threads, usage and limits), `v0.1.0-m9.2` (side
+threads, themes, Agents page) and `v0.1.0-m9.3` (About, scheduled prompts). The
+streaming performance fixes and the spawned-thread tree are on `main` for the next
+release.
+
+**Status:** done. Plan:
 [M9 — Agent orchestration](../plans/2026-11-28-m9-agent-orchestration.md).
 
-**Exit:** set when the milestone closes; each feature ships with its tests and passes all
-existing checks.
+**Exit:** every feature above is merged with its tests, CI passed on each merge on all
+three platforms, and the spec and ADRs 0034–0038 match the shipped behavior.
 
 ## M10 — Plugin surfaces and capabilities
 
@@ -305,7 +313,7 @@ themselves are not part of this milestone.
   native child webviews in the desktop shell, an exception to the shell rule, and a core
   proxy for the core's loopback ports.
 
-**Status:** planned. Code starts once M9 is closed. Plan:
+**Status:** next (M9 is closed). Plan:
 [M10 — Plugin surfaces and capabilities](../plans/2026-11-29-m10-plugin-surfaces.md).
 
 **Exit:**

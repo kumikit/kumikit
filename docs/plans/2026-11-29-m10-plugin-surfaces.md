@@ -8,7 +8,7 @@
   [ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md),
   [ADR 0041](../decisions/0041-kernel-owned-pty-sessions.md),
   [ADR 0042](../decisions/0042-native-browser-webview-and-local-port-proxy.md)).
-- **Status:** active (planned; code starts once M9 is closed)
+- **Status:** active (not started)
 
 ## What each future plugin needs
 

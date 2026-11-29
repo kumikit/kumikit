@@ -15,17 +15,15 @@ spec, not here.
 M0 (protocol and kernel), M1 (plugin host), M2 (client), M3 (multiple cores), M4
 (ecosystem), M5 (plugins), M6 (UI design and usability), M7 (threads: durable queue,
 steering, handoff, deferred messages, forks, side threads, composer/transcript polish,
-usage limits and turn checks) and M8 (signed application updates, idle-gated auto-install,
+usage limits and turn checks), M8 (signed application updates, idle-gated auto-install,
 `kumikit update` CLI, matching SSH remote core sync, bundled `provider-acp` + `threads` in
-`core-plugins/`, AppImage CLI forwarding, and borderless window chrome — `v0.1.0-m8.1`) are
-done; M9 (agent orchestration, an open milestone:
-[plan](docs/plans/2026-11-28-m9-agent-orchestration.md)) is in progress: so far agents
-start side threads, usage statistics and plan limits, themes as JSON files, Settings →
-Agents, Settings → About with per-core resource usage, and repeating scheduled prompts
-from the composer (`v0.1.0-m9.2`, protocol 0.14). M10 (plugin surfaces and
-capabilities: view tabs, placements, popovers and dialogs, plugin topics, files, PTY
-sessions, browser webviews; [plan](docs/plans/2026-11-29-m10-plugin-surfaces.md)) is
-planned and starts once M9 closes. Done so far:
+`core-plugins/`, AppImage CLI forwarding, and borderless window chrome — `v0.1.0-m8.1`) and
+M9 (agent orchestration: agents start side threads shown as a tree under their parent,
+inter-thread tools on by default, usage statistics and plan limits, themes as JSON files,
+Settings → Agents, Settings → About with per-core resource usage, and repeating scheduled
+prompts — `v0.1.0-m9.3`, protocol 0.14) are done. M10 (plugin surfaces and capabilities:
+view tabs, placements, popovers and dialogs, plugin topics, files, PTY sessions, browser
+webviews; [plan](docs/plans/2026-11-29-m10-plugin-surfaces.md)) is next. Done so far:
 `kumikit serve`, the kernel, WASM plugins (WIT
 0.2.0 plus `kumikit:tool@0.1.0`, `kumikit:turn@0.1.0`, `kumikit:threads@0.2.0`,
 `kumikit:usage@0.1.0` and `kumikit:session@0.1.0`) with permissions, secrets, settings, plugin methods, core
@@ -45,7 +43,8 @@ packages, plugin registries with installs by id, updates and lockfiles, sandboxe
 [M5 plan](docs/plans/2026-11-19-m5-plugins.md),
 [M6 plan](docs/plans/2026-11-22-m6-ui-design.md),
 [M7 plan](docs/plans/2026-11-24-m7-threads.md),
-[M8 plan](docs/plans/2026-11-25-m8-updates-and-remote-sync.md)). Build in milestone order
+[M8 plan](docs/plans/2026-11-25-m8-updates-and-remote-sync.md),
+[M9 plan](docs/plans/2026-11-28-m9-agent-orchestration.md)). Build in milestone order
 ([roadmap](docs/spec/12-roadmap.md)); do not start a later milestone's code before the
 earlier one's exit criteria pass.
 
