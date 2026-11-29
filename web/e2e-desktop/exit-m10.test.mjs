@@ -6,12 +6,13 @@
 //
 // Needs what exit.test.mjs needs (KK_APP, KK_CORE_BIN, KK_BUNDLE, tauri-driver).
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { after, before, test } from 'node:test';
 
 import { Session } from './webdriver.mjs';
@@ -25,6 +26,9 @@ const windows = process.platform === 'win32';
 const work = mkdtempSync(join(windows ? tmpdir() : '/tmp', 'kk10-'));
 const socket = windows ? `\\\\.\\pipe\\kumikit-e2e10-${process.pid}` : join(work, 's.sock');
 const bundle = need('KK_BUNDLE');
+const remoteSocket = windows ? `\\\\.\\pipe\\kumikit-e2e10r-${process.pid}` : join(work, 'r.sock');
+const remoteProject = join(work, 'remote-proj');
+const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf';
 const step = (what) => process.stderr.write(`[e2e-m10] ${what}\n`);
 
 /** What the pages reported, in order: `{ path, query }`. */
@@ -32,6 +36,25 @@ const seen = [];
 let server;
 let port;
 let driver;
+let remote;
+let remoteAddress;
+
+/** One request on a core's local socket, after `core.hello`. */
+function localCall(address, method, params) {
+  return new Promise((ok, fail) => {
+    const c = net.connect(address);
+    const lines = createInterface({ input: c });
+    lines.on('line', (l) => {
+      const m = JSON.parse(l);
+      if (m.id !== 2) return;
+      c.end();
+      m.error ? fail(new Error(m.error.message)) : ok(m.result);
+    });
+    c.once('error', fail);
+    c.write('{"jsonrpc":"2.0","id":1,"method":"core.hello","params":{"protocol":"0.17","client":{"name":"e2e","version":"0"}}}\n');
+    c.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method, params }) + '\n');
+  });
+}
 
 // The probe page: tries the app's IPC, then reports the result and its own size, and
 // reports its size again whenever the webview is resized.
@@ -72,6 +95,21 @@ before(async () => {
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   port = server.address().port;
 
+  // A second core, as if on another machine, with remote access on loopback.
+  mkdirSync(remoteProject);
+  remote = spawn(
+    need('KK_CORE_BIN'),
+    ['serve', '--socket', remoteSocket, '--data-dir', join(work, 'remote-core'), '--listen', '127.0.0.1:0'],
+    { stdio: ['ignore', 'pipe', 'inherit'] },
+  );
+  await new Promise((ok, fail) => {
+    createInterface({ input: remote.stdout }).on('line', (l) => {
+      if (l.startsWith('remote ')) remoteAddress = l.split(' ')[1].replace('wss://', '').replace('/rpc', '');
+      if (l.startsWith('ready ')) ok();
+    });
+    remote.once('exit', (c) => fail(new Error(`the remote core exited (${c})`)));
+  });
+
   // The test plugin is bundled here, as the app's own plugins are, so it needs no trust
   // prompt.
   const plugins = join(work, 'ui-plugins');
@@ -109,6 +147,7 @@ after(async () => {
     c.resume();
   });
   driver?.kill();
+  remote?.kill();
   server?.close();
   rmSync(work, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 });
@@ -135,6 +174,16 @@ async function go(b, address) {
   await b.execute('arguments[0].value = ""', [{ 'element-6066-11e4-a52e-4f735466cecf': field }]);
   await b.type(field, address);
   await b.keys('Enter');
+}
+
+/** The input inside the label whose text contains `text`. */
+async function field(b, text) {
+  await b.wait('label', text);
+  const el = await b.execute(
+    'return [...document.querySelectorAll("label")].find((l) => l.textContent.includes(arguments[0]))?.querySelector("input") ?? null',
+    [text],
+  );
+  return el[ELEMENT];
 }
 
 const pageText = (b) => b.execute('return document.querySelector(\'output[aria-label="Page"]\')?.textContent ?? ""');
@@ -195,6 +244,46 @@ test('a plugin page in a native webview: isolated, kept on http(s), following it
     await go(b, `port:${port}/served`);
     await reported('/done', before);
     assert.ok(seen.slice(before).some((r) => r.path === '/served'), 'the port proxy reached the server');
+
+    step('pairing a remote core');
+    const printed = JSON.parse(execFileSync(need('KK_CORE_BIN'), ['pair', '--json', '--socket', remoteSocket], { encoding: 'utf8' }));
+    await palette(b, 'Cores: add, remove, reconnect');
+    await b.click(await b.wait('main button', 'With a pairing code'));
+    await b.type(await field(b, 'Address'), remoteAddress);
+    await b.type(await field(b, 'Pairing code'), printed.code);
+    await b.type(await field(b, 'Name'), 'Dev box');
+    await b.click(await b.wait('form button', 'Check the core'));
+    await b.click(await b.wait('main button', 'It matches: pair'));
+    await b.until(async () => (await b.text(await b.wait('ul[aria-label="Cores"] li', 'Dev box'))).includes('Connected'), 'the remote core to connect');
+    await b.click(await b.wait('[data-overlay="cores"] button[aria-label="Close"]'));
+    await b.click(await b.wait('section[aria-label="Dev box"] button[aria-label^="Open folder"]'));
+    await b.type(await field(b, 'Path on'), remoteProject);
+    await b.click(await b.wait('[role="dialog"] button', 'Open'));
+    await b.wait('[data-core="dev-box"]');
+
+    step('a remote core port, refused until allowed');
+    await palette(b, 'Open Web test');
+    await b.until(async () => (await b.execute('return document.querySelectorAll(\'input[aria-label="Address"]\').length')) === 2, 'a second view');
+    const remoteGo = async (address) => {
+      const fields = await b.execute('return [...document.querySelectorAll(\'input[aria-label="Address"]\')].filter((e) => e.offsetParent !== null)');
+      const f = fields.at(-1)[ELEMENT];
+      await b.execute('arguments[0].value = ""', [{ [ELEMENT]: f }]);
+      await b.type(f, address);
+      await b.keys('Enter');
+    };
+    const visiblePage = () =>
+      b.execute('return [...document.querySelectorAll(\'output[aria-label="Page"]\')].filter((e) => e.offsetParent !== null).at(-1)?.textContent ?? ""');
+    await remoteGo(`port:${port}/served`);
+    await b.until(async () => (await visiblePage()).startsWith('port refused:'), 'the remote core to refuse ports');
+    await localCall(remoteSocket, 'core.config.set', { allowRemotePorts: true });
+    const tunnelled = seen.length;
+    await remoteGo(`port:${port}/served`);
+    await reported('/done', tunnelled);
+    const visibleUrl = () =>
+      b.execute('return [...document.querySelectorAll(\'output[aria-label="Page"]\')].filter((e) => e.offsetParent !== null).at(-1)?.dataset.url ?? ""');
+    await b.until(async () => /^http:\/\/127\.0\.0\.1:\d+\/served$/.test(await visibleUrl()), 'the page through the tunnel');
+    const shown = await visibleUrl();
+    assert.ok(!shown.includes(`:${port}/`), `the page came through the shell's own port, not the server's (${shown})`);
   } catch (e) {
     const out = process.env.KK_ARTIFACTS ?? work;
     mkdirSync(out, { recursive: true });
