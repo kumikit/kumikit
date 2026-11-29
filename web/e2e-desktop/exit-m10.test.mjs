@@ -86,7 +86,7 @@ before(async () => {
     } else if (url.pathname === '/escape') {
       // Tries to load the app itself inside the child webview.
       res.writeHead(200, { 'content-type': 'text/html' });
-      res.end(`<!doctype html><title>Escape</title><script>location.href = ${JSON.stringify(windows ? 'http://kumikit.localhost/index.html' : 'kumikit://localhost/index.html')};</script>`);
+      res.end(`<!doctype html><title>Escape</title><script>location.href = ${JSON.stringify(windows ? 'http://kumikit-app.localhost/index.html' : 'kumikit-app://localhost/index.html')};</script>`);
     } else {
       res.writeHead(204);
       res.end();

@@ -123,7 +123,9 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   and returns its label; `webview_set_bounds`, `webview_navigate` and `webview_action`
   (`back`, `forward`, `reload`, `show`, `hide`, `close`) act on a label the shell created,
   never on the app's own webview. Only `http`/`https` pages with a host and `about:blank`
-  load, also when the page navigates by itself (other schemes are stopped and reported as
+  load, never the hosts WebView2 serves the app on (`kumikit-app.localhost`,
+  `kumikit-plugin.localhost`, `ipc.localhost`, `tauri.localhost`, `asset.localhost`), also
+  when the page navigates by itself (other schemes are stopped and reported as
   `blocked`). Each plugin's pages share a data store apart from the app's and other
   plugins' (`<client data>/webviews/<plugin>`; a store id derived from the plugin id on
   macOS). Downloads are refused; a page's request for a new window is reported to the

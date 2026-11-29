@@ -60,7 +60,7 @@ describe('webviewUrl', () => {
     expect(webviewUrl('https://example.com/a')).toBe('https://example.com/a');
     expect(webviewUrl('http://localhost:5173/')).toBe('http://localhost:5173/');
     expect(webviewUrl('about:blank')).toBe('about:blank');
-    for (const bad of ['kumikit://localhost/', 'file:///etc/passwd', 'javascript:alert(1)', 'data:text/html,x', 'about:config', '', 42]) {
+    for (const bad of ['kumikit-app://localhost/', 'http://kumikit-app.localhost/index.html', 'http://ipc.localhost/x', 'file:///etc/passwd', 'javascript:alert(1)', 'data:text/html,x', 'about:config', '', 42]) {
       expect(webviewUrl(bad), String(bad)).toBeUndefined();
     }
   });
@@ -149,7 +149,7 @@ describe('PluginWebviews', () => {
     const { shell, calls } = fakeShell();
     const report = vi.fn();
     const w = new PluginWebviews(shell, report);
-    expect(w.open('acme.web', box({ x: 0, y: 0, width: 1, height: 1 }), { url: 'kumikit://localhost/' })).toBeUndefined();
+    expect(w.open('acme.web', box({ x: 0, y: 0, width: 1, height: 1 }), { url: 'kumikit-app://localhost/' })).toBeUndefined();
     expect(calls).toEqual([]);
     expect(report).toHaveBeenCalledOnce();
   });

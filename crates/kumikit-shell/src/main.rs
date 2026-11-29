@@ -409,9 +409,23 @@ async fn webview_create(
     {
         builder = builder.data_store_identifier(plugin_web::data_store_id(&plugin));
     }
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
     {
         builder = builder.data_directory(plugin_web::data_dir(&shell.client_dir, &plugin));
+    }
+    // WebView2 shares one browser process per storage folder, and refuses a second
+    // webview in a folder with different browser arguments. Under msedgedriver the
+    // folder is fixed for the whole process, so a page joins the app's with the same
+    // arguments; otherwise each plugin gets its own folder.
+    #[cfg(windows)]
+    {
+        if driven_webview2() {
+            if let Some(args) = env("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
+                builder = builder.additional_browser_args(&args);
+            }
+        } else {
+            builder = builder.data_directory(plugin_web::data_dir(&shell.client_dir, &plugin));
+        }
     }
     let created = window.add_child(
         builder,
@@ -816,6 +830,14 @@ fn keepalive() -> Keepalive {
     Keepalive::default()
 }
 
+/// Whether msedgedriver set up WebView2 for this process: it names the storage folder
+/// (which then applies to every webview here) and passes its own browser arguments.
+fn driven_webview2() -> bool {
+    env("WEBVIEW2_USER_DATA_FOLDER").is_some()
+        || env("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
+            .is_some_and(|a| a.contains("--user-data-dir") || a.contains("--remote-debugging"))
+}
+
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
@@ -1012,9 +1034,7 @@ fn main() {
             // The webview's storage lives in the client data directory, unless WebView2 was
             // told where to keep it: msedgedriver does that (through these variables) and
             // then waits for a file in that folder.
-            let driven = env("WEBVIEW2_USER_DATA_FOLDER").is_some()
-                || env("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
-                    .is_some_and(|a| a.contains("--user-data-dir") || a.contains("--remote-debugging"));
+            let driven = driven_webview2();
             #[cfg(feature = "test-hooks")]
             {
                 #[allow(clippy::print_stderr)]

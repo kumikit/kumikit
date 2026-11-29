@@ -121,10 +121,28 @@ pub fn check_url(raw: &str) -> Result<Url, WebviewError> {
 /// the page itself navigates there.
 pub fn allowed(url: &Url) -> bool {
     match url.scheme() {
-        "http" | "https" => url.host().is_some(),
+        "http" | "https" => url.host_str().is_some_and(|h| !app_host(h)),
         "about" => url.as_str() == "about:blank",
         _ => false,
     }
+}
+
+/// Hosts that are the app itself on Windows, where WebView2 serves custom schemes as
+/// `http://<scheme>.localhost`: the UI, plugin files, Tauri's IPC and asset endpoints.
+/// Refused everywhere, so a plugin page never loads the app.
+fn app_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let Some(name) = host.strip_suffix(".localhost") else {
+        return false;
+    };
+    let app = [
+        crate::assets::APP_SCHEME,
+        crate::assets::PLUGIN_SCHEME,
+        "ipc",
+        "tauri",
+        "asset",
+    ];
+    app.contains(&name) || app.iter().any(|a| name.ends_with(&format!(".{a}")))
 }
 
 /// Whether a plugin id is one (`publisher.name`, lower case); it names a directory.
@@ -226,14 +244,18 @@ mod tests {
             "http://localhost:5173/",
             "http://127.0.0.1:8080/x?y#z",
             "about:blank",
+            "http://myapp.localhost:3000/",
         ] {
             assert!(check_url(ok).is_ok(), "{ok}");
         }
         for bad in [
-            "kumikit://localhost/index.html",
+            "kumikit-app://localhost/index.html",
             "kumikit-plugin://x/",
             "tauri://localhost/",
             "http://ipc.localhost/bridge_send",
+            "http://kumikit-app.localhost/index.html",
+            "https://KUMIKIT-PLUGIN.localhost./x/index.html",
+            "http://tauri.localhost/",
             "file:///etc/passwd",
             "data:text/html,hi",
             "javascript:alert(1)",
@@ -241,10 +263,7 @@ mod tests {
             "blob:https://example.com/1",
             "not a url",
         ] {
-            let ok = check_url(bad).is_ok();
-            // `http://ipc.localhost` is a plain http host; the IPC endpoint refuses it
-            // because the webview is not the main one, not because of its URL.
-            assert_eq!(ok, bad.starts_with("http://ipc."), "{bad}");
+            assert!(check_url(bad).is_err(), "{bad}");
         }
         assert!(check_url(&format!("https://e.com/{}", "a".repeat(MAX_URL))).is_err());
     }

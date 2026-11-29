@@ -13,13 +13,18 @@ import type { PlatformWebviews, WebviewBounds } from '../platform/index';
  * floating elements with `data-kk-occludes`. */
 const COVERS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-kk-occludes]';
 
-/** Only `http(s)` pages with a host, or `about:blank`; the shell checks again. */
+/** The app itself on Windows, where WebView2 serves its schemes as `http://<scheme>.localhost`. */
+const APP_HOST = /(^|\.)(kumikit-app|kumikit-plugin|ipc|tauri|asset)\.localhost\.?$/i;
+
+/** Only `http(s)` pages with a host that is not the app, or `about:blank`; the shell
+ * checks again. */
 export function webviewUrl(raw: unknown): string | undefined {
   if (typeof raw !== 'string' || raw.length > 8192) return undefined;
   if (raw === 'about:blank') return raw;
   try {
     const u = new URL(raw);
-    return (u.protocol === 'https:' || u.protocol === 'http:') && u.hostname !== '' ? u.href : undefined;
+    const web = (u.protocol === 'https:' || u.protocol === 'http:') && u.hostname !== '';
+    return web && !APP_HOST.test(u.hostname) ? u.href : undefined;
   } catch {
     return undefined;
   }
