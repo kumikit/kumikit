@@ -194,13 +194,19 @@ export class CoreConnection {
     this.#mergeThread(thread);
   }
 
-  /** Removes a deleted thread from the workspace's thread list immediately. */
+  /** Removes a deleted thread from the workspace's thread list or side-thread map immediately. */
   removeThread(workspace: string, threadId: string): void {
     const list = this.threads[workspace];
-    if (!list) return;
-    const next = list.filter((t) => t.id !== threadId);
-    if (next.length !== list.length) {
-      this.threads = { ...this.threads, [workspace]: next };
+    if (list) {
+      const next = list.filter((t) => t.id !== threadId);
+      if (next.length !== list.length) {
+        this.threads = { ...this.threads, [workspace]: next };
+      }
+    }
+    if (threadId in this.sideThreads) {
+      const nextSide = { ...this.sideThreads };
+      delete nextSide[threadId];
+      this.sideThreads = nextSide;
     }
   }
 
@@ -221,6 +227,13 @@ export class CoreConnection {
       const next = { ...this.threads };
       delete next[workspaceId];
       this.threads = next;
+    }
+    if (Object.values(this.sideThreads).some((t) => t.workspace === workspaceId)) {
+      const nextSide: Record<string, Thread> = {};
+      for (const [id, t] of Object.entries(this.sideThreads)) {
+        if (t.workspace !== workspaceId) nextSide[id] = t;
+      }
+      this.sideThreads = nextSide;
     }
   }
 
@@ -372,7 +385,7 @@ export class CoreConnection {
 
   async #listThreads(workspace: string): Promise<void> {
     try {
-      const { threads } = await this.call('thread.list', { workspace, includeArchived: true });
+      const { threads } = await this.call('thread.list', { workspace, includeArchived: true, includeSide: true });
       for (const t of threads) this.#mergeThread(t);
     } catch {
       // Shown again after the next reconnect.

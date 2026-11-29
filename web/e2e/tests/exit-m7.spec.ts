@@ -95,6 +95,19 @@ test('M7 threads: find, slash menu, @ mentions, /later, /btw side thread, and ed
   await sideHistory.selectOption({ label: 'first side question' });
   await expect(inspector.getByRole('log', { name: 'Transcript' })).toContainText('first side question');
 
+  // Spawned / side threads also appear nested under the parent thread in the left sidebar tree
+  // with status semaphore lights and a collapsible disclosure toggle (ADR 0038).
+  const sidebar = page.getByRole('navigation', { name: 'Workspaces', exact: true });
+  const parentRow = sidebar.locator('li.row.has-children', { hasText: 'First prompt about woodworking' }).first();
+  const subList = parentRow.locator(':scope > ul.subthreads');
+  await expect(subList).toContainText('first side question');
+  await expect(subList).toContainText('second side question');
+  await expect(subList.locator('.kk-status')).toHaveCount(2);
+  await parentRow.locator(':scope > .row-line > button.thread-disclosure').click();
+  await expect(subList).toHaveCount(0);
+  await parentRow.locator(':scope > .row-line > button.thread-disclosure').click();
+  await expect(subList).toBeVisible();
+
   // Edit on the user message forks before that turn while the inspector is still open:
   // both the forked thread (with its banner) and the inspector update immediately.
   await page.locator('main').getByRole('button', { name: 'Edit prompt in fork' }).first().click();

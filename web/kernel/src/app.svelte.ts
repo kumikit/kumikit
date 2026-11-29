@@ -573,7 +573,7 @@ export class Kernel {
     if (!c) return false;
     const ok = await this.attempt('Cannot archive thread', () => c.call('thread.archive', { thread: threadId }));
     if (!ok) return false;
-    const existing = (c.threads[workspace] ?? []).find((t) => t.id === threadId);
+    const existing = (c.threads[workspace] ?? []).find((t) => t.id === threadId) ?? c.sideThreads[threadId];
     if (existing) c.noteThread({ ...existing, status: 'archived' });
     this.#clearThreadFromTabs(connection, workspace, threadId);
     this.notify('Thread archived', 'info');

@@ -17,7 +17,18 @@
     conn && tab?.thread ? { connection: tab.connection, workspace: tab.workspace, thread: tab.thread } : undefined,
   );
   const view = $derived(address ? kernel.slotsIn('thread.view', address.connection)[0] : undefined);
-  const thread = $derived(address && conn ? (conn.threads[address.workspace] ?? []).find((t) => t.id === address.thread) : undefined);
+  const thread = $derived(
+    address && conn
+      ? ((conn.threads[address.workspace] ?? []).find((t) => t.id === address.thread) ??
+        conn.sideThreads[address.thread])
+      : undefined,
+  );
+  const parentThread = $derived(
+    thread?.parent && address && conn
+      ? ((conn.threads[address.workspace] ?? []).find((t) => t.id === thread.parent) ??
+        conn.sideThreads[thread.parent])
+      : undefined,
+  );
   const slotProps = $derived(address ? { address, connection: kernel.pluginConnection(address.connection) } : undefined);
   const ws = $derived(tab && conn ? conn.workspaces.find((w) => w.id === tab.workspace) : undefined);
   const wsName = $derived(ws?.name);
@@ -129,6 +140,17 @@
             <span class="kk-status {thread.status}" aria-hidden="true"></span>
             <span>{statusText[thread.status] ?? thread.status}</span>
           </span>
+          {#if thread.side && thread.parent}
+            <button
+              type="button"
+              class="parent-pill"
+              title={`Open parent thread: ${parentThread?.title ?? thread.parent}`}
+              onclick={() => kernel.openTab(address.connection, address.workspace, thread.parent)}
+            >
+              <Icon name="arrow-left" size={11} />
+              <span>{parentThread?.title ?? 'Parent thread'}</span>
+            </button>
+          {/if}
           {#if isChat}
             <span class="kind-pill" title="Standalone chat (no project folder)">
               <Icon name="message" size={11} />
@@ -272,7 +294,8 @@
     color: var(--kk-text-secondary, CanvasText);
     white-space: nowrap;
   }
-  .kind-pill {
+  .kind-pill,
+  .parent-pill {
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -283,6 +306,18 @@
     font-size: var(--kk-font-size-small, small);
     color: var(--kk-text-secondary, CanvasText);
     white-space: nowrap;
+  }
+  .parent-pill {
+    max-width: 200px;
+    cursor: pointer;
+  }
+  .parent-pill span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .parent-pill:hover {
+    background: var(--kk-surface-hover, ButtonFace);
+    color: var(--kk-text-primary, CanvasText);
   }
   .wt-pill {
     display: inline-flex;

@@ -149,7 +149,7 @@ Svelte 5 with runes, TypeScript strict, Vite
 | Declarative renderer | Renders core plugins' declarative UI: settings forms, status items, views |
 | Theme engine | Applies the active theme's tokens as CSS custom properties ([08](08-themes.md)) |
 | Plugin manager | Overlay sheet covering most of the window (closes via its close button, Escape, or clicking outside) to discover, install, update and configure plugins on the client and on each core; agents are managed in Settings → Agents instead ([below](#agents)) |
-| Sidebar | One group per connection (label and status), with its workspaces and their threads (tree or active-threads view, worktree threads marked under their parent workspace), quick per-workspace thread creation, thread menu by right-click or the row's `⋯` button (Rename, Archive, Delete), a collapsible filterable **Archived** section at the bottom (collapsed by default, right-click Unarchive or Delete), kept current by the `workspace:<id>` topic, plus docked `sidebar.section` plugin panels |
+| Sidebar | One group per connection (label and status), with its workspaces and their threads (tree or active-threads view, worktree threads marked under their parent workspace, and spawned/side threads nested in a collapsible tree under their parent thread with live status semaphore lights), quick per-workspace thread creation, thread menu by right-click or the row's `⋯` button (Rename, Archive, Delete), a collapsible filterable **Archived** section at the bottom (collapsed by default, right-click Unarchive or Delete), kept current by the `workspace:<id>` topic, plus docked `sidebar.section` plugin panels |
 | Inspector dock | Resizable right-hand sidebar hosting `inspector.tab` plugin contributions for the active tab's core and workspace, with closable open tabs and a `+` icon menu that opens a plugin as a new tab or focuses its existing tab |
 | Cores view | Overlay sheet covering most of the window (closes via its close button, Escape, or clicking outside) that lists connections, adds a core by address and pairing code (showing the fingerprint before the code is sent) or by SSH destination, and removes one |
 
@@ -204,6 +204,11 @@ leave them out and link to it. Like the plugin manager, the page is part of the 
 and works in safe mode. It needs the `plugins` capability. For a chosen core (the active
 tab's by default, with a core selector when several are connected), it shows:
 
+- **Inter-thread communication:** when the core has a bundled inter-thread tool plugin
+  (detected by its requested thread-coordination `client` operations, without naming any
+  plugin), a single global checkbox enables or disables it across all repositories on the
+  chosen core (enabled by default; all or nothing, with no per-repository selection,
+  [ADR 0038](../decisions/0038-spawned-threads-ux-and-defaults.md)).
 - **Installed:** a card per agent with its provider icons and names, version, state,
   failures, an update when the last check found one, the permissions (collapsed), and
   **Enable…** (the same grant dialog as the plugin manager), **Disable**, **Update** and
