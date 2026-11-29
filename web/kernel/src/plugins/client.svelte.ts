@@ -10,6 +10,7 @@ import type { Kernel } from '../app.svelte';
 import Form from '../declarative/Form.svelte';
 import type { ClientPluginEntry, ClientRef } from '../platform/index';
 import { createContext } from './context';
+import { closeOverlaysOf } from '../ui/overlay';
 import { PANEL_SLOTS, mountPanel } from './panel';
 
 /** What the UI kernel reads from a UI plugin manifest. */
@@ -195,6 +196,7 @@ export class ClientPlugins {
       // A failing deactivate does not keep its contributions alive.
     }
     for (const d of a?.dispose ?? []) d();
+    closeOverlaysOf(id);
     this.kernel.slots.removePlugin(id);
     this.kernel.commands.removeSource(id);
   }

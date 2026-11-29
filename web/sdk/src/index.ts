@@ -219,6 +219,35 @@ export interface ViewHandle {
   close(): void;
 }
 
+/** Props of what a popover or dialog mounts (since 0.1.9). */
+export interface OverlayProps {
+  /** Closes the popover or dialog; focus goes back where it was. */
+  close(): void;
+}
+
+/** An open popover or dialog (since 0.1.9). */
+export interface OverlayHandle {
+  close(): void;
+  /** Settles once it is closed, by `close`, Escape, an outside click or the UI kernel. */
+  readonly closed: Promise<void>;
+}
+
+/** Options of `ctx.ui.popover` (since 0.1.9). */
+export interface PopoverOptions {
+  /** The popover's accessible name, for example "Schedule a message". */
+  label: string;
+  /** Above the anchor (the default) or below; it flips when there is no room. */
+  placement?: 'above' | 'below';
+}
+
+/** Options of `ctx.ui.dialog` (since 0.1.9). */
+export interface DialogOptions {
+  /** Shown in the dialog's header, and its accessible name. */
+  title: string;
+  /** About 400, 600 or 900 pixels wide; `medium` by default. */
+  size?: 'small' | 'medium' | 'large';
+}
+
 /** Where `ctx.ui.openView` opens a view (since 0.1.9). */
 export interface OpenViewOptions {
   /** The active pane (the default), or a new split to its right. */
@@ -417,6 +446,14 @@ export interface PluginContext {
      * workspace, and returns the instance's key. Throws if the plugin registered no view
      * with that id (since 0.1.9). */
     openView?(id: string, args?: unknown, options?: OpenViewOptions): string;
+    /** Shows `content` in a popover next to `anchor`, hosted by the UI kernel: focus moves
+     * in and back to the anchor, Escape and a click outside close it, and opening another
+     * popover closes this one (since 0.1.9). */
+    popover?(anchor: HTMLElement, content: Mountable<OverlayProps>, options: PopoverOptions): OverlayHandle;
+    /** Shows `content` in a modal dialog with a title and a close button, hosted by the UI
+     * kernel: focus stays in it and goes back when it closes; Escape and a click on the
+     * backdrop close it (since 0.1.9). */
+    dialog?(content: Mountable<OverlayProps>, options: DialogOptions): OverlayHandle;
   };
 }
 

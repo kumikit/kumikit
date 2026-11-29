@@ -1,5 +1,5 @@
-<!-- Schedule a message (06-client, Scheduled messages): a popover above the composer's clock
-     button. The message (the draft, or a nudge to continue), quick times, a date and time,
+<!-- Schedule a message (06-client, Scheduled messages): the content of the UI kernel's
+     popover (`ctx.ui.popover`) above the composer's clock button. The message (the draft, or a nudge to continue), quick times, a date and time,
      and Repeat; "More options…" offers the command triggers. Sends `thread.defer`. -->
 <script lang="ts">
   import type { QueueTrigger } from '@kumikit/protocol';
@@ -117,7 +117,8 @@
   }
 </script>
 
-<div class="schedule" role="dialog" aria-label="Schedule a message" tabindex="-1" onkeydown={onKey}>
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="schedule" onkeydown={onKey}>
   <div class="title">
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <circle cx="8" cy="8" r="5.5" />
@@ -210,19 +211,12 @@
 </div>
 
 <style>
+  /* The UI kernel's popover draws the surface (ctx.ui.popover); this is its content. */
   .schedule {
-    position: absolute;
-    right: 0;
-    bottom: calc(100% + 8px);
-    z-index: 30;
     display: grid;
     gap: 10px;
     width: min(340px, 86vw);
     padding: 12px;
-    border: 1px solid var(--kk-border-subtle, CanvasText);
-    border-radius: var(--kk-radius-large, 0);
-    background: var(--kk-surface-raised, Canvas);
-    box-shadow: var(--kk-shadow-popover, none);
     color: var(--kk-text-primary, CanvasText);
     font-size: var(--kk-font-size-small, small);
     text-align: left;

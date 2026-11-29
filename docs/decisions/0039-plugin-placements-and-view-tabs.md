@@ -50,7 +50,9 @@ and the UI SDK can't do that today:
 4. **Popovers and dialogs from the UI kernel.** `ctx.ui.popover(anchor, mountable)` and
    `ctx.ui.dialog(mountable, { title, size })` are hosted by the UI kernel: focus moves in
    and returns to the anchor, Escape and an outside click close them, they follow the
-   theme, and their motion respects `prefers-reduced-motion`. For a sandboxed panel the
+   theme, and their motion respects `prefers-reduced-motion`. A popover also takes an
+   accessible `label` (it is a `dialog` without a heading), and both return a handle to
+   close them and a promise that settles when they close. For a sandboxed panel the
    UI kernel hosts a new frame of the same panel document in the popover or dialog, with
    its own bridge.
 5. **Declarative buttons for panels.** An iframe plugin may contribute a declarative

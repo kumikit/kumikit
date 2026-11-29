@@ -60,7 +60,8 @@ test('M7 threads: find, slash menu, @ mentions, /later, /btw side thread, and ed
 
   // Schedule popover schedules a repeating deferred message and shows its rule in the queue.
   await page.locator('main').getByRole('button', { name: 'Schedule', exact: true }).click();
-  const scheduleDialog = page.locator('main').getByRole('dialog', { name: 'Schedule a message' });
+  // The UI kernel hosts the popover outside the pane (ctx.ui.popover).
+  const scheduleDialog = page.getByRole('dialog', { name: 'Schedule a message' });
   await expect(scheduleDialog).toBeVisible();
   await scheduleDialog.getByLabel('Message').fill('daily standup check');
   await scheduleDialog.getByRole('button', { name: 'Tomorrow 09:00' }).click();

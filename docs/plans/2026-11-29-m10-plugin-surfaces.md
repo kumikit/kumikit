@@ -35,7 +35,7 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
   plugin code and from commands.
 - [x] **A.3 — Workspace context.** `inspector.tab`, `sidebar.section` and `view` props carry
   `{ connection, workspace? }` without an open thread.
-- [ ] **A.4 — Popover and dialog.** `ctx.ui.popover(anchor, mountable)` and
+- [x] **A.4 — Popover and dialog.** `ctx.ui.popover(anchor, mountable)` and
   `ctx.ui.dialog(mountable, options)`, hosted by the UI kernel (focus in and back, Escape,
   outside click, reduced motion). Move the `ui-chat` Schedule popover onto it. Light and
   dark axe checks.
@@ -127,4 +127,8 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
   - The palette offers "Open <title>" for each view (opt out with `palette: false`).
   - WebKit Playwright runs need host libraries this dev machine lacks (`libflite1`); CI
     runs them.
+- **A.4 findings:** `ctx.ui.popover` takes `{ label }` for its accessible name, and both
+  calls return `{ close, closed }` (ADR 0039). Panel frames in popovers and dialogs come
+  with A.6. Hosting them exposed a `SlotHost` bug: a throwing mount counted as three
+  failures and disabled its plugin at once (fixed in its own commit).
 

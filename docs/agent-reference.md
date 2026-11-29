@@ -280,7 +280,11 @@ is about the code.
 - **Slot contributions mount untracked** (`SlotHost` mounts inside `untrack`): what a
   contribution reads while mounting must not remount it. Without it a panel that wrote to
   its storage was remounted about 1,200 times in 15 s. Pass slot props that change only
-  when they should (the sidebar's change only with the active core).
+  when they should (the sidebar's change only with the active core and workspace). It
+  reports a failing mount untracked too: `slots.fail` reads the counts it writes, so a
+  tracked call ran the effect again until the plugin was disabled.
+- **Plugin popovers and dialogs** (`ui/overlay.ts`) mount on `document.body`, outside the
+  pane, so tests find them with `page.getByRole('dialog', …)`, not inside `main`.
 - **Panels** (`plugins/panel.ts`): an iframe plugin's slots come from its manifest; the
   scope (connection, workspace) is the active tab's at each call; the policy is a pure
   function (`panelRefusal`, `topicRefusal`). On WebView2 Tauri's script also runs in the

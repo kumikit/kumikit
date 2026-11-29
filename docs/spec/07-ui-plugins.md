@@ -226,6 +226,17 @@ export default {
   panel's manifest, `palette = false` on the slot entry), and the kernel command
   `view.open { view: "<plugin>/<id>", args?, pane?, reuse? }` opens any registered view
   (since 0.1.9)
+- `ctx.ui.popover(anchor, content, { label, placement? })` and `ctx.ui.dialog(content, {
+  title, size? })` — the UI kernel's popover next to `anchor` (above it unless there is
+  no room, or `placement: 'below'`) and modal dialog (`small`, `medium` or `large`, with a
+  title and a close button). The UI kernel draws the surface with the theme, moves focus
+  to the content's first control (or the one marked `data-autofocus`) and back to the
+  anchor (or what had focus) when it closes, keeps Tab inside a dialog, and closes on
+  Escape (not during IME composition) and on a click outside a popover or on a dialog's
+  backdrop. Opening a popover closes the one open before; dialogs may stack. The content
+  gets `{ close }`; both return `{ close, closed }`. Their fade uses the motion tokens, so
+  it is instant with reduced motion. A plugin's popovers and dialogs close when it is
+  disabled; content that throws counts as a failure of the plugin (since 0.1.9)
 - `sidebar.section` mounts get `WorkspaceProps` (`connection`, and `workspace` when the
   active tab has one, with or without an open thread); `inspector.tab` mounts get
   `InspectorProps`, the same plus `address` when a thread is open. They are mounted again

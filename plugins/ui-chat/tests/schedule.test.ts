@@ -1,8 +1,16 @@
 // @vitest-environment jsdom
 import type { QueueTrigger } from '@kumikit/protocol';
-import type { PluginContext, RendererProps, ThreadView } from '@kumikit/ui-sdk';
+import type {
+  Mountable,
+  OverlayHandle,
+  OverlayProps,
+  PluginContext,
+  PopoverOptions,
+  RendererProps,
+  ThreadView,
+} from '@kumikit/ui-sdk';
 import { flushSync, mount, unmount } from 'svelte';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import Chat from '../src/Chat.svelte';
 import QueuePanel from '../src/QueuePanel.svelte';
@@ -20,8 +28,42 @@ import {
 const address = { connection: 'local', workspace: 'w', thread: 't' };
 const base: ThreadView = { address, status: 'idle', seq: 0, turns: [], pendingApprovals: [], queued: [], queue: [], live: true };
 
+/** A stand-in for the UI kernel's popover: mounts the content into a box on the body and
+ * records what was asked. The kernel's own focus, Escape and outside-click handling is
+ * tested in web/kernel/tests/overlay.svelte.test.ts. */
+interface FakePopover {
+  anchor: HTMLElement;
+  options: PopoverOptions;
+  box: HTMLElement;
+  closed: boolean;
+}
+
+afterEach(() => {
+  for (const el of document.querySelectorAll('[data-popover]')) el.remove();
+});
+
 function fakeCtx(view: ThreadView) {
   const ran: [string, unknown][] = [];
+  const popovers: FakePopover[] = [];
+  const popover = (anchor: HTMLElement, content: Mountable<OverlayProps>, options: PopoverOptions): OverlayHandle => {
+    const box = document.createElement('div');
+    box.dataset.popover = options.label;
+    document.body.append(box);
+    let done!: () => void;
+    const closed = new Promise<void>((r) => (done = r));
+    const p: FakePopover = { anchor, options, box, closed: false };
+    popovers.push(p);
+    let unmountContent: ReturnType<typeof content.mount>;
+    const close = () => {
+      if (p.closed) return;
+      p.closed = true;
+      if (typeof unmountContent === 'function') unmountContent();
+      box.remove();
+      done();
+    };
+    unmountContent = content.mount(box, { close });
+    return { close, closed };
+  };
   const ctx = {
     threads: {
       watch: (_a: unknown, fn: (v: ThreadView) => void) => {
@@ -35,9 +77,10 @@ function fakeCtx(view: ThreadView) {
       renderItem: (el: HTMLElement, p: RendererProps) => {
         el.textContent = p.item.kind === 'message' ? p.item.text : p.item.kind;
       },
+      popover,
     },
   } as unknown as PluginContext;
-  return { ctx, ran };
+  return { ctx, ran, popovers };
 }
 
 describe('schedule helpers', () => {
@@ -195,7 +238,7 @@ describe('SchedulePopover', () => {
     });
     flushSync();
 
-    const dialog = target.querySelector<HTMLElement>('[role="dialog"]')!;
+    const dialog = target.querySelector<HTMLElement>('.schedule')!;
     dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true }));
     expect(closed).toBe(0);
     dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
@@ -205,8 +248,8 @@ describe('SchedulePopover', () => {
 });
 
 describe('Chat scheduling and QueuePanel repeat display', () => {
-  it('opens the popover from the clock button, closes on outside click or Escape with focus return, and schedules the draft', () => {
-    const { ctx, ran } = fakeCtx(base);
+  it('opens the UI kernel popover from the clock button, toggles it, and schedules the draft', async () => {
+    const { ctx, ran, popovers } = fakeCtx(base);
     const target = document.createElement('div');
     document.body.appendChild(target);
     const c = mount(Chat, { target, props: { ctx, address } });
@@ -215,36 +258,44 @@ describe('Chat scheduling and QueuePanel repeat display', () => {
     const composer = target.querySelector<HTMLTextAreaElement>('textarea')!;
     composer.value = 'run nightly checks';
     composer.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
 
     const clock = target.querySelector<HTMLButtonElement>('button[aria-label="Schedule"]')!;
     clock.click();
     flushSync();
-    expect(target.querySelector('[role="dialog"][aria-label="Schedule a message"]')).toBeTruthy();
+    expect(popovers).toHaveLength(1);
+    expect(popovers[0]!.anchor).toBe(clock);
+    expect(popovers[0]!.options).toEqual({ label: 'Schedule a message' });
+    expect(clock.getAttribute('aria-expanded')).toBe('true');
+    // The draft is in the popover's message box.
+    expect(popovers[0]!.box.querySelector('textarea')!.value).toBe('run nightly checks');
 
-    // Escape closes and returns focus to the clock button.
-    target
-      .querySelector<HTMLElement>('[role="dialog"][aria-label="Schedule a message"]')!
+    // The clock button toggles it closed.
+    clock.click();
+    await Promise.resolve();
+    flushSync();
+    expect(popovers[0]!.closed).toBe(true);
+    expect(clock.getAttribute('aria-expanded')).toBe('false');
+
+    // Escape inside the content closes it through the kernel's close.
+    clock.click();
+    flushSync();
+    popovers[1]!.box
+      .querySelector<HTMLElement>('.schedule')!
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(popovers[1]!.closed).toBe(true);
+    await Promise.resolve();
     flushSync();
-    expect(target.querySelector('[role="dialog"][aria-label="Schedule a message"]')).toBeNull();
-    expect(document.activeElement).toBe(clock);
 
-    // Reopen and close via outside pointerdown.
+    // Schedule the draft: clears the composer, sends thread.defer, closes the popover.
     clock.click();
     flushSync();
-    expect(target.querySelector('[role="dialog"][aria-label="Schedule a message"]')).toBeTruthy();
-    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-    flushSync();
-    expect(target.querySelector('[role="dialog"][aria-label="Schedule a message"]')).toBeNull();
-
-    // Reopen and schedule the draft: clears composer and sends thread.defer.
-    clock.click();
-    flushSync();
-    const dialog = target.querySelector<HTMLElement>('[role="dialog"][aria-label="Schedule a message"]')!;
-    const scheduleBtn = [...dialog.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Schedule')!;
+    const box = popovers[2]!.box;
+    const scheduleBtn = [...box.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Schedule')!;
     scheduleBtn.click();
     flushSync();
 
+    expect(popovers[2]!.closed).toBe(true);
     expect(composer.value).toBe('');
     expect(ran).toHaveLength(1);
     expect(ran[0]![0]).toBe('thread.defer');
@@ -339,7 +390,7 @@ describe('Chat scheduling and QueuePanel repeat display', () => {
 
     target.querySelector<HTMLButtonElement>('button[aria-label="Schedule"]')!.click();
     flushSync();
-    const dialog = target.querySelector<HTMLElement>('[role="dialog"][aria-label="Schedule a message"]')!;
+    const dialog = document.querySelector<HTMLElement>('[data-popover="Schedule a message"]')!;
     expect(dialog.querySelector('select')).toBeNull();
     unmount(c);
   });
@@ -367,7 +418,7 @@ describe('Chat scheduling and QueuePanel repeat display', () => {
     // Open Schedule popover: message defaults to empty (not "Continue where you left off.") and notes attachment.
     target.querySelector<HTMLButtonElement>('button[aria-label="Schedule"]')!.click();
     flushSync();
-    const dialog = target.querySelector<HTMLElement>('[role="dialog"][aria-label="Schedule a message"]')!;
+    const dialog = document.querySelector<HTMLElement>('[data-popover="Schedule a message"]')!;
     expect(dialog.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('');
     expect(dialog.textContent).toContain('Includes 1 attachment from the composer.');
 

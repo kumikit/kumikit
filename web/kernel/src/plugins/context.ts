@@ -6,6 +6,7 @@ import type { Kernel } from '../app.svelte';
 import { renderMarkdown } from '../declarative/markdown';
 import { variantKey } from '../theme/engine.svelte';
 import { openModelPicker } from '../ui/open-model-picker';
+import { openOverlay } from '../ui/overlay';
 
 function fallbackText(item: TranscriptItem): string {
   return item.kind === 'message' || item.kind === 'reasoning' ? item.text : `${item.kind}\n${JSON.stringify(item, null, 2)}`;
@@ -159,6 +160,23 @@ export function createContext(k: Kernel, id: string, dispose: (() => void)[]): P
         if (options?.reuse) o.reuse = true;
         return k.openPluginView(id, view, args, o);
       },
+      popover: (anchor, content, options) =>
+        openOverlay(k.slots, {
+          kind: 'popover',
+          plugin: id,
+          content,
+          anchor,
+          label: String(options?.label ?? ''),
+          ...(options?.placement === 'below' ? { placement: 'below' as const } : {}),
+        }, anchor.ownerDocument),
+      dialog: (content, options) =>
+        openOverlay(k.slots, {
+          kind: 'dialog',
+          plugin: id,
+          content,
+          label: String(options?.title ?? ''),
+          ...(options?.size ? { size: options.size } : {}),
+        }),
       renderAccessories(el: HTMLElement, props: ComposerProps): Unmount {
         const cleanups: (() => void)[] = [];
         for (const entry of k.slotsIn('composer.accessory')) {

@@ -1,6 +1,6 @@
 /** Focus handling for dialogs: focus moves in, Tab stays in, and focus returns to where
  * it was when the dialog closes (06-client, keyboard first). */
-const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+export const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function trapFocus(node: HTMLElement): { destroy(): void } {
   const before = document.activeElement as HTMLElement | null;
