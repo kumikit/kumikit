@@ -43,15 +43,15 @@ it is in, whose `placement` says which (since 0.1.9).
 
 ## Versions
 
-The UI SDK is at **0.1.9** (0.1.0 plus sandboxed panels in 0.1.1, `CommandResult`
+The UI SDK is at **0.1.10** (0.1.0 plus sandboxed panels in 0.1.1, `CommandResult`
 and `x-secret` secret names in 0.1.2, the thread queue in `ThreadView` in 0.1.3,
 steering transcript items plus `ThreadView.notSteered` in 0.1.4, per-turn attribution,
 `ThreadView.switches` plus `handoff` transcript items in 0.1.5, `ctx.ui.pickModel`
 in 0.1.6, theme preview/import/remove helpers in 0.1.7, `Connection.protocol`,
-`Mountable.update` plus `ctx.ui.updateItem` in 0.1.8, and view tabs with `ctx.ui.openView`,
+`Mountable.update` plus `ctx.ui.updateItem` in 0.1.8, view tabs with `ctx.ui.openView`,
 workspace context without a thread, `ctx.ui.popover` and `ctx.ui.dialog`, `placements`
 with Move to…, declarative `composer.button`/`statusbar.button` for panels, and
-`ctx.ui.openExternal` in 0.1.9) and freezes at 1.0 after M5,
+`ctx.ui.openExternal` in 0.1.9, and `PanelButton.topic` live text updates in 0.1.10) and freezes at 1.0 after M5,
 before the official registry opens to third parties
 ([ADR 0014](../decisions/0014-ui-sdk-versioning.md),
 [ADR 0020](../decisions/0020-interface-freeze-after-m5.md)). A UI plugin's `api` is a
@@ -59,7 +59,8 @@ range over the UI SDK version (`api = "^0.1"`), separate from the kernel plugin 
 core plugins. The slot list and the token set of each published SDK version are files in
 `web/sdk/api/<version>/` (`slots.json`, `tokens.json`); `web/sdk/api/PUBLISHED` records
 their hashes, and a test fails if a published version changes. A version that changes neither list
-(0.1.1 through 0.1.8) adds no directory; its lists are those of 0.1.0. Version 0.1.9 adds
+(0.1.1 through 0.1.8, and 0.1.10) adds no directory; its lists are those of the preceding
+published snapshot. Version 0.1.9 adds
 `composer.button` and `statusbar.button` in `web/sdk/api/0.1.9/`.
 
 ## Manifest
@@ -139,7 +140,10 @@ Decided in [ADR 0019](../decisions/0019-sandboxed-panels.md).
   is loaded only when its slot is shown.
 - **Buttons.** A button entry has `id`, `title` (its accessible name and the title of what
   it opens), an optional `icon` (an `.svg` in the package, drawn in the text color as a
-  mask), `text` (next to the icon, up to 40 characters), `tooltip`, and `opens`:
+  mask), `text` (next to the icon, up to 40 characters), `tooltip`, an optional `topic`
+  (`{ plugin, name, scope? }`, where `plugin` is in `requires.core`; `plugin.topic` events
+  whose `data` carries `{ text?, tooltip? }` update the button's text and tooltip live),
+  and `opens`:
   `{ in = "popover" }` (next to the button), `{ in = "dialog", size = "small" }` (or
   `medium`, `large`) or `{ in = "tab", view = "<view id>" }` (opens or focuses one of the
   plugin's views). A popover or dialog holds a new frame of the panel document with its
@@ -190,7 +194,10 @@ Decided in [ADR 0019](../decisions/0019-sandboxed-panels.md).
     `provider.list`, `provider.models`, `plugin.list`, and subscriptions to `thread:` and
     `workspace:` topics, with thread and workspace reads limited to the tab's workspace;
   - `<pluginId>/*` methods of the plugins in its `requires.core`; their `workspace`
-    param is always the tab's (the bridge replaces whatever the panel sends).
+    param is always the tab's (the bridge replaces whatever the panel sends);
+  - `plugin:<pluginId>/<name>` and `plugin:<pluginId>/<name>/<workspace>` topics of the
+    plugins in its `requires.core`; for workspace-scoped topics the bridge rewrites the
+    workspace to the tab's (and refuses when the tab has no workspace).
 
   Everything else fails with `permission_denied`: other connections, writes (`thread.send`,
   approvals, `plugin.*`, `registry.*`, `settings.*`, `secret.*`, `auth.*`,

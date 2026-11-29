@@ -218,6 +218,18 @@ and both sides ignore fields they do not know.
 | `usage.limits` | `provider?` | `providers`: `{ provider, limits?, observed? }` for every available provider in `provider.list` order, or the one asked for (`not_found` if unknown). `limits` is the latest snapshot (`{ plan?, account?, accountUrl?, windows }`, each window `{ id, label, group?, usedPercent (0–100), resetsAt?, model? }`); absent when none was reported or the provider said it has none. `observed` is when it was taken. |
 | `usage.refresh` | `provider` | `{ provider, limits?, observed }`. Asks the provider to read its plan limits now ([05](05-providers.md#usage-and-limits)). Within 60 s of the last refresh of that provider it returns the stored snapshot instead. `unsupported` for a provider without a reader (`ProviderInfo.readsLimits` absent), `plugin_failed` when the reader fails, `not_found` for an unknown provider. |
 
+### Additions in 0.15
+
+Plugin topics and confirmations outside a turn
+([ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md)):
+
+- Plugin topics `plugin:<id>/<name>` (core-scoped) and `plugin:<id>/<name>/<workspace>`
+  (workspace-scoped) ([below](#plugin-topics)), with capability `plugin_topics`.
+- `confirm.requested` notification (`{ id, plugin, summary, detail? }`) and
+  `confirm.respond` request (`{ id, confirmed }` → `{}`), with capability `confirm`: a
+  plugin method or `command.run` running on a connection asks that connection's user to
+  confirm an action and waits for their answer ([03](03-kernel.md#confirmations)).
+
 ### Additions in 0.14
 
 - `core.stats` (above): the core's memory, database size, active turns, processes and
@@ -356,6 +368,7 @@ its files were removed).
 |---|---|
 | `events.event` | One event on a subscribed topic (below) |
 | `core.pluginsChanged` | `plugins`, as in `core.hello` |
+| `confirm.requested` | `{ id, plugin, summary, detail? }` — a running plugin method or command asks the user to confirm an action (since 0.15) |
 
 ### Errors
 
@@ -398,9 +411,10 @@ per-thread sequence number. Clients read state by subscribing.
               "kind": "text.delta", "data": { "turn": "t3", "text": "Looking at…" } } }
 ```
 
-Topics: `thread:<id>`, `workspace:<id>` and `usage` are defined. `core` (plugins, status)
-and `approvals` (all pending approvals on this core) are reserved: subscribing to them
-fails with `unsupported` until their delivery rules are specified.
+Topics: `thread:<id>`, `workspace:<id>`, `usage` and `plugin:<id>/<name>[/<workspace>]`
+are defined. `core` (plugins, status) and `approvals` (all pending approvals on this core)
+are reserved: subscribing to them fails with `unsupported` until their delivery rules are
+specified.
 
 ### Workspace topic
 
@@ -435,6 +449,26 @@ can follow it without polling:
   counts from 1 within the subscription.
 - A listener that falls behind gets every provider's `usage.limits` again, so it
   converges.
+
+### Plugin topics
+
+`plugin:<id>/<name>` (core-scoped) and `plugin:<id>/<name>/<workspace>` (workspace-scoped)
+carry live JSON events published by an enabled core plugin (since 0.15;
+[ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md)):
+
+| Kind | Data |
+|---|---|
+| `plugin.topic` | `{ plugin, kind, data }`: `plugin` is the plugin id, `kind` is the plugin-defined event kind, `data` is its JSON payload |
+
+- Every topic must be declared under `[contributes] topics` in the plugin's manifest;
+  subscribing to an undeclared topic or disabled plugin fails with `not_found`, and a
+  scope mismatch (a workspace on a `core` topic, or none on a `workspace` topic) fails
+  with `invalid_params`.
+- Like workspace and usage topics, plugin topics have no log: `after` must be 0
+  (otherwise `invalid_params`), `head` is 0, and `seq` counts from 1 within the
+  subscription. Late subscribers read current state through a plugin method.
+- Workspace-scoped topics deliver only events published for that workspace; an unknown
+  workspace gives `not_found`.
 
 The rules below are for thread topics.
 

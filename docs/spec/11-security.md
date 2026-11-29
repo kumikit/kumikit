@@ -9,7 +9,8 @@ programs as the user, and the conversation history.
 
 | Threat | Control |
 |---|---|
-| A malicious or buggy core plugin reads files or secrets | WASM sandbox; no filesystem except its data directory; `files` and `secrets` permissions checked on every host call |
+| A malicious or buggy core plugin reads files or secrets | WASM sandbox; no filesystem except its data directory; `files` and `secrets` permissions checked on every host call; `kumikit:host/files` refuses `..`, absolute paths, drive prefixes and symlinks that resolve outside the acting workspace |
+| A plugin performs a destructive action from a UI click unnoticed | Destructive plugin methods call `kumikit:host/confirm`, which asks the calling connection's user via a UI kernel dialog and fails with `cancelled` when no client is attached |
 | A plugin exfiltrates data | No network unless `network` lists hosts; the host enforces the list for `wasi:http` |
 | A plugin escapes through a spawned program | `spawn` is an explicit, prominently explained permission; only listed executables; cwd limited to workspaces; minimal environment |
 | A plugin exhausts the core | Memory limits, epoch interruption, restart with backoff, per-plugin process accounting |

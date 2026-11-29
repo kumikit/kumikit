@@ -327,3 +327,20 @@ Decided in [ADR 0025](../decisions/0025-tool-gateway.md).
 - Limits: input and result at most 1 MiB each (a longer result is cut and says so), 4
   calls in flight per session, the tool plugin's call limit and 5 minutes of wall time per
   call. Cancelling the turn cancels its calls.
+
+## Confirmations
+
+Decided in [ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md).
+
+- Outside an agent turn, a plugin method (`<plugin>/<method>`) or command (`command.run`)
+  can call `kumikit:host/confirm.ask(summary, detail)` to ask the user before performing a
+  destructive action (for example deleting a file or merging a pull request).
+- No manifest permission is needed because the call only asks the user.
+- The core sends a `confirm.requested` notification (`{ id, plugin, summary, detail? }`)
+  on the client connection that started the call and waits for `confirm.respond { id,
+  confirmed }` on that same connection. Plugin method and command calls run concurrently
+  with the connection's read loop so `confirm.respond` and other RPCs are never blocked.
+- The UI kernel shows a confirmation dialog naming the plugin, `summary` and optional
+  `detail`. Answering Confirm sends `confirmed: true`; cancelling sends `confirmed: false`.
+- When called with no client attached (for example from a schedule) or when the calling
+  connection closes before answering, `confirm.ask` fails with `cancelled`.

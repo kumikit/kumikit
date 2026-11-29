@@ -26,18 +26,24 @@ core plugins with a UI plugin on top. The core can't serve them yet:
    events on its own topics, `plugin:<plugin id>/<name>`, at any time. They need no
    permission, because a plugin can only publish under its own id. Like the workspace
    topic they have no log (`after` is 0), so a client that subscribes late reads current
-   state through a plugin method. Clients subscribe with `events.subscribe`. A topic
-   declared in the manifest as `scope = "workspace"` (`plugin:<id>/<name>/<workspace>`)
-   is only delivered to connections that may see that workspace. A panel may subscribe to
-   the topics of the plugins in its `requires.core`; for workspace topics the bridge sets
-   the workspace to the panel's tab, as it does for method params.
+   state through a plugin method. Clients subscribe with `events.subscribe`; events arrive
+   with literal kind `plugin.topic` and `data: { plugin, kind, data }` (matching
+   `plugin.event`), so they never widen or collide with typed thread, workspace or usage
+   event kinds. A topic declared in the manifest as `scope = "workspace"`
+   (`plugin:<id>/<name>/<workspace>`) is only delivered to connections that may see that
+   workspace. A panel may subscribe to the topics of the plugins in its `requires.core`;
+   for workspace topics the bridge sets the workspace to the panel's tab, as it does for
+   method params. Declarative `statusbar.button` and `composer.button` entries can bind
+   live text and tooltip updates to such a topic (`topic = { plugin, name, scope? }`).
 2. **`kumikit:host/files`.** The deferred interface, gated by `permissions.files` and
    limited to the workspaces the plugin acts for: `list` (one directory, optionally
-   honouring `.gitignore`), `stat`, `read` (byte range, capped size), and with
-   `workspace` access `write`, `rename`, `remove` and `create-dir`. A `watch` resource
-   reports changes under a path, debounced, and the plugin can forward them to a topic.
-   Paths are relative to the workspace root; `..`, absolute paths and symlinks that leave
-   the workspace are refused, as in package unpacking.
+   honouring `.gitignore`), `stat`, `read` (byte range, capped at 4 MiB), and with
+   `workspace` access `write`, `rename`, `remove` and `create-dir`. A `watcher` resource
+   (returned by `watch`) reports debounced changes under a path via `subscribe`/`next`,
+   and provides `forward(topic)` so a single-threaded WASI 0.2 plugin can forward
+   debounced change batches directly to one of its declared topics without blocking an
+   RPC call. Paths are relative to the workspace root; `..`, absolute paths and symlinks
+   that leave the workspace are refused, as in package unpacking.
 3. **Confirmations outside a turn.** A new `confirm(summary, detail)` host call for plugin
    methods and commands asks the user of the connection that made the call, and waits for
    the answer. It shows as a UI kernel dialog; with no client attached it fails with
