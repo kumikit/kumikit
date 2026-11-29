@@ -50,6 +50,12 @@ url = "2.5.8"
 [target."cfg(unix)".dependencies]
 rustix = { version = "1.1.6", features = ["process", "system"] }
 
+# Plugins' child webviews on Linux are placed in a GTK overlay (ADR 0042): Tauri packs
+# them into a box. Both crates already come with Tauri.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18.2"
+webkit2gtk = "2.0.2"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", default-features = false, features = ["keychain"] }
 

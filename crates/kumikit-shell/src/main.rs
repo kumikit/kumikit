@@ -4,6 +4,10 @@
 // No console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "linux")]
+#[path = "gtk_layer.rs"]
+mod gtk_layer;
+
 use std::borrow::Cow;
 use std::path::PathBuf;
 
@@ -425,6 +429,12 @@ async fn webview_create(
     if let Some(main) = app.get_webview("main") {
         let _ = main.set_auto_resize(true);
     }
+    #[cfg(target_os = "linux")]
+    webview
+        .with_webview(move |pw| {
+            gtk_layer::adopt(&pw.inner(), bounds.x, bounds.y, bounds.width, bounds.height);
+        })
+        .map_err(tauri_err)?;
     if !visible {
         webview.hide().map_err(tauri_err)?;
     }
@@ -443,10 +453,18 @@ fn webview_set_bounds(
 ) -> Result<(), CommandError> {
     let bounds = bounds.checked().map_err(web_err)?;
     let w = plugin_webview(&app, &shell, &label)?;
-    w.set_position(LogicalPosition::new(bounds.x, bounds.y))
-        .map_err(tauri_err)?;
-    w.set_size(LogicalSize::new(bounds.width, bounds.height))
-        .map_err(tauri_err)?;
+    #[cfg(target_os = "linux")]
+    w.with_webview(move |pw| {
+        gtk_layer::place(&pw.inner(), bounds.x, bounds.y, bounds.width, bounds.height);
+    })
+    .map_err(tauri_err)?;
+    #[cfg(not(target_os = "linux"))]
+    {
+        w.set_position(LogicalPosition::new(bounds.x, bounds.y))
+            .map_err(tauri_err)?;
+        w.set_size(LogicalSize::new(bounds.width, bounds.height))
+            .map_err(tauri_err)?;
+    }
     #[cfg(feature = "test-hooks")]
     report_bounds(&label, bounds);
     Ok(())
@@ -1016,7 +1034,12 @@ fn main() {
             if !driven {
                 window = window.data_directory(client.join("webview"));
             }
-            window.build()?;
+            let window = window.build()?;
+            // Plugins' pages go into an overlay over the app's webview (ADR 0042).
+            #[cfg(target_os = "linux")]
+            gtk_layer::install(&window.default_vbox()?);
+            #[cfg(not(target_os = "linux"))]
+            let _ = window;
             Ok(())
         })
         .run(tauri::generate_context!());
