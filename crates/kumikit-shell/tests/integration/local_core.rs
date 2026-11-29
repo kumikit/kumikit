@@ -15,7 +15,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 const DEADLINE: Duration = Duration::from_secs(60);
 
 /// The core binary built next to this test (`cargo test --workspace` builds it).
-fn core_bin() -> PathBuf {
+pub(crate) fn core_bin() -> PathBuf {
     // Tests run from somewhere under the profile directory (`deps/` or `build/…`); the
     // binaries sit in the profile directory itself.
     let exe = std::env::current_exe().unwrap();
@@ -64,7 +64,7 @@ fn dirs() -> Dirs {
     Dirs { _root: root, core }
 }
 
-fn short_tmp() -> PathBuf {
+pub(crate) fn short_tmp() -> PathBuf {
     if cfg!(unix) {
         PathBuf::from("/tmp")
     } else {

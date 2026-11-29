@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod local_core;
+mod proxy;
 mod registry;
 
 #[test]

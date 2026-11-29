@@ -30,6 +30,12 @@ fn main() {
         "window_chrome",
         "pick_attachments",
         "open_external",
+        "proxy_listen",
+        "proxy_close",
+        "webview_create",
+        "webview_set_bounds",
+        "webview_navigate",
+        "webview_action",
         "test_report",
     ]);
     if let Err(e) = tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest)) {

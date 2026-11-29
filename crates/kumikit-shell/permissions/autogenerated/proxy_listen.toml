@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-proxy-listen"
+description = "Enables the proxy_listen command without any pre-configured scope."
+commands.allow = ["proxy_listen"]
+
+[[permission]]
+identifier = "deny-proxy-listen"
+description = "Denies the proxy_listen command without any pre-configured scope."
+commands.deny = ["proxy_listen"]
