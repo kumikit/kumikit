@@ -37,6 +37,43 @@ pub const PTY_MAX_WRITE: usize = 256 * 1024;
 
 const PTY_READ_CHUNK: usize = 8192;
 
+/// ConPTY's start-up cursor position request (`ESC [ 6 n`), Windows only: see
+/// [`answer_startup_query`].
+#[cfg_attr(not(windows), allow(dead_code))]
+const CURSOR_QUERY: &[u8] = b"\x1b[6n";
+
+/// How far into a session's first output ConPTY's start-up query is looked for.
+#[cfg_attr(not(windows), allow(dead_code))]
+const STARTUP_WINDOW: usize = 256;
+
+/// Removes ConPTY's start-up cursor position request from the first output of a session
+/// and returns whether it was there. ConPTY (created by `portable-pty` with
+/// `PSEUDOCONSOLE_INHERIT_CURSOR`) sends it once and holds every later byte until it is
+/// answered. The kernel answers it itself: a session may run with no terminal attached,
+/// and a terminal that reattached would otherwise answer the replayed request again,
+/// typing the reply into the shell.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn answer_startup_query(data: &mut Vec<u8>, seen: usize) -> bool {
+    if seen >= STARTUP_WINDOW {
+        return false;
+    }
+    match data
+        .windows(CURSOR_QUERY.len())
+        .position(|w| w == CURSOR_QUERY)
+    {
+        Some(at) if seen + at < STARTUP_WINDOW => {
+            data.drain(at..at + CURSOR_QUERY.len());
+            true
+        }
+        _ => false,
+    }
+}
+
+/// How long after the child exits ConPTY may still render its last output before the
+/// pseudo-console is closed (Windows only). ConPTY ends its output only when closed.
+#[cfg(windows)]
+const CONPTY_FLUSH: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// What a plugin asks to open in a PTY.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PtyOpenRequest {
@@ -289,22 +326,49 @@ impl Supervisor {
         );
 
         let (exit_tx, exit_rx) = oneshot::channel::<Option<i32>>();
+        #[cfg(windows)]
+        let conpty = Arc::clone(&session);
         tokio::task::spawn_blocking(move || {
             let code = child
                 .wait()
                 .ok()
                 .map(|s| i32::try_from(s.exit_code()).unwrap_or(1));
             let _ = exit_tx.send(code);
+            // ConPTY keeps its output open after the child exits; closing the
+            // pseudo-console ends it, so the reader sees EOF and the session is marked
+            // exited. The flush delay lets ConPTY render the child's last output first.
+            #[cfg(windows)]
+            {
+                std::thread::sleep(CONPTY_FLUSH);
+                lock(&conpty.writer).take();
+                lock(&conpty.master).take();
+            }
         });
 
         let reader_session = Arc::clone(&session);
         tokio::task::spawn_blocking(move || {
             let mut buf = [0u8; PTY_READ_CHUNK];
+            #[cfg(windows)]
+            let mut seen = 0usize;
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
-                        reader_session.push_output(buf[..n].to_vec());
+                        #[allow(unused_mut)]
+                        let mut data = buf[..n].to_vec();
+                        #[cfg(windows)]
+                        {
+                            if answer_startup_query(&mut data, seen) {
+                                // The cursor is at the top left of a new console.
+                                if let Some(w) = lock(&reader_session.writer).as_mut() {
+                                    let _ = w.write_all(b"\x1b[1;1R").and_then(|()| w.flush());
+                                }
+                            }
+                            seen = seen.saturating_add(n);
+                        }
+                        if !data.is_empty() {
+                            reader_session.push_output(data);
+                        }
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(_) => break,
@@ -685,6 +749,20 @@ mod tests {
         {
             ("cmd.exe", vec!["/Q".into()])
         }
+    }
+
+    #[test]
+    fn conpty_s_start_up_query_is_taken_out_once_near_the_start() {
+        let mut first = b"\x1b[?9001h\x1b[6nhello".to_vec();
+        assert!(answer_startup_query(&mut first, 0));
+        assert_eq!(first, b"\x1b[?9001hhello");
+        // A program's own query later in the session is left for the terminal.
+        let mut later = b"\x1b[6n".to_vec();
+        assert!(!answer_startup_query(&mut later, STARTUP_WINDOW));
+        assert_eq!(later, b"\x1b[6n");
+        let mut none = b"plain output".to_vec();
+        assert!(!answer_startup_query(&mut none, 0));
+        assert_eq!(none, b"plain output");
     }
 
     fn grants_for(programs: &[&str]) -> Grants {
