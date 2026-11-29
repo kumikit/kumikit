@@ -327,7 +327,7 @@ async fn pty_refused_over_remote_access_until_enabled() {
         assert!(paired.get("result").is_some(), "{paired}");
         let hello = rreq(
             "core.hello",
-            json!({ "protocol": "0.16", "client": { "name": "remote-test", "version": "0" } }),
+            json!({ "protocol": "0.17", "client": { "name": "remote-test", "version": "0" } }),
         )
         .await;
         assert!(hello.get("result").is_some(), "{hello}");

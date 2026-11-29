@@ -29,7 +29,9 @@ use kumikit_protocol::methods::{
     self as m, AuthPairParams, AuthPairResult, AuthTokenParams, AuthTokenResult, Method,
     PairingCode,
 };
-use kumikit_protocol::remote::{CLOSE_REVOKED, RPC_PATH, format_code, valid_device_name};
+use kumikit_protocol::remote::{
+    CLOSE_REVOKED, PROXY_PATH, RPC_PATH, format_code, valid_device_name,
+};
 use kumikit_protocol::{ErrorCode, RpcError};
 use serde_json::Value;
 use tokio::net::TcpListener;
@@ -239,6 +241,13 @@ async fn route(
         }
         return upgrade(req, shared, permit, deadline, None);
     }
+    // Port proxy tunnels come from the desktop shell, never from a page: a browser's
+    // cookie does not open one.
+    if req.uri().path() == PROXY_PATH && !req.headers().contains_key(header::ORIGIN) {
+        return upgrade_with(req, permit, move |ws, permit| {
+            proxy_tunnel(ws, shared, permit, deadline)
+        });
+    }
     // Not a WebSocket: this connection no longer takes an unauthenticated place.
     drop(permit.lock().unwrap_or_else(|p| p.into_inner()).take());
     match shared.remote.web.clone() {
@@ -262,12 +271,29 @@ fn header_has(req: &Request<Incoming>, name: header::HeaderName, token: &str) ->
 type Preauthenticated = (String, broadcast::Receiver<String>);
 
 fn upgrade(
-    mut req: Request<Incoming>,
+    req: Request<Incoming>,
     shared: Arc<Shared>,
     permit: Arc<Mutex<Option<OwnedSemaphorePermit>>>,
     deadline: Instant,
     pre: Option<Preauthenticated>,
 ) -> Response<Body> {
+    upgrade_with(req, permit, move |ws, permit| {
+        connection(ws, shared, permit, deadline, pre)
+    })
+}
+
+type Upgraded = WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>;
+
+/// Answers a WebSocket upgrade and hands the socket to `then` once upgraded.
+fn upgrade_with<F, Fut>(
+    mut req: Request<Incoming>,
+    permit: Arc<Mutex<Option<OwnedSemaphorePermit>>>,
+    then: F,
+) -> Response<Body>
+where
+    F: FnOnce(Upgraded, OwnedSemaphorePermit) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
     let key = req.headers().get(header::SEC_WEBSOCKET_KEY).cloned();
     let ok = req.method() == hyper::Method::GET
         && header_has(&req, header::UPGRADE, "websocket")
@@ -298,7 +324,7 @@ fn upgrade(
             Some(ws::config()),
         )
         .await;
-        connection(ws, shared, permit, deadline, pre).await;
+        then(ws, permit).await;
     });
     let mut r = Response::new(Full::new(Bytes::new()));
     *r.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
@@ -354,6 +380,99 @@ async fn connection<S>(
     };
     drop(permit);
     serve(ws, &shared, kernel, device, revocations).await;
+}
+
+/// One `/proxy` WebSocket: `proxy.attach` with the device token and the proxy's ticket,
+/// then raw bytes to and from the proxy's loopback port (ADR 0042).
+async fn proxy_tunnel<S>(
+    mut ws: WebSocketStream<S>,
+    shared: Arc<Shared>,
+    permit: OwnedSemaphorePermit,
+    deadline: Instant,
+) where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let kernel = shared.host.manager().kernel().clone();
+    let attached = tokio::time::timeout_at(deadline, async {
+        let text = loop {
+            match ws.next().await {
+                Some(Ok(Message::Text(t))) => break t,
+                Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_))) => {}
+                _ => return Err(None),
+            }
+        };
+        let value: Value = serde_json::from_str(text.as_str()).unwrap_or(Value::Null);
+        let id: Option<RequestId> = value
+            .get("id")
+            .and_then(|v| serde_json::from_value(v.clone()).ok());
+        let refused =
+            |msg: &str| Some((id.clone(), RpcError::new(ErrorCode::Unauthenticated, msg)));
+        if value.get("method").and_then(Value::as_str) != Some(m::ProxyAttach::NAME) {
+            return Err(refused("attach first: proxy.attach"));
+        }
+        let Ok(p) = serde_json::from_value::<m::ProxyAttachParams>(
+            value.get("params").cloned().unwrap_or(Value::Null),
+        ) else {
+            return Err(refused("proxy.attach needs token, id and ticket"));
+        };
+        let device = kernel
+            .device_authenticate(&pairing::token_hash(&p.token))
+            .await
+            .ok()
+            .flatten()
+            .ok_or_else(|| refused("unknown or revoked device token"))?;
+        if !kernel.allow_remote_ports().await.unwrap_or(false) {
+            return Err(Some((
+                id.clone(),
+                RpcError::new(
+                    ErrorCode::PermissionDenied,
+                    "port forwarding is disabled over remote access",
+                ),
+            )));
+        }
+        let (port, alive) = shared
+            .info
+            .proxies
+            .attach(&p.id, &device.id, &p.ticket)
+            .map_err(|e| refused(&e.to_string()))?;
+        Ok((id, port, alive))
+    })
+    .await;
+    let (id, port, alive) = match attached {
+        Ok(Ok(v)) => v,
+        Ok(Err(Some((id, err)))) => {
+            tracing::debug!("proxy.attach refused");
+            send_error(&mut ws, id, err).await;
+            let _ = ws.close(None).await;
+            return;
+        }
+        Ok(Err(None)) | Err(_) => {
+            let _ = ws.close(None).await;
+            return;
+        }
+    };
+    drop(permit);
+    let tcp = match crate::proxy::dial(port).await {
+        Ok(t) => t,
+        Err(e) => {
+            let err = RpcError::new(
+                ErrorCode::Unavailable,
+                format!("nothing is listening on port {port} of the core's machine ({e})"),
+            );
+            send_error(&mut ws, id, err).await;
+            let _ = ws.close(None).await;
+            return;
+        }
+    };
+    let Some(id) = id else {
+        return;
+    };
+    let ok = serde_json::to_string(&RpcResponse::success(id, Value::Object(Default::default())))
+        .unwrap_or_default();
+    if ws.send(Message::text(ok)).await.is_err() {
+        return;
+    }
+    crate::proxy::pipe(ws, tcp, alive).await;
 }
 
 /// The JSON-RPC server for an authenticated device, until it leaves or is revoked.

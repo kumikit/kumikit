@@ -12,4 +12,9 @@ homeDir?: string,
 /**
  * Whether paired remote connections (TLS/relay) may use PTY sessions (since 0.16).
  */
-allowRemoteTerminals?: boolean, };
+allowRemoteTerminals?: boolean, 
+/**
+ * Whether paired remote connections (TLS/relay) may forward the core's loopback ports
+ * (since 0.17).
+ */
+allowRemotePorts?: boolean, };

@@ -1,0 +1,15 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 8,
+    "method": "proxy.close",
+    "params": {
+      "id": "px-0123456789abcdef01234567"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 8,
+    "result": {}
+  }
+]

@@ -298,21 +298,22 @@ impl Kernel {
     /// terminal policy).
     pub async fn core_config(&self) -> KernelResult<CoreConfigResult> {
         let default_home = self.inner.default_home_dir.to_string_lossy().into_owned();
-        let (saved_home, saved_pty) = self
+        let (saved_home, saved_pty, saved_ports) = self
             .inner
             .store
             .read(|c| {
                 let h = repo::core_setting_get(c, "home_dir")?;
                 let p = repo::core_setting_get(c, "allow_remote_terminals")?;
-                Ok::<_, KernelError>((h, p))
+                let f = repo::core_setting_get(c, "allow_remote_ports")?;
+                Ok::<_, KernelError>((h, p, f))
             })
             .await?;
         let home_dir = saved_home.unwrap_or_else(|| default_home.clone());
-        let allow_remote_terminals = saved_pty.as_deref() == Some("true");
         Ok(CoreConfigResult {
             home_dir,
             default_home_dir: default_home,
-            allow_remote_terminals,
+            allow_remote_terminals: saved_pty.as_deref() == Some("true"),
+            allow_remote_ports: saved_ports.as_deref() == Some("true"),
         })
     }
 
@@ -327,6 +328,17 @@ impl Kernel {
         Ok(saved.as_deref() == Some("true"))
     }
 
+    /// Whether paired remote connections (TLS/relay) may forward the core's loopback ports
+    /// (`proxy.open`; default `false`; ADR 0042).
+    pub async fn allow_remote_ports(&self) -> KernelResult<bool> {
+        let saved = self
+            .inner
+            .store
+            .read(|c| repo::core_setting_get(c, "allow_remote_ports"))
+            .await?;
+        Ok(saved.as_deref() == Some("true"))
+    }
+
     /// Updates the Kumikit home directory (`None` or empty resets to the platform default).
     pub async fn set_core_config(
         &self,
@@ -334,18 +346,20 @@ impl Kernel {
     ) -> KernelResult<CoreConfigResult> {
         self.set_core_config_params(kumikit_protocol::methods::CoreConfigSetParams {
             home_dir,
-            allow_remote_terminals: None,
+            ..Default::default()
         })
         .await
     }
 
     /// Applies `core.config.set` parameters. Passing `{}` resets `homeDir` to default for
-    /// backwards compatibility; passing only `allowRemoteTerminals` leaves `homeDir` intact.
+    /// backwards compatibility; passing only `allowRemoteTerminals` or `allowRemotePorts`
+    /// leaves `homeDir` intact.
     pub async fn set_core_config_params(
         &self,
         params: kumikit_protocol::methods::CoreConfigSetParams,
     ) -> KernelResult<CoreConfigResult> {
-        let touch_home = params.home_dir.is_some() || params.allow_remote_terminals.is_none();
+        let touch_home = params.home_dir.is_some()
+            || (params.allow_remote_terminals.is_none() && params.allow_remote_ports.is_none());
         if touch_home {
             let cleaned = params
                 .home_dir
@@ -384,6 +398,13 @@ impl Kernel {
             self.inner
                 .store
                 .write(move |c| repo::core_setting_set(c, "allow_remote_terminals", val))
+                .await?;
+        }
+        if let Some(allow) = params.allow_remote_ports {
+            let val = if allow { "true" } else { "false" };
+            self.inner
+                .store
+                .write(move |c| repo::core_setting_set(c, "allow_remote_ports", val))
                 .await?;
         }
         self.core_config().await
