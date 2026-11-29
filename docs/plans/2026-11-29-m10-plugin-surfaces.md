@@ -47,7 +47,7 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
 - [x] **A.7 — `ctx.ui.openExternal`.** System browser in the desktop app through
   `tauri-plugin-opener` (`open_external` in the shell), a new tab in the browser client;
   first use per plugin and host shows the URL.
-- [ ] **A.8 — UI SDK release.** New `web/sdk/api/<version>/` snapshot (slots, tokens),
+- [x] **A.8 — UI SDK release.** New `web/sdk/api/<version>/` snapshot (slots, tokens),
   `PUBLISHED`, `UI_SDK_VERSION`, templates and `07-ui-plugins.md`/`06-client.md`.
 - [ ] **A.9 — Verify.** `npm run check`, `npm test`, bundle budget, Playwright Chromium,
   Linux desktop e2e, `check-templates.sh`, docs checks.

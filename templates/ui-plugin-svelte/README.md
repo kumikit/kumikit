@@ -14,10 +14,13 @@ other cores or the network. Copy this folder to start your own.
 ## Make it yours
 
 1. In `package/plugin.toml`, set `id`, name, description and repository, and choose the
-   slot (`inspector.tab`, `sidebar.section`, `view` or `settings.page`).
+   slot (`inspector.tab`, `sidebar.section`, `view`, `settings.page`, `composer.button` or
+   `statusbar.button`). A panel in `inspector.tab`, `sidebar.section` or `view` can list
+   `placements` so the user can move it with **Move to…**.
 2. Write the panel in `src/Panel.svelte`. `ctx.connection.call` reads the core
    (`plugin.list`, `thread.list`, `thread.get`, …); `ctx.threads.watch` follows a thread;
-   `ctx.storage` keeps small values on this client.
+   `ctx.storage` keeps small values on this client; `ctx.ui.openView` opens one of the
+   plugin's views in a tab, and `ctx.ui.openExternal` opens an `https` link in the browser.
 3. If it must contact a web service, list the host in `[ui] network`; users see it.
 
 ## Build and sign
