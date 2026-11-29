@@ -46,11 +46,18 @@ test('sidebars resize and collapse, splits start new threads, and right inspecto
 
   await open(page, kk);
 
-  // Verify top bar layout: left sidebar toggle + New chat button, without redundant Open project folder / New thread buttons.
+  // Verify top bar layout: left sidebar toggle only on the left, without New chat / Open project folder / New thread buttons.
   const topbar = page.locator('header.topbar');
-  await expect(topbar.getByRole('button', { name: 'New chat' })).toBeVisible();
+  await expect(topbar.getByRole('button', { name: 'New chat' })).toHaveCount(0);
   await expect(topbar.getByRole('button', { name: 'Open project folder' })).toHaveCount(0);
   await expect(topbar.getByRole('button', { name: 'New thread' })).toHaveCount(0);
+
+  // Verify core header actions in the sidebar: New chat sits right before Open folder….
+  const coreHead = page.getByRole('navigation', { name: 'Workspaces', exact: true }).locator('.core .head').first();
+  const coreHeadButtons = await coreHead.getByRole('button').evaluateAll((els) =>
+    els.map((el) => el.getAttribute('aria-label')),
+  );
+  expect(coreHeadButtons).toEqual(['New chat', 'Open folder…']);
 
   // Verify core icon uses the connected state styling.
   await expect(page.locator('[data-core-status="connected"]')).toBeVisible();
@@ -96,8 +103,8 @@ test('sidebars resize and collapse, splits start new threads, and right inspecto
   await page.locator('[data-overlay-scrim]').click({ position: { x: 8, y: 8 } });
   await expect(page.locator('[data-overlay="cores"]')).toHaveCount(0);
 
-  // Start a standalone Chat directly from the top bar without selecting a project folder.
-  await topbar.getByRole('button', { name: 'New chat' }).click();
+  // Start a standalone Chat directly from the core header in the sidebar without selecting a project folder.
+  await coreHead.getByRole('button', { name: 'New chat' }).click();
   await expect(page.getByRole('heading', { name: 'New chat' })).toBeVisible();
   // Chats do not show a Git branch/worktree picker.
   await expect(page.getByRole('button', { name: /^Git (branch|worktree):/ })).toHaveCount(0);

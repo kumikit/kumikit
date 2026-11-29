@@ -16,8 +16,8 @@ test('a thread is renamed from its row menu, and Escape cancels', async ({ page,
   await page.getByRole('button', { name: 'Grant and enable' }).click();
   await page.locator('[data-overlay-scrim]').click({ position: { x: 8, y: 8 } });
   await expect(page.locator('[data-overlay="plugins"]')).toHaveCount(0);
-  // Start a chat and let its first turn finish so the thread is idle (rename is refused mid-turn).
-  await page.locator('header.topbar').getByRole('button', { name: 'New chat' }).click();
+  // Start a chat from the core header and let its first turn finish so the thread is idle (rename is refused mid-turn).
+  await page.getByRole('navigation', { name: 'Workspaces', exact: true }).locator('.core .head').first().getByRole('button', { name: 'New chat' }).click();
   await page.getByLabel('Message').fill('Rename me please');
   await page.getByLabel('Message').press('Enter');
   await expect(page.getByRole('log', { name: 'Transcript' })).toContainText('hello from kumikit');

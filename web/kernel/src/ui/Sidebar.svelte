@@ -511,16 +511,28 @@
             {#if conn.status !== 'ready'}
               <span class="state {conn.status}" role="status">{connText[conn.status] ?? conn.status}</span>
             {/if}
-            <button
-              type="button"
-              class="kk-icon-btn"
-              aria-label="Open folder…"
-              title={`Open project folder on ${conn.label}`}
-              onclick={() => kernel.openWorkspaceFolder(conn.id)}
-              disabled={!conn.ready}
-            >
-              <Icon name="folder-plus" size={13} />
-            </button>
+            <div class="head-actions">
+              <button
+                type="button"
+                class="kk-icon-btn"
+                aria-label="New chat"
+                title={`New chat on ${conn.label}`}
+                onclick={() => void kernel.startNewChat(conn.id)}
+                disabled={!conn.ready}
+              >
+                <Icon name="message-plus" size={13} />
+              </button>
+              <button
+                type="button"
+                class="kk-icon-btn"
+                aria-label="Open folder…"
+                title={`Open project folder on ${conn.label}`}
+                onclick={() => kernel.openWorkspaceFolder(conn.id)}
+                disabled={!conn.ready}
+              >
+                <Icon name="folder-plus" size={13} />
+              </button>
+            </div>
           </div>
           {#each orderedWorkspaces as ws (ws.id)}
             {@const isChat = ws.kind === 'chat'}
@@ -761,6 +773,12 @@
     gap: 6px;
     padding: 2px 4px;
     color: var(--kk-text-secondary, CanvasText);
+  }
+  .head-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex: none;
   }
   .core-icon {
     display: inline-flex;
