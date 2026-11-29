@@ -10,6 +10,6 @@ entry = "index.html"
 isolation = "iframe"
 [contributes]
 slots = [
-  { slot = "sidebar.section", id = "probe", title = "Panel test" },
+  { slot = "sidebar.section", id = "probe", title = "Panel test", placements = ["sidebar.section", "inspector.tab", "view"] },
   { slot = "view", id = "probe-view", title = "Panel view" },
 ]

@@ -31,9 +31,12 @@ and the UI SDK can't do that today:
 
 1. **Placements.** A contribution may declare several places it can go:
    `placements = ["inspector.tab", "view"]` in the manifest and in `ctx.slots.register`.
-   The first placement is the default. The UI kernel shows **Move to…** in the
-   contribution's menu and saves the user's choice per client. A contribution with one
-   placement behaves as it does today.
+   The slot it is registered in is the default and must be in the list (as implemented:
+   with `ctx.slots.register(slot, …)` and a manifest's `slot` key already naming one place,
+   "the first placement" would have been a second way to say the same thing). Placements
+   are limited to `sidebar.section`, `inspector.tab` and `view`. The UI kernel shows
+   **Move to…** items in the contribution's menu and saves the user's choice per client.
+   A contribution with one placement behaves as it does today.
 2. **View tabs.** A `view` is a tab like a thread: it lives in any pane, can be split, can be
    opened several times (each instance has its own `args`), and is restored at start from its
    saved `args`. The UI SDK adds `ctx.ui.openView(id, args?, { pane?: 'active' | 'split' })`

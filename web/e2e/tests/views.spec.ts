@@ -84,3 +84,59 @@ test('two view tabs in a split keep their own state and come back after a reload
   await page.locator('[data-pane="pane-2"]').getByRole('button', { name: `Close Probe view-2 #${after[1]!.loads}` }).click();
   await expect(page.locator('[data-pane]')).toHaveCount(1);
 });
+
+test('a panel moves from the left sidebar to a main tab and to the right sidebar, and stays there', async ({ page, kk }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page, kk);
+  await kk.pick(writeKkp(join(kk.work, 'panel.kkp'), files(PANEL)));
+  await command(page, 'Manage plugins');
+  const client = page.getByRole('region', { name: 'On this client' });
+  await client.getByRole('button', { name: 'Install from file…' }).click();
+  await expect(client.getByRole('listitem').filter({ hasText: 'test.ui-panel' })).toContainText('Enabled');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+
+  const slotOf = async (frame: ReturnType<Page['frameLocator']>) => {
+    const out = frame.locator('#out[data-ready="1"]');
+    await expect(out).toBeVisible({ timeout: 15_000 });
+    return (JSON.parse((await out.textContent())!) as { slot: string }).slot;
+  };
+  const section = page.getByRole('region', { name: 'Panel test' });
+  expect(await slotOf(section.frameLocator('iframe'))).toBe('sidebar.section');
+
+  // Left sidebar → a main tab.
+  const more = section.getByRole('button', { name: 'More actions for Panel test' });
+  const sectionMenu = page.getByRole('menu', { name: 'Section actions' });
+  for (const theme of ['Theme: Kumikit Light', 'Theme: Kumikit Dark']) {
+    await command(page, theme);
+    await more.click();
+    await expect(sectionMenu).toBeVisible();
+    await axe(page, `${theme}, section menu`);
+    await page.keyboard.press('Escape');
+    await expect(sectionMenu).toHaveCount(0);
+  }
+  await more.click();
+  await sectionMenu.getByRole('menuitem', { name: 'Move to a main tab' }).click();
+  await expect(page.getByRole('region', { name: 'Panel test' })).toHaveCount(0);
+  expect(await slotOf(page.frameLocator('[data-pane] .view-slot:not([hidden]) iframe'))).toBe('view');
+
+  // The main tab → the right sidebar; the view tab closes.
+  await page.locator('[data-view-tab]').click({ button: 'right' });
+  await page.getByRole('menu', { name: 'Tab actions' }).getByRole('menuitem', { name: 'Move to the right sidebar' }).click();
+  await expect(page.locator('[data-view-tab]')).toHaveCount(0);
+  const inspector = page.locator('.inspector');
+  expect(await slotOf(inspector.frameLocator('iframe'))).toBe('inspector.tab');
+
+  // The choice is kept across a reload.
+  await page.reload();
+  await expect(page.getByRole('status').filter({ hasText: 'Connected' })).toBeVisible();
+  expect(await slotOf(page.locator('.inspector').frameLocator('iframe'))).toBe('inspector.tab');
+  await expect(page.getByRole('region', { name: 'Panel test' })).toHaveCount(0);
+
+  // The inspector tab's menu moves it back to the left sidebar.
+  await page.locator('.inspector').getByRole('button', { name: 'Panel test', exact: true }).click({ button: 'right' });
+  const panelMenu = page.getByRole('menu', { name: 'Panel actions' });
+  await axe(page, 'inspector tab menu');
+  await panelMenu.getByRole('menuitem', { name: 'Move to the left sidebar' }).click();
+  expect(await slotOf(page.getByRole('region', { name: 'Panel test' }).frameLocator('iframe'))).toBe('sidebar.section');
+});
+

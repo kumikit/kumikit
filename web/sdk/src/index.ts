@@ -181,11 +181,27 @@ export interface ThreadProps {
   connection: Connection;
 }
 
+/** The places a contribution may be moved between with **Move to…** (since 0.1.9). */
+export type Placement = 'sidebar.section' | 'inspector.tab' | 'view';
+
+/** Every `Placement`, in menu order. */
+export const PLACEMENTS: readonly Placement[] = ['sidebar.section', 'inspector.tab', 'view'];
+
 /** The core and workspace a contribution acts for, with or without an open thread
  * (since 0.1.9). `workspace` is absent when the active tab has none. */
 export interface WorkspaceProps {
   connection: Connection;
   workspace?: string;
+  /** Where the contribution is mounted now. A contribution with `placements` gets the
+   * props of that place: `view` and `args` only in a view tab, `address` only in the
+   * inspector. */
+  placement?: Placement;
+}
+
+/** What a contribution to a placeable slot may add: the places it may go. Its `slot` is
+ * the default and must be among them (since 0.1.9). */
+export interface Placeable {
+  placements?: readonly Placement[];
 }
 
 /** Props of an `inspector.tab` mount: the active tab's workspace, and its thread if one is
@@ -266,10 +282,10 @@ export interface ViewProps extends WorkspaceProps {
 /** What each slot accepts. */
 export interface SlotContributions {
   /** Props follow the active tab's core and workspace (the workspace since 0.1.9). */
-  'sidebar.section': { id: string; title: string } & Mountable<WorkspaceProps>;
+  'sidebar.section': { id: string; title: string } & Placeable & Mountable<WorkspaceProps>;
   /** Props follow the active tab's core, workspace and thread (`InspectorProps` since
    * 0.1.9; before, `address` and `connection` only). */
-  'inspector.tab': { id: string; title: string } & Mountable<InspectorProps>;
+  'inspector.tab': { id: string; title: string } & Placeable & Mountable<InspectorProps>;
   'statusbar.item': { id: string } & Mountable<Record<string, never>>;
   'composer.accessory': { id: string } & Mountable<ComposerProps>;
   'thread.header': { id: string } & Mountable<ThreadProps>;
@@ -281,7 +297,7 @@ export interface SlotContributions {
   >;
   /** `palette: false` leaves the view out of the palette's "Open …" entries, for a view
    * that needs `args` to be useful (since 0.1.9). */
-  view: { id: string; title: string; palette?: boolean } & Mountable<ViewProps>;
+  view: { id: string; title: string; palette?: boolean } & Placeable & Mountable<ViewProps>;
   command: CommandSpec;
 }
 

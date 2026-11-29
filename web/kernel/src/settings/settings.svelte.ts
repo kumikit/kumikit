@@ -3,7 +3,7 @@
  * the client data directory. Nothing secret is stored here.
  */
 import type { PermissionMode } from '@kumikit/protocol';
-import type { TokenName } from '@kumikit/ui-sdk';
+import { PLACEMENTS, type Placement, type TokenName } from '@kumikit/ui-sdk';
 import {
   LEFT_DEFAULT,
   LEFT_MAX,
@@ -102,6 +102,8 @@ export interface Settings {
   trustedPlugins: string[];
   /** Per-plugin storage (`ctx.storage`). */
   pluginStorage: Record<string, Record<string, string>>;
+  /** Where the user moved contributions (`<plugin>/<id>` → slot), when not their default. */
+  placements: Record<string, Placement>;
   /** The first-run welcome was answered (10-distribution, Starter pack). */
   welcomeDone: boolean;
   /** Opt-in automatic desktop updates, applied only when all agents are idle (default false). */
@@ -129,6 +131,7 @@ export const DEFAULTS: Settings = {
   disabledPlugins: [],
   trustedPlugins: [],
   pluginStorage: {},
+  placements: {},
   welcomeDone: false,
   autoUpdate: false,
   autoSyncSsh: false,
@@ -208,6 +211,14 @@ export function parseSettings(text: string | null): Settings {
     trustedPlugins: strings(r.trustedPlugins),
     pluginStorage:
       typeof r.pluginStorage === 'object' && r.pluginStorage !== null ? (r.pluginStorage as Settings['pluginStorage']) : {},
+    placements:
+      typeof r.placements === 'object' && r.placements !== null
+        ? Object.fromEntries(
+            Object.entries(r.placements as Record<string, unknown>).filter((e): e is [string, Placement] =>
+              (PLACEMENTS as readonly unknown[]).includes(e[1]),
+            ),
+          )
+        : {},
     welcomeDone: r.welcomeDone === true,
     autoUpdate: r.autoUpdate === true,
     autoSyncSsh: r.autoSyncSsh === true,

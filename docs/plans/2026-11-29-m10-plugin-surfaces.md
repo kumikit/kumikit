@@ -39,7 +39,7 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
   `ctx.ui.dialog(mountable, options)`, hosted by the UI kernel (focus in and back, Escape,
   outside click, reduced motion). Move the `ui-chat` Schedule popover onto it. Light and
   dark axe checks.
-- [ ] **A.5 — Placements and Move to….** `placements` in the manifest schema and in
+- [x] **A.5 — Placements and Move to….** `placements` in the manifest schema and in
   `ctx.slots.register`; **Move to…** in the contribution menu, saved per client.
 - [ ] **A.6 — Panel buttons.** Declarative `composer.button` and `statusbar.button` for
   iframe plugins, opening one of their panels in a popover, dialog or tab. Panel frames
@@ -131,4 +131,9 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
   calls return `{ close, closed }` (ADR 0039). Panel frames in popovers and dialogs come
   with A.6. Hosting them exposed a `SlotHost` bug: a throwing mount counted as three
   failures and disabled its plugin at once (fixed in its own commit).
+- **A.5 findings:** the registered `slot` is the default placement and must be in
+  `placements` (ADR 0039 said "the first placement"; `register(slot, …)` and the manifest's
+  `slot` already name it). Placements are `sidebar.section`, `inspector.tab` and `view`.
+  "Move to…" is three flat items rather than a submenu, since the context menu has no
+  submenus.
 

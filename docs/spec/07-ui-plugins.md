@@ -28,6 +28,17 @@ that core's code in your webview ([ADR 0007](../decisions/0007-core-plugins-decl
 
 Slots are versioned with the UI SDK. Adding a slot is a minor change.
 
+**Placements.** A contribution to `sidebar.section`, `inspector.tab` or `view` may list
+the places it can go: `placements` in `ctx.slots.register` or on a panel's manifest slot
+entry (`{ slot = "inspector.tab", id = "files", title = "Files", placements =
+["inspector.tab", "view"] }`). Its `slot` is the default and must be in the list. The UI
+kernel then offers **Move to the left sidebar**, **Move to the right sidebar** and **Move
+to a main tab** in the contribution's menu (a sidebar section's `⋯` button, a right
+sidebar tab's or a view tab's right-click menu), and saves the choice per client.
+Moving closes the contribution where it was (all its view tabs when it leaves the main
+area) and shows it in the new place. A contribution is mounted with the props of the place
+it is in, whose `placement` says which (since 0.1.9).
+
 ## Versions
 
 The UI SDK is at **0.1.8** (0.1.0 plus sandboxed panels in 0.1.1, `CommandResult`

@@ -4,8 +4,19 @@
  * nothing here names a plugin.
  */
 import type { Attachment, PermissionMode, Thread } from '@kumikit/protocol';
+import { PLACEMENTS } from '@kumikit/ui-sdk';
 import { untrack } from 'svelte';
-import type { Connection, Slot, ThreadAddress, ViewHandle, ViewProps, ViewStatus, WorkspaceProps } from '@kumikit/ui-sdk';
+import type {
+  Connection,
+  InspectorProps,
+  Placement,
+  Slot,
+  ThreadAddress,
+  ViewHandle,
+  ViewProps,
+  ViewStatus,
+  WorkspaceProps,
+} from '@kumikit/ui-sdk';
 
 import { CommandRegistry, type WhenContext } from './commands/registry.svelte';
 import { CoreCommands, type CoreView } from './commands/core.svelte';
@@ -43,7 +54,7 @@ import {
 import type { PickedAttachment, Platform, ProfileInfo, WindowChrome } from './platform/index';
 import { meetsRequirements } from './plugins/requires';
 import type { Command } from './commands/registry.svelte';
-import type { Entry } from './slots/registry.svelte';
+import { entryKey, placementsOf, type Entry } from './slots/registry.svelte';
 import { RpcError } from './rpc/client';
 import { SettingsStore, type Storage as SettingsStorage, type TabSpec, type ThreadTab, type ViewTab } from './settings/settings.svelte';
 import { SlotRegistry } from './slots/registry.svelte';
@@ -162,7 +173,10 @@ export class Kernel {
     this.#doc = options.document;
     this.connections = [new CoreConnection(options.platform.home, options.platform, this.#options(homeProfile(options.platform)))];
     this.threads = new ThreadStore((id) => this.connectionFor(id));
-    this.slots = new SlotRegistry((plugin, reason) => this.onPluginFailed(plugin, reason));
+    this.slots = new SlotRegistry(
+      (plugin, reason) => this.onPluginFailed(plugin, reason),
+      (key) => this.settings.value.placements[key],
+    );
     this.theme = new ThemeEngine(options.document);
     this.settings = new SettingsStore(options.storage);
     this.#systemDark = options.systemDark ?? (() => false);
@@ -955,7 +969,11 @@ export class Kernel {
   /** The props a view tab is mounted with. Built once per mount, so the view's own calls
    * (`setArgs`, `setTitle`) do not remount it. */
   viewProps(tab: ViewTab): ViewProps {
-    const props: ViewProps = { connection: this.pluginConnection(tab.connection), view: this.viewHandle(tab.key) };
+    const props: ViewProps = {
+      connection: this.pluginConnection(tab.connection),
+      view: this.viewHandle(tab.key),
+      placement: 'view',
+    };
     if (tab.args !== undefined) props.args = jsonClone(tab.args);
     if (tab.workspace !== undefined) props.workspace = tab.workspace;
     return props;
@@ -963,11 +981,56 @@ export class Kernel {
 
   /** The active tab's core and workspace as plugins get them (`WorkspaceProps`), with or
    * without a thread. */
-  workspaceProps(): WorkspaceProps {
+  workspaceProps(placement: Placement = 'sidebar.section'): WorkspaceProps {
     const ws = this.activeWorkspace;
-    const props: WorkspaceProps = { connection: this.pluginConnection(this.activeTab?.connection) };
+    const props: WorkspaceProps = { connection: this.pluginConnection(this.activeTab?.connection), placement };
     if (ws) props.workspace = ws.workspace;
     return props;
+  }
+
+  /** An inspector tab's props: the workspace's, and the open thread's address. */
+  inspectorProps(): InspectorProps {
+    const thread = this.activeThread;
+    const props: InspectorProps = this.workspaceProps('inspector.tab');
+    if (thread) props.address = thread;
+    return props;
+  }
+
+  // ---- placements (ADR 0039) ----
+
+  /** The registered contribution `<plugin>/<id>` to a placeable slot, if any. */
+  #placeable(key: string): Entry | undefined {
+    return this.slots.entries.find((e) => entryKey(e) === key && placementsOf(e).length > 0);
+  }
+
+  /** Where else a contribution may be moved to, in menu order; empty if it cannot move. */
+  moveTargets(key: string): Placement[] {
+    const e = this.#placeable(key);
+    if (!e) return [];
+    const here = this.slots.placeOf(e);
+    const places = placementsOf(e);
+    return PLACEMENTS.filter((p) => p !== here && places.includes(p));
+  }
+
+  /**
+   * Moves a contribution to another of its placements and shows it there; saved per
+   * client. Its view tabs close when it leaves the main area, and its inspector tab when
+   * it leaves the right sidebar.
+   */
+  moveContribution(key: string, to: Placement): void {
+    const e = this.#placeable(key);
+    if (!e || !this.moveTargets(key).includes(to)) return;
+    const from = this.slots.placeOf(e);
+    const id = (e.contribution as { id: string }).id;
+    if (from === 'view') {
+      for (const v of viewTabs(this.layoutRoot)) if (v.tab.plugin === e.plugin && v.tab.view === id) this.closeView(v.tab.key);
+    }
+    const { [key]: _old, ...rest } = this.settings.value.placements;
+    this.settings.update({ placements: to === e.slot ? rest : { ...rest, [key]: to } });
+    if (from === 'inspector.tab') this.closeInspectorTab(key);
+    if (to === 'inspector.tab') this.openInspectorPlugin(key);
+    else if (to === 'sidebar.section') this.toggleLeftSidebar(true);
+    else this.openView(e.plugin, id);
   }
 
     /** A connection as the UI SDK shows it to plugins: the active tab's by default.

@@ -3,7 +3,7 @@
  * inline modules with a plugin context, and mounting sandboxed iframe panels.
  * Themes are plain resource files loaded separately by the theme engine (ADR 0037).
  */
-import type { Plugin, SettingsSchema } from '@kumikit/ui-sdk';
+import { PLACEMENTS, type Plugin, type SettingsSchema } from '@kumikit/ui-sdk';
 import { mount, unmount } from 'svelte';
 
 import type { Kernel } from '../app.svelte';
@@ -22,7 +22,10 @@ export interface ClientManifest {
   repository?: string;
   kind: ['ui'];
   ui?: { entry: string; isolation?: string; network?: string[] };
-  contributes?: { settings?: string; slots?: { slot?: unknown; id?: unknown; title?: unknown; palette?: unknown }[] };
+  contributes?: {
+    settings?: string;
+    slots?: { slot?: unknown; id?: unknown; title?: unknown; palette?: unknown; placements?: unknown }[];
+  };
   /** Core plugins this UI plugin needs, `<id>@<range>` (07-ui-plugins). */
   requires?: { core?: string[] };
 }
@@ -148,11 +151,20 @@ export class ClientPlugins {
         continue;
       }
       const title = typeof c.title === 'string' ? c.title : c.id;
+      // Placements are limited to the slots a panel may use (they are all placeable).
+      const placements = Array.isArray(c.placements)
+        ? PLACEMENTS.filter((x) => (PANEL_SLOTS as readonly string[]).includes(x) && (c.placements as unknown[]).includes(x))
+        : undefined;
       const contribution = {
         id: c.id,
         title,
         ...(slot === 'view' && c.palette === false ? { palette: false } : {}),
-        mount: (el: HTMLElement, props: unknown) => mountPanel(k, plugin, slot, { id: c.id as string, title }, el, props),
+        ...(placements ? { placements } : {}),
+        // Mounted in whatever place it is now (props say which).
+        mount: (el: HTMLElement, props: unknown) => {
+          const at = (props as { placement?: unknown } | undefined)?.placement;
+          return mountPanel(k, plugin, typeof at === 'string' ? at : slot, { id: c.id as string, title }, el, props);
+        },
       };
       dispose.push(k.slots.register(id, slot as 'inspector.tab', contribution));
     }

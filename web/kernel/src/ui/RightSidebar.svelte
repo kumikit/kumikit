@@ -6,7 +6,9 @@
   import { untrack } from 'svelte';
   import type { Kernel } from '../app.svelte';
   import type { Entry } from '../slots/registry.svelte';
+  import ContextMenu, { type ContextMenuItem } from './ContextMenu.svelte';
   import Icon from './Icon.svelte';
+  import { moveItems } from './placements';
   import SlotHost from './SlotHost.svelte';
 
   let { kernel }: { kernel: Kernel } = $props();
@@ -48,10 +50,17 @@
   );
   const panelProps = $derived.by(() => {
     void scopeKey;
-    return untrack(() => {
-      const thread = kernel.activeThread;
-      return thread ? { ...kernel.workspaceProps(), address: thread } : kernel.workspaceProps();
-    });
+    return untrack(() => kernel.inspectorProps());
+  });
+
+  let tabMenu = $state<{ x: number; y: number; key: string; title: string } | undefined>();
+  const tabMenuItems = $derived.by((): ContextMenuItem[] => {
+    const m = tabMenu;
+    if (!m) return [];
+    return [
+      { id: 'close', label: `Close ${m.title}`, icon: 'x', onSelect: () => kernel.closeInspectorTab(m.key, openEntries.map(entryKey)) },
+      ...moveItems(kernel, m.key),
+    ];
   });
 
   let menuOpen = $state(false);
@@ -88,13 +97,25 @@
 
 <svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeyDown} />
 
+{#if tabMenu}
+  <ContextMenu x={tabMenu.x} y={tabMenu.y} label="Panel actions" items={tabMenuItems} onClose={() => (tabMenu = undefined)} />
+{/if}
+
 <div class="inspector">
   <div class="head">
     <div class="tabs" role="group" aria-label="Inspector panels">
       {#each openEntries as entry (entryKey(entry))}
         {@const key = entryKey(entry)}
         {@const isCurrent = entry === active}
-        <div class="tab" class:active={isCurrent}>
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          class="tab"
+          class:active={isCurrent}
+          oncontextmenu={(e) => {
+            e.preventDefault();
+            tabMenu = { x: e.clientX, y: e.clientY, key, title: entry.contribution.title };
+          }}
+        >
           <button
             type="button"
             class="tab-btn"

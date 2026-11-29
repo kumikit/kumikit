@@ -193,6 +193,13 @@ still load.
   plugin in code. If the fallback theme is missing, the base styles fall back to system
   colors.
 
+### Placements
+
+A UI plugin's contribution that lists several placements can be moved by the user between
+the left sidebar, the right sidebar and a main tab ([07](07-ui-plugins.md#slots)). The
+choice is a client setting (`placements`, keyed `<plugin>/<id>`); moving back to the
+default removes it.
+
 ### View tabs
 
 A plugin's `view` contribution opens as a tab, like a workspace ([ADR 0039](../decisions/0039-plugin-placements-and-view-tabs.md)).
@@ -266,7 +273,7 @@ the core has no agent.
 ### Client settings
 
 The theme and appearance, default permission mode for new threads (default `standard`),
-recent model picks per connection (`recentModels`), open tabs and split layout, sidebar widths and open/collapsed state, which UI plugins are
+recent model picks per connection (`recentModels`), open tabs (workspace and view tabs) and split layout, where contributions were moved (`placements`), sidebar widths and open/collapsed state, which UI plugins are
 enabled and trusted, each plugin's `ctx.storage`, opt-in automatic updates (`autoUpdate`,
 default `false`), opt-in SSH remote core auto-sync (`autoSyncSsh`, default `false`), and
 borderless window button visibility (`windowButtons`: `auto` | `show` | `hide`, default

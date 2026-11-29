@@ -9,6 +9,7 @@
   import { untrack } from 'svelte';
   import ContextMenu, { type ContextMenuItem } from './ContextMenu.svelte';
   import Icon from './Icon.svelte';
+  import { moveItems } from './placements';
   import SlotHost from './SlotHost.svelte';
 
   let { kernel }: { kernel: Kernel } = $props();
@@ -236,6 +237,9 @@
     void activeScope;
     return untrack(() => kernel.workspaceProps());
   });
+
+  let sectionMenu = $state<{ x: number; y: number; key: string } | undefined>();
+  const sectionMenuItems = $derived(sectionMenu ? moveItems(kernel, sectionMenu.key) : []);
 
   const statusText: Record<string, string> = {
     idle: 'idle',
@@ -754,8 +758,26 @@
     {/if}
 
     {#each kernel.slotsIn('sidebar.section') as entry (entry)}
+      {@const key = `${entry.plugin}/${entry.contribution.id}`}
       <section class="plugin-section" aria-label={entry.contribution.title}>
-        <h2>{entry.contribution.title}</h2>
+        <div class="plugin-head">
+          <h2>{entry.contribution.title}</h2>
+          {#if kernel.moveTargets(key).length > 0}
+            <button
+              type="button"
+              class="kk-icon-btn"
+              aria-label={`More actions for ${entry.contribution.title}`}
+              aria-haspopup="menu"
+              title="Move to…"
+              onclick={(e) => {
+                const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                sectionMenu = { x: r.left, y: r.bottom, key };
+              }}
+            >
+              <Icon name="more" size={12} />
+            </button>
+          {/if}
+        </div>
         <div class="plugin-body">
           <SlotHost plugin={entry.plugin} contribution={entry.contribution} props={sectionProps} slots={kernel.slots} />
         </div>
@@ -830,6 +852,16 @@
     label={menu.kind === 'workspace' ? 'Project actions' : 'Thread actions'}
     items={menuItems}
     onClose={() => (menu = undefined)}
+  />
+{/if}
+
+{#if sectionMenu}
+  <ContextMenu
+    x={sectionMenu.x}
+    y={sectionMenu.y}
+    label="Section actions"
+    items={sectionMenuItems}
+    onClose={() => (sectionMenu = undefined)}
   />
 {/if}
 
@@ -1111,6 +1143,12 @@
     border-top: 1px solid var(--kk-border-subtle, CanvasText);
     display: flex;
     flex-direction: column;
+    gap: 4px;
+  }
+  .plugin-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     gap: 4px;
   }
   .plugin-section h2 {

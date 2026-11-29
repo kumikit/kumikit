@@ -6,6 +6,7 @@
   import type { TabSpec } from '../settings/settings.svelte';
   import ContextMenu, { type ContextMenuItem } from './ContextMenu.svelte';
   import Icon from './Icon.svelte';
+  import { moveItems } from './placements';
 
   let { kernel, pane }: { kernel: Kernel; pane?: LayoutLeaf } = $props();
 
@@ -29,10 +30,16 @@
   const viewState = (tab: TabSpec) => (isViewTab(tab) ? kernel.viewState[tab.key] : undefined);
   const statusText: Record<string, string> = { idle: 'idle', running: 'running', attention: 'needs attention' };
 
-  let tabMenu = $state<{ x: number; y: number; key: string; index: number } | undefined>();
+  let tabMenu = $state<{ x: number; y: number; key: string; index: number; contribution?: string } | undefined>();
   function onTabContextMenu(e: MouseEvent, tab: TabSpec, index: number) {
     e.preventDefault();
-    tabMenu = { x: e.clientX, y: e.clientY, key: tabKey(tab), index };
+    tabMenu = {
+      x: e.clientX,
+      y: e.clientY,
+      key: tabKey(tab),
+      index,
+      ...(isViewTab(tab) ? { contribution: `${tab.plugin}/${tab.view}` } : {}),
+    };
   }
   const tabMenuItems = $derived.by((): ContextMenuItem[] => {
     const m = tabMenu;
@@ -59,6 +66,7 @@
         disabled: tabs.length < 2,
         onSelect: () => kernel.moveTabToSplit(m.key, target.id, 'vertical'),
       },
+      ...(m.contribution ? moveItems(kernel, m.contribution) : []),
     ];
   });
   /** The tab's core state, when it is not simply connected. */

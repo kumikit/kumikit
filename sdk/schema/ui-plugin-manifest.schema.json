@@ -87,7 +87,22 @@
         "slots": {
           "type": "array",
           "items": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+              "slot": { "type": "string" },
+              "id": { "type": "string" },
+              "title": { "type": "string" },
+              "placements": {
+                "description": "Other places the user may move it to with Move to… (UI SDK 0.1.9); its slot is the default.",
+                "type": "array",
+                "items": { "enum": ["sidebar.section", "inspector.tab", "view"] },
+                "uniqueItems": true
+              },
+              "palette": {
+                "description": "For a view: false leaves it out of the palette's Open entries (UI SDK 0.1.9).",
+                "type": "boolean"
+              }
+            }
           }
         },
         "commands": {
