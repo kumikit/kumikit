@@ -8,6 +8,8 @@ import Chat from '../src/Chat.svelte';
 import Handoff from '../src/Handoff.svelte';
 import SideThread from '../src/SideThread.svelte';
 import Steer from '../src/Steer.svelte';
+import Tool from '../src/Tool.svelte';
+import { mountLive } from '../src/live.svelte';
 
 const address = { connection: 'local', workspace: 'w', thread: 't' };
 
@@ -1138,6 +1140,83 @@ describe('the thinking box', () => {
     flushSync();
     expect(target.querySelector('details.activity .activity-label')!.textContent).toBe('Thinking');
     expect(target.querySelector('.summary')).toBeNull();
+    unmount(c);
+  });
+});
+
+describe('streaming performance helpers', () => {
+  it('updates live renderers in place without remounting and renders Tool bodies lazily on open', () => {
+    const live = mountLive(Tool, (p: RendererProps) => ({
+      item: p.item as Extract<import('@kumikit/ui-sdk').TranscriptItem, { kind: 'tool' }>,
+    }));
+    const el = document.createElement('div');
+    const dispose = live.mount(el, {
+      item: { kind: 'tool', call: 'c1', name: 'Bash', input: { cmd: 'ls' }, output: 'line1' },
+      address,
+      run: async () => {},
+    });
+    flushSync();
+
+    const details = el.querySelector<HTMLDetailsElement>('details.kk-tool')!;
+    // Collapsed by default: no <pre> DOM nodes rendered yet.
+    expect(details.querySelectorAll('pre')).toHaveLength(0);
+
+    // Open the details element; body renders.
+    details.open = true;
+    details.dispatchEvent(new Event('toggle'));
+    flushSync();
+    expect(details.querySelector('.out')?.textContent).toBe('line1');
+
+    // Stream an output delta via update(): same <details> DOM node stays mounted and open!
+    live.update(el, {
+      item: { kind: 'tool', call: 'c1', name: 'Bash', input: { cmd: 'ls' }, output: 'line1\nline2', ok: true },
+      address,
+      run: async () => {},
+    });
+    flushSync();
+    expect(el.querySelector('details.kk-tool')).toBe(details);
+    expect(details.open).toBe(true);
+    expect(details.querySelector('.out')?.textContent).toBe('line1\nline2');
+    dispose();
+  });
+
+  it('uses ctx.ui.updateItem in Chat without unmounting/remounting the item container', () => {
+    const { ctx, push } = fakeCtx(base);
+    let mounts = 0;
+    let updates = 0;
+    ctx.ui.renderItem = (el, p) => {
+      mounts += 1;
+      el.textContent = p.item.kind === 'message' ? p.item.text : p.item.kind;
+    };
+    ctx.ui.updateItem = (el, p) => {
+      updates += 1;
+      el.textContent = p.item.kind === 'message' ? p.item.text : p.item.kind;
+      return true;
+    };
+    const target = document.createElement('div');
+    const c = mount(Chat, { target, props: { ctx, address } });
+    flushSync();
+
+    push({
+      ...base,
+      status: 'running',
+      seq: 1,
+      turns: [{ id: 'u1', input: 'hi', started: '2026-11-15T10:00:00Z', items: [{ kind: 'message', text: 'hel', done: false }] }],
+    });
+    flushSync();
+    expect(mounts).toBe(1);
+    expect(updates).toBe(0);
+
+    push({
+      ...base,
+      status: 'running',
+      seq: 2,
+      turns: [{ id: 'u1', input: 'hi', started: '2026-11-15T10:00:00Z', items: [{ kind: 'message', text: 'hello', done: false }] }],
+    });
+    flushSync();
+    expect(mounts).toBe(1);
+    expect(updates).toBe(1);
+    expect(target.querySelector('.item')?.textContent).toBe('hello');
     unmount(c);
   });
 });

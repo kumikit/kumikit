@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { TranscriptItem } from '@kumikit/ui-sdk';
   let { item }: { item: Extract<TranscriptItem, { kind: 'tool' }> } = $props();
-  const state = $derived(item.ok === undefined ? 'running' : item.ok ? 'done' : 'failed');
+  let open = $state(false);
+  const status = $derived(item.ok === undefined ? 'running' : item.ok ? 'done' : 'failed');
   const summary = $derived.by(() => {
     const input = item.input;
     if (input && typeof input === 'object') {
@@ -12,16 +13,18 @@
   });
 </script>
 
-<details class="kk-tool {state}">
+<details class="kk-tool {status}" ontoggle={(e) => (open = (e.currentTarget as HTMLDetailsElement).open)}>
   <summary>
-    <span class="dot {state}" aria-hidden="true"></span>
+    <span class="dot {status}" aria-hidden="true"></span>
     <span class="name">{item.name}</span>
     {#if summary}<code>{summary}</code>{/if}
-    <span class="state">{state === 'running' ? 'running…' : state === 'failed' ? 'failed' : 'done'}</span>
+    <span class="state">{status === 'running' ? 'running…' : status === 'failed' ? 'failed' : 'done'}</span>
   </summary>
-  <pre>{JSON.stringify(item.input, null, 2)}</pre>
-  {#if item.output}<pre class="out">{item.output}</pre>{/if}
-  {#if item.result !== undefined}<pre class="out">{JSON.stringify(item.result, null, 2)}</pre>{/if}
+  {#if open}
+    <pre>{JSON.stringify(item.input, null, 2)}</pre>
+    {#if item.output}<pre class="out">{item.output}</pre>{/if}
+    {#if item.result !== undefined}<pre class="out">{JSON.stringify(item.result, null, 2)}</pre>{/if}
+  {/if}
 </details>
 
 <style>
