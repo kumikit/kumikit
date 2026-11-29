@@ -1,0 +1,26 @@
+id = "yourname.files"
+name = "Workspace files"
+version = "0.1.0"
+description = "Lists and watches files in the active workspace."
+license = "MIT"
+repository = "https://github.com/yourname/kumikit-files"
+kind = ["integration"]
+api = "^0.2"
+
+[runtime]
+wasm = "plugin.wasm"
+worlds = ["kumikit:plugin/plugin@0.2.0"]
+
+[permissions]
+files = "workspace"
+
+[contributes]
+methods = [
+  { name = "list", scope = "workspace" },
+  { name = "watch", scope = "workspace" },
+  { name = "remove", scope = "workspace" },
+]
+topics = [
+  { name = "changes", scope = "workspace" },
+  { name = "count", scope = "workspace" },
+]

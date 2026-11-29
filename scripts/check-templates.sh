@@ -51,6 +51,22 @@ cp -R templates/ui-plugin-svelte "$work/ui"
 "$store" "$work/client/ui-plugins" "$work/panel.kkp" | tee "$work/ui.txt"
 grep -q "installed yourname.panel 0.1.0 signed" "$work/ui.txt"
 
+echo "== core + UI plugin (Rust + Svelte)"
+cp -R templates/core-and-ui-plugin "$work/files"
+sed -i.bak 's|kumikit-plugin = { git = "https://github.com/kumikit/kumikit" }|kumikit-plugin = { path = "'"$root"'/sdk/rust" }|' "$work/files/core/Cargo.toml"
+grep -q 'path = ' "$work/files/core/Cargo.toml"
+(cd "$work/files/core" && CARGO_TARGET_DIR="$root/target/template-check-target" cargo build -q --release --target wasm32-wasip2 \
+  && CARGO_TARGET_DIR="$root/target/template-check-target" cargo clippy -q --release --target wasm32-wasip2 -- -D warnings)
+cp "$root/target/template-check-target/wasm32-wasip2/release/my_files.wasm" "$work/files/core/package/plugin.wasm"
+"$kumikit" plugin pack "$work/files/core/package" -o "$work/files-core.kkp" --key "$key"
+"$kumikit" plugin verify "$work/files-core.kkp"
+"$kumikit" plugin add "$work/files-core.kkp" --yes --data-dir "$core/data" --socket "$core/s.sock" | tee "$work/files-add.txt"
+grep -q "Enabled yourname.files" "$work/files-add.txt"
+(cd "$work/files/ui" && KUMIKIT_UI_SDK="$root/web/sdk" npx vite build --logLevel warn)
+"$kumikit" plugin pack "$work/files/ui/package" -o "$work/files-ui.kkp" --key "$key"
+"$store" "$work/client/ui-plugins" "$work/files-ui.kkp" | tee "$work/files-ui.txt"
+grep -q "installed yourname.files-ui 0.1.0 signed" "$work/files-ui.txt"
+
 echo "== bundled themes"
 "$kumikit" theme check themes --strict
 echo "templates ok"

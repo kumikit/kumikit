@@ -1,0 +1,23 @@
+[package]
+name = "my-files"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# A plugin is its own project, not part of another workspace.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Until kumikit-plugin is published to crates.io it comes from the Kumikit repository;
+# pin a tag or commit with `tag = "…"` or `rev = "…"`.
+kumikit-plugin = { git = "https://github.com/kumikit/kumikit" }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

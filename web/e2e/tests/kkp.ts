@@ -21,10 +21,10 @@ function header(name: string, size: number): Buffer {
   return h;
 }
 
-export function writeKkp(path: string, files: Record<string, string>): string {
+export function writeKkp(path: string, files: Record<string, string | Buffer>): string {
   const parts: Buffer[] = [];
-  for (const [name, text] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) {
-    const body = Buffer.from(text, 'utf8');
+  for (const [name, content] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) {
+    const body = typeof content === 'string' ? Buffer.from(content, 'utf8') : content;
     parts.push(header(name, body.length), body, Buffer.alloc((512 - (body.length % 512)) % 512));
   }
   parts.push(Buffer.alloc(1024));
