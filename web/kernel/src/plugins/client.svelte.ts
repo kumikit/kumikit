@@ -3,7 +3,7 @@
  * inline modules with a plugin context, and mounting sandboxed iframe panels.
  * Themes are plain resource files loaded separately by the theme engine (ADR 0037).
  */
-import { PLACEMENTS, type PanelButton, type PanelButtonOpens, type Plugin, type SettingsSchema } from '@kumikit/ui-sdk';
+import { PLACEMENTS, type PanelButton, type PanelButtonOpens, type PanelButtonTopic, type Plugin, type SettingsSchema } from '@kumikit/ui-sdk';
 import { mount, unmount } from 'svelte';
 
 import type { Kernel } from '../app.svelte';
@@ -23,6 +23,17 @@ function parseOpens(v: unknown): PanelButtonOpens | undefined {
   }
   if (o.in === 'tab' && typeof o.view === 'string') return { in: 'tab', view: o.view };
   return undefined;
+}
+
+/** A button's live text topic, if it names a core plugin the UI plugin requires. */
+function parseButtonTopic(v: unknown, requires: readonly string[]): PanelButtonTopic | undefined {
+  if (typeof v !== 'object' || v === null) return undefined;
+  const o = v as Record<string, unknown>;
+  if (typeof o.plugin !== 'string' || typeof o.name !== 'string' || !o.plugin || !o.name) return undefined;
+  if (!requires.includes(o.plugin)) return undefined;
+  const scope = o.scope === 'workspace' ? 'workspace' : o.scope === undefined || o.scope === 'core' ? 'core' : undefined;
+  if (!scope) return undefined;
+  return { plugin: o.plugin, name: o.name, scope };
 }
 
 /** A relative path to an SVG inside the package: no `..`, no scheme, nothing CSS could
@@ -52,6 +63,7 @@ export interface ClientManifest {
       icon?: unknown;
       text?: unknown;
       tooltip?: unknown;
+      topic?: unknown;
       opens?: unknown;
     }[];
   };
@@ -195,6 +207,8 @@ export class ClientPlugins {
         if (icon) button.icon = icon;
         if (typeof c.text === 'string') button.text = c.text.slice(0, 40);
         if (typeof c.tooltip === 'string') button.tooltip = c.tooltip.slice(0, 200);
+        const topic = parseButtonTopic(c.topic, plugin.requires);
+        if (topic) button.topic = topic;
         dispose.push(k.slots.register(id, slot as 'statusbar.button', button));
         continue;
       }

@@ -65,6 +65,17 @@ export function panelRefusal(method: string, params: unknown, scope: PanelScope)
   return null;
 }
 
+/** Rewrites a plugin workspace topic (`plugin:<id>/<name>/<ws>`) so its workspace is
+ * always the tab's, matching `panelMethodParams` (ADR 0040). */
+export function panelTopic(topic: string, workspace: string | undefined): string {
+  if (!topic.startsWith('plugin:')) return topic;
+  const parts = topic.slice('plugin:'.length).split('/');
+  if (parts.length === 3 && workspace !== undefined) {
+    return `plugin:${parts[0]}/${parts[1]}/${workspace}`;
+  }
+  return topic;
+}
+
 /** Whether a panel may follow this topic. */
 export function topicRefusal(topic: string, scope: PanelScope): string | null {
   if (topic.startsWith('workspace:')) {
@@ -73,6 +84,20 @@ export function topicRefusal(topic: string, scope: PanelScope): string | null {
   if (topic.startsWith('thread:')) {
     const thread = topic.slice('thread:'.length);
     return scope.workspace !== undefined && scope.threadWorkspace(thread) === scope.workspace ? null : 'only threads of the tab’s workspace';
+  }
+  if (topic.startsWith('plugin:')) {
+    const parts = topic.slice('plugin:'.length).split('/');
+    const [plugin, name, ws] = parts;
+    if ((parts.length !== 2 && parts.length !== 3) || !plugin || !name || (parts.length === 3 && !ws)) {
+      return `${topic}: malformed plugin topic`;
+    }
+    if (!scope.requires.includes(plugin)) {
+      return `${topic}: the panel does not require ${plugin}`;
+    }
+    if (parts.length === 3 && scope.workspace === undefined) {
+      return 'only the tab’s workspace';
+    }
+    return null;
   }
   return `${topic}: not a topic panels may follow`;
 }
@@ -196,9 +221,10 @@ export function mountPanel(
         return result;
       }
       case 'subscribe': {
-        const topic = String(p.topic);
-        const why = topicRefusal(topic, scope);
+        const rawTopic = String(p.topic);
+        const why = topicRefusal(rawTopic, scope);
         if (why) throw { code: 'permission_denied', message: why };
+        const topic = panelTopic(rawTopic, workspace);
         const sub = ++nextSub;
         subs.set(sub, conn.subscribe(topic, Number(p.after ?? 0), (event) => send({ type: 'event', sub, event })));
         return { sub };

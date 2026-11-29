@@ -706,7 +706,7 @@ slots = [{ slot = "inspector.tab", id = "p", title = "P" }]
             (
                 "api",
                 &UI.replace("^0.1", "^1.0"),
-                "does not accept the UI SDK 0.1.9",
+                "does not accept the UI SDK 0.1.10",
             ),
             ("bundled", BASE_UI, "bundled with the app"),
         ];

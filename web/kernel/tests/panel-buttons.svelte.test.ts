@@ -14,24 +14,33 @@ import { buttonOpen, pressPanelButton } from '../src/ui/panel-button';
 import StatusBar from '../src/ui/StatusBar.svelte';
 import { FakeCore, settle } from './fake-core';
 
-const manifest = (slots: object[]): ClientPluginEntry['manifest'] => ({
+const manifest = (slots: object[], requires?: string[]): ClientPluginEntry['manifest'] => ({
   id: 'acme.prs',
   name: 'PRs',
   version: '1.0.0',
   kind: ['ui'],
   ui: { entry: 'index.html', isolation: 'iframe' },
+  ...(requires ? { requires: { core: requires } } : {}),
   contributes: { slots },
 });
 
-async function setup(slots: object[]) {
+async function setup(slots: object[], requires?: string[]) {
   const c = new FakeCore();
+  if (requires?.length) {
+    c.handle('core.hello', () => ({
+      protocol: '0.15',
+      core: { version: '0', name: 'fake', os: 'linux' },
+      plugins: requires.map((r) => ({ id: r.split('@')[0]!, version: '0.1.0', contributes: { providers: [], commands: [], settings: false } })),
+      capabilities: ['threads', 'approvals', 'plugins', 'providers', 'workspace_events', 'plugin_topics', 'confirm'],
+    }));
+  }
   c.handle('workspace.list', () => ({ workspaces: [{ id: 'w1', name: 'proj', root: '/p' }] }));
   c.handle('thread.list', () => ({ threads: [] }));
   const platform: Platform = {
     ...c.platform(),
     pluginUrl: (id, path) => `kk-test://${id}/${path}`,
     clientPlugins: {
-      list: async () => [{ id: 'acme.prs', version: '1.0.0', source: 'installed', manifest: manifest(slots) }],
+      list: async () => [{ id: 'acme.prs', version: '1.0.0', source: 'installed', manifest: manifest(slots, requires) }],
       install: async () => {
         throw new Error('no');
       },
@@ -41,7 +50,7 @@ async function setup(slots: object[]) {
   const k = new Kernel({ platform });
   await k.start();
   await settle();
-  return k;
+  return Object.assign(k, { _core: c });
 }
 
 const status = { slot: 'statusbar.button', id: 'list', title: 'Pull requests', text: '3', icon: 'icons/pr.svg', opens: { in: 'dialog', size: 'large' } };
@@ -148,6 +157,42 @@ describe('pressing a button', () => {
     expect(b.getAttribute('aria-expanded')).toBe('false');
     // Focus returns to the button even when clicking it did not move focus (WebKit).
     expect(document.activeElement).toBe(b);
+    unmount(bar);
+  });
+
+  it('updates button text and tooltip live from a required plugin topic', async () => {
+    const live = {
+      ...status,
+      text: '0',
+      topic: { plugin: 'acme.core', name: 'counts', scope: 'workspace' },
+    };
+    const unrequired = {
+      ...status,
+      id: 'other',
+      text: 'static',
+      topic: { plugin: 'other.core', name: 'counts', scope: 'core' },
+    };
+    const k = await setup([live, unrequired], ['acme.core@^0.1']);
+    k.openTab('local', 'w1');
+    // A topic from an unrequired core plugin is dropped at manifest read time.
+    expect((k.slotsIn('statusbar.button')[1]!.contribution as PanelButton).topic).toBeUndefined();
+    const target = document.createElement('div');
+    document.body.append(target);
+    const bar = mount(StatusBar, { target, props: { kernel: k } });
+    flushSync();
+    await settle();
+    const b = target.querySelector<HTMLButtonElement>('[data-plugin-button="acme.prs/list"]')!;
+    expect(b.textContent?.replace(/\s+/g, ' ').trim()).toBe('0 (Pull requests)');
+    k._core.notify('events.event', {
+      topic: 'plugin:acme.core/counts/w1',
+      seq: 1,
+      time: '2026-11-29T10:00:00.000Z',
+      kind: 'plugin.topic',
+      data: { plugin: 'acme.core', kind: 'count', data: { text: '7 PRs', tooltip: '7 open pull requests' } },
+    });
+    flushSync();
+    expect(b.textContent?.replace(/\s+/g, ' ').trim()).toBe('7 PRs (Pull requests)');
+    expect(b.title).toBe('7 open pull requests');
     unmount(bar);
   });
 });

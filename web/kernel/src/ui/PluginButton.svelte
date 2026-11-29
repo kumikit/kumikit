@@ -17,8 +17,31 @@
 
   let el: HTMLButtonElement | undefined = $state();
   let expanded = $state(false);
+  let liveText = $state<string | undefined>(undefined);
+  let liveTooltip = $state<string | undefined>(undefined);
   const icon = $derived(button.icon ? iconId(kernel.platform.pluginUrl(plugin, button.icon)) : undefined);
   const opensOverlay = $derived(button.opens.in !== 'tab');
+  const displayText = $derived(liveText ?? button.text);
+  const displayTooltip = $derived(liveTooltip ?? button.tooltip ?? button.title);
+
+  $effect(() => {
+    liveText = undefined;
+    liveTooltip = undefined;
+    const spec = button.topic;
+    if (!spec) return;
+    const conn = scope?.connection ? kernel.connectionFor(scope.connection) : kernel.connection;
+    if (!conn) return;
+    const ws = scope?.workspace ?? kernel.activeTab?.workspace;
+    if (spec.scope === 'workspace' && !ws) return;
+    const topic =
+      spec.scope === 'workspace' ? `plugin:${spec.plugin}/${spec.name}/${ws}` : `plugin:${spec.plugin}/${spec.name}`;
+    return conn.subscribe(topic, 0, (e) => {
+      if (e.kind !== 'plugin.topic') return;
+      const d = e.data.data as { text?: unknown; tooltip?: unknown } | null | undefined;
+      if (typeof d?.text === 'string') liveText = d.text.slice(0, 40);
+      if (typeof d?.tooltip === 'string') liveTooltip = d.tooltip.slice(0, 200);
+    });
+  });
 
   function press() {
     if (!el) return;
@@ -34,16 +57,16 @@
   type="button"
   class="kk-plugin-btn {variant}"
   class:active={expanded}
-  aria-label={button.text || !icon ? undefined : button.title}
+  aria-label={displayText || !icon ? undefined : button.title}
   aria-haspopup={opensOverlay ? 'dialog' : undefined}
   aria-expanded={opensOverlay ? expanded : undefined}
-  title={button.tooltip ?? button.title}
+  title={displayTooltip}
   data-plugin-button={`${plugin}/${button.id}`}
   onclick={press}
 >
   {#if icon}<span class="icon" data-kk-icon={icon} aria-hidden="true"></span>{/if}
-  {#if button.text}
-    <span>{button.text}</span><span class="kk-sr-only">{` (${button.title})`}</span>
+  {#if displayText}
+    <span>{displayText}</span><span class="kk-sr-only">{` (${button.title})`}</span>
   {:else if !icon}
     <span>{button.title}</span>
   {/if}
