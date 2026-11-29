@@ -1,0 +1,8 @@
+package kumikit:host@0.3.0;
+
+/// Additive host imports introduced in 0.3.0 (ADR 0040), linked for every plugin world.
+world extras {
+  import topics;
+  import files;
+  import confirm;
+}

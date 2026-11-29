@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { tokenProperty } from '@kumikit/ui-sdk/panel';
-import { PANEL_SLOTS, panelMethodParams, panelRefusal, topicRefusal, type PanelScope } from '../src/plugins/panel';
+import { PANEL_SLOTS, panelMethodParams, panelRefusal, panelTopic, topicRefusal, type PanelScope } from '../src/plugins/panel';
 
 const scope: PanelScope = {
   workspace: 'w1',
@@ -52,9 +52,19 @@ describe('the panel policy', () => {
     expect(panelRefusal('acme.git/status', { path: '.' }, scope)).toBeNull();
   });
 
-  it('follows only topics of the tab’s workspace', () => {
+  it('follows only topics of the tab’s workspace and required plugins', () => {
     expect(topicRefusal('workspace:w1', scope)).toBeNull();
     expect(topicRefusal('thread:t1', scope)).toBeNull();
+    expect(topicRefusal('plugin:acme.git/status', scope)).toBeNull();
+    expect(topicRefusal('plugin:acme.git/changes/w1', scope)).toBeNull();
+    expect(topicRefusal('plugin:acme.git/changes/w2', scope)).toBeNull();
+    expect(panelTopic('plugin:acme.git/changes/w2', 'w1')).toBe('plugin:acme.git/changes/w1');
+    expect(panelTopic('plugin:acme.git/status', 'w1')).toBe('plugin:acme.git/status');
+    expect(topicRefusal('plugin:other.plugin/status', scope)).not.toBeNull();
+    expect(topicRefusal('plugin:acme.git/changes/w1', noTab)).not.toBeNull();
+    expect(topicRefusal('plugin:acme.git/status', noTab)).toBeNull();
+    expect(topicRefusal('plugin:acme.git', scope)).not.toBeNull();
+    expect(topicRefusal('plugin:acme.git/a/b/c', scope)).not.toBeNull();
     expect(topicRefusal('workspace:w2', scope)).not.toBeNull();
     expect(topicRefusal('thread:t2', scope)).not.toBeNull();
     expect(topicRefusal('approvals', scope)).not.toBeNull();

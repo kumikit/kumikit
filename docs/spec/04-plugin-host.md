@@ -94,6 +94,7 @@ providers = [{ id = "claude", name = "Claude Code", icon = "icon.svg" }]
 commands = [{ id = "login", title = "Sign in to Claude Code", scope = "core" }]
 settings = "settings.schema.json"
 methods = [{ name = "status", scope = "workspace" }]   # routed as <plugin id>/status
+topics = [{ name = "changes", scope = "workspace" }]   # plugin:<plugin id>/changes/<workspace>
 tools = [{ name = "status", title = "Status", description = "…", input = "status.schema.json", effect = "read" }]
 ```
 
@@ -107,6 +108,9 @@ tools = [{ name = "status", title = "Status", description = "…", input = "stat
 - `methods`: plugin methods clients call as `<plugin id>/<name>`; `scope` as for
   commands. A `workspace` method gets the workspace in its call context, and the plugin
   acts for it.
+- `topics`: plugin-owned event topics (`plugin:<plugin id>/<name>` for `scope = "core"`,
+  the default, or `plugin:<plugin id>/<name>/<workspace>` for `scope = "workspace"`;
+  [ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md)).
 - `tools`: tools for the tool gateway ([03](03-kernel.md#tool-gateway)).
 
 The manifest is validated at install against the JSON Schema published with the SDK
@@ -140,7 +144,8 @@ types). A component imports only the interfaces its code calls.
 
 | Package | What it is |
 |---|---|
-| `kumikit:host@0.2.0` | Host imports, each gated by permissions: `types`, `log`, `kv`, `secrets`, `events`, `process` (as in 0.1.0), and `settings` (own settings), `timers` (`permissions.schedules`), `client` (`permissions.client` and `workspaces`). `files` comes later. |
+| `kumikit:host@0.2.0` | Host imports, each gated by permissions: `types`, `log`, `kv`, `secrets`, `events`, `process` (as in 0.1.0), and `settings` (own settings), `timers` (`permissions.schedules`), `client` (`permissions.client` and `workspaces`). |
+| `kumikit:host@0.3.0` | Additive host imports linked for every plugin world ([ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md)): `topics` (publish to declared plugin topics), `files` (gated by `permissions.files`: `list` with `.gitignore`, `stat`, ranged `read`, `write`, `rename`, `remove`, `create-dir`, debounced `watch` with `forward`), and `confirm` (`ask` outside a turn). |
 | `kumikit:plugin@0.2.0` | Exports every plugin world has: `lifecycle` (`activate`, `deactivate`), `rpc` (`handle`), `commands` (`run`) and `timers` (`fire`). The Rust SDK's `Plugin` trait answers `not-found` for the ones a plugin does not implement. |
 | `kumikit:provider@0.2.0` | The provider world ([05](05-providers.md)) |
 | `kumikit:models@0.1.0` | Additive provider import (`options.set-options`) for per-model settings during `list-models` ([05](05-providers.md#model-settings), [ADR 0033](../decisions/0033-model-settings-and-provider-icons.md)) |
@@ -268,9 +273,12 @@ installed → enabled → active ⇄ idle → unloaded
   triggers.
   `activate` runs once per instance. `startup` activation runs in the background, so it
   never delays the core accepting connections.
-- **idle → unloaded**: an instance with no call in progress, no running turn and no call
-  for 10 minutes is dropped, after `deactivate` (given 2 s). Its processes are killed and
-  its session, if any, resumes on the next turn. State that must survive goes to `kv`.
+- **idle → unloaded**: an instance with no call in progress, no running turn, no open
+  plugin-owned resources (such as file watches;
+  [ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md)) and no call
+  for 10 minutes is dropped, after `deactivate` (given 2 s). Its processes and watches are
+  closed and its session, if any, resumes on the next turn. State that must survive goes
+  to `kv`.
 - Nothing WASM-related exists at startup: the core reads enabled plugins' manifests to
   list contributions and creates the engine on the first activation.
 - Disabling or uninstalling a plugin cancels its running turns, unloads its instances and
@@ -297,8 +305,31 @@ installed → enabled → active ⇄ idle → unloaded
   `approvals.respond`. `workspaces` limits where:
   `none`, `linked` (the workspaces the user linked to it) or `all`.
 - `schedules` lets a plugin run on a schedule (manifest triggers and `timers`).
-- `files` is shown and stored as granted, and enforced by `kumikit:host/files` when it
-  arrives.
+- `files` (`read-workspace` or `workspace`) gates `kumikit:host/files@0.3.0`
+  ([ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md)):
+  `read-workspace` allows `list` (with optional `.gitignore` filtering), `stat`, ranged
+  `read` (capped at 4 MiB) and debounced `watch`; `workspace` adds `write` (capped at
+  16 MiB), `rename`, `remove` and `create-dir`. Every call acts only in the call's acting
+  workspace; paths must be workspace-relative (`..`, absolute paths, drive prefixes and
+  symlinks that resolve outside the workspace root are refused). All filesystem I/O runs
+  on `spawn_blocking`.
+- `topics` (`kumikit:host/topics@0.3.0`) and `confirm` (`kumikit:host/confirm@0.3.0`) need
+  no grant: a plugin can only publish to topics declared under its own id, and `confirm`
+  only asks the user on the calling connection.
+
+### Topics
+
+A plugin publishes live JSON events on topics declared under `[contributes] topics` via
+`topics.publish(name, workspace, kind, data)` (payload capped at 1 MiB). A `watcher`
+resource from `files.watch` can also call `forward(topic)` so debounced batches publish
+directly as kind `"files.changed"` without blocking guest execution.
+
+### Files
+
+`kumikit:host/files@0.3.0` is the only way core plugins access workspace files. A `watcher`
+resource stays owned by the plugin's instance until dropped, keeping the instance loaded
+across idle sweeps and closing OS watch handles automatically when dropped, disabled or
+shut down.
 
 ## Delegated providers
 

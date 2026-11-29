@@ -315,6 +315,9 @@ pub struct Contributes {
     /// Plugin methods, called as `<plugin id>/<name>`.
     #[serde(default)]
     pub methods: Vec<MethodEntry>,
+    /// Plugin-owned event topics (`plugin:<plugin id>/<name>[/<workspace>]`; ADR 0040).
+    #[serde(default)]
+    pub topics: Vec<TopicEntry>,
     /// Tools for the tool gateway.
     #[serde(default)]
     pub tools: Vec<ToolEntry>,
@@ -371,6 +374,17 @@ pub struct MethodEntry {
     /// The name after `<plugin id>/`.
     pub name: String,
     /// What it acts for.
+    #[serde(default)]
+    pub scope: Scope,
+}
+
+/// A plugin-owned event topic (`plugin:<plugin id>/<name>[/<workspace>]`; ADR 0040).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TopicEntry {
+    /// The name after `<plugin id>/`.
+    pub name: String,
+    /// Whether events are scoped to the core or to a workspace.
     #[serde(default)]
     pub scope: Scope,
 }
@@ -783,6 +797,18 @@ impl Manifest {
             }
             if !seen.insert(m.name.as_str()) {
                 p.push(format!("method `{}` appears twice", m.name));
+            }
+        }
+        let mut seen = BTreeSet::new();
+        for t in &self.contributes.topics {
+            if !is_name(&t.name) {
+                p.push(format!(
+                    "topic name `{}` is not valid ([a-z][a-z0-9_.-]*)",
+                    t.name
+                ));
+            }
+            if !seen.insert(t.name.as_str()) {
+                p.push(format!("topic `{}` appears twice", t.name));
             }
         }
         let mut seen = BTreeSet::new();

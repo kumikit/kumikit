@@ -1,5 +1,6 @@
-//! Event topics: `thread:<id>`, `workspace:<id>` and `usage` are defined; `core` and
-//! `approvals` are reserved (`docs/spec/02-protocol.md#events`).
+//! Event topics: `thread:<id>`, `workspace:<id>`, `usage` and
+//! `plugin:<id>/<name>[/<workspace>]` are defined; `core` and `approvals` are reserved
+//! (`docs/spec/02-protocol.md#events`).
 
 use std::fmt;
 
@@ -14,6 +15,16 @@ pub enum Topic {
     Workspace(WorkspaceId),
     /// `usage`: live changes to the core's usage data (since 0.12).
     Usage,
+    /// `plugin:<id>/<name>` or `plugin:<id>/<name>/<workspace>`: live events published by
+    /// a core plugin (since 0.15).
+    Plugin {
+        /// The plugin id.
+        plugin: String,
+        /// The topic name declared in the plugin's manifest.
+        name: String,
+        /// The workspace id, for a `workspace`-scoped topic.
+        workspace: Option<WorkspaceId>,
+    },
     /// A topic the spec reserves but does not define yet.
     Reserved(String),
 }
@@ -31,6 +42,24 @@ impl Topic {
         if value == "usage" {
             return Some(Topic::Usage);
         }
+        if let Some(rest) = value.strip_prefix("plugin:") {
+            let mut parts = rest.split('/');
+            let plugin = parts.next()?;
+            let name = parts.next()?;
+            let workspace = parts.next();
+            if parts.next().is_some()
+                || plugin.is_empty()
+                || name.is_empty()
+                || workspace.is_some_and(str::is_empty)
+            {
+                return None;
+            }
+            return Some(Topic::Plugin {
+                plugin: plugin.to_owned(),
+                name: name.to_owned(),
+                workspace: workspace.map(|w| WorkspaceId(w.to_owned())),
+            });
+        }
         let reserved = value == "core" || value == "approvals";
         reserved.then(|| Topic::Reserved(value.to_owned()))
     }
@@ -38,6 +67,19 @@ impl Topic {
     /// The topic for a thread.
     pub fn thread(id: &ThreadId) -> Topic {
         Topic::Thread(id.clone())
+    }
+
+    /// The topic for a plugin's declared topic.
+    pub fn plugin(
+        plugin: impl Into<String>,
+        name: impl Into<String>,
+        workspace: Option<WorkspaceId>,
+    ) -> Topic {
+        Topic::Plugin {
+            plugin: plugin.into(),
+            name: name.into(),
+            workspace,
+        }
     }
 }
 
@@ -47,6 +89,16 @@ impl fmt::Display for Topic {
             Topic::Thread(id) => write!(f, "thread:{id}"),
             Topic::Workspace(id) => write!(f, "workspace:{id}"),
             Topic::Usage => f.write_str("usage"),
+            Topic::Plugin {
+                plugin,
+                name,
+                workspace: None,
+            } => write!(f, "plugin:{plugin}/{name}"),
+            Topic::Plugin {
+                plugin,
+                name,
+                workspace: Some(ws),
+            } => write!(f, "plugin:{plugin}/{name}/{ws}"),
             Topic::Reserved(s) => f.write_str(s),
         }
     }
@@ -68,13 +120,44 @@ mod tests {
             Some(Topic::Workspace(WorkspaceId("w".into())))
         );
         assert_eq!(Topic::parse("usage"), Some(Topic::Usage));
+        assert_eq!(
+            Topic::parse("plugin:example.files/status"),
+            Some(Topic::Plugin {
+                plugin: "example.files".into(),
+                name: "status".into(),
+                workspace: None,
+            })
+        );
+        assert_eq!(
+            Topic::parse("plugin:example.files/changes/ws_01"),
+            Some(Topic::Plugin {
+                plugin: "example.files".into(),
+                name: "changes".into(),
+                workspace: Some(WorkspaceId("ws_01".into())),
+            })
+        );
+        assert_eq!(Topic::parse("plugin:"), None);
+        assert_eq!(Topic::parse("plugin:a"), None);
+        assert_eq!(Topic::parse("plugin:a/"), None);
+        assert_eq!(Topic::parse("plugin:/b"), None);
+        assert_eq!(Topic::parse("plugin:a/b/"), None);
+        assert_eq!(Topic::parse("plugin:a/b/c/d"), None);
         assert_eq!(Topic::parse("thread:"), None);
         assert_eq!(Topic::parse("nope"), None);
     }
 
     #[test]
     fn displays_round_trip() {
-        let t = Topic::thread(&ThreadId("abc".into()));
-        assert_eq!(Topic::parse(&t.to_string()), Some(t));
+        for t in [
+            Topic::thread(&ThreadId("abc".into())),
+            Topic::plugin("example.files", "status", None),
+            Topic::plugin(
+                "example.files",
+                "changes",
+                Some(WorkspaceId("ws_01".into())),
+            ),
+        ] {
+            assert_eq!(Topic::parse(&t.to_string()), Some(t));
+        }
     }
 }

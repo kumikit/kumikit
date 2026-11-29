@@ -8,7 +8,7 @@
   [ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md),
   [ADR 0041](../decisions/0041-kernel-owned-pty-sessions.md),
   [ADR 0042](../decisions/0042-native-browser-webview-and-local-port-proxy.md)).
-- **Status:** active (phase A verified; phase B next)
+- **Status:** active (phases A and B verified; phase C next)
 
 ## What each future plugin needs
 
@@ -54,24 +54,24 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
 
 ### Phase B — Core capabilities for UI-facing plugins (ADR 0040)
 
-- [ ] **B.1 — `kumikit:host@0.3.0` WIT.** `topics`, `files` and `confirm` interfaces;
+- [x] **B.1 — `kumikit:host@0.3.0` WIT.** `topics`, `files` and `confirm` interfaces;
   0.2.0 stays as published. Rust SDK modules and docs.
-- [ ] **B.2 — Plugin topics.** Host publish path, `plugin:<id>/<name>[/<workspace>]`
+- [x] **B.2 — Plugin topics.** Host publish path, `plugin:<id>/<name>[/<workspace>]`
   topics in the protocol (minor version), workspace filtering, manifest `topics`. Fixture
   and generated TypeScript.
-- [ ] **B.3 — Files.** `list` (with `.gitignore`), `stat`, ranged `read`, `write`, `rename`,
+- [x] **B.3 — Files.** `list` (with `.gitignore`), `stat`, ranged `read`, `write`, `rename`,
   `remove`, `create-dir`, `watch` on `spawn_blocking`. Denied-path test per operation;
   `..` and symlink escape tests.
-- [ ] **B.4 — Confirm outside a turn.** Host call routed to the calling connection, UI kernel
+- [x] **B.4 — Confirm outside a turn.** Host call routed to the calling connection, UI kernel
   dialog, `cancelled` with no client.
-- [ ] **B.5 — Plugin-owned lifetimes.** Watches keep the instance loaded; closed on
+- [x] **B.5 — Plugin-owned lifetimes.** Watches keep the instance loaded; closed on
   disable and stop. Footprint case with one idle watch.
-- [ ] **B.6 — Panel bridge.** Subscriptions to the topics of `requires.core` plugins, with
+- [x] **B.6 — Panel bridge.** Subscriptions to the topics of `requires.core` plugins, with
   the workspace set to the tab's. Live text for panel buttons from such a topic (A.6
   shipped static text).
-- [ ] **B.7 — Test plugin and template.** `test-plugins/` plugin using files, topics and
+- [x] **B.7 — Test plugin and template.** `test-plugins/` plugin using files, topics and
   confirm; a core-plus-UI plugin template that shows a file list.
-- [ ] **B.8 — Verify.** fmt, clippy (host and wasm), `cargo test --workspace`, protocol
+- [x] **B.8 — Verify.** fmt, clippy (host and wasm), `cargo test --workspace`, protocol
   fixtures and `tsc`, `npm` checks, Playwright, footprint, docs checks.
 
 ### Phase C — Terminals (ADR 0041)
@@ -146,3 +146,19 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
   "existing opener" did not exist. Desktop uses `tauri-plugin-opener`'s Rust `open_url`
   behind `open_external` (plugin not registered, no JS API exposed, URL re-checked in
   Rust; exceptions recorded in ADR 0013 and AGENTS.md).
+- **Phase B findings** (recorded in ADR 0040 and specs `02`, `03`, `04`, `07`, `11`):
+  - Plugin topic events use the literal kind `"plugin.topic"` with `data: { plugin, kind,
+    data }` (matching `ThreadEvent::PluginEvent`) so `TopicEvent` stays a narrow
+    discriminated union in TypeScript and plugin kinds can never collide with core event
+    kinds.
+  - Because WASI 0.2 guests are single-threaded without background threads, `files.watch`
+    returns a `watcher` resource that supports both `subscribe`/`next` and `forward(topic)`,
+    so the host's debounced watcher publishes directly to the plugin's declared topic
+    without blocking `rpc.handle`.
+  - To respect the MIT/Apache/BSD/ISC/MPL-2.0 license allowlist (avoiding `notify`'s
+    CC0-1.0), the host uses `ignore` (Unlicense/MIT) for `.gitignore` and native per-OS
+    watchers (`inotify` ISC on Linux, `kqueue` MIT on macOS, `ReadDirectoryChangesW` via
+    `windows-sys` on Windows).
+  - `command.run` and `<plugin>/<method>` calls dispatch concurrently on per-connection
+    tasks in `kumikit-core/src/rpc.rs` so `confirm.respond` is processed without
+    deadlocking the connection read loop; disconnecting cancels pending confirmations.

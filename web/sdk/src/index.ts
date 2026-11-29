@@ -313,6 +313,18 @@ export type PanelButtonOpens =
   | { in: 'dialog'; size?: 'small' | 'medium' | 'large' }
   | { in: 'tab'; view: string };
 
+/** Live text source for a declarative panel button: a topic of a core plugin in the
+ * plugin's `requires.core` (`plugin:<plugin>/<name>[/<workspace>]`; since 0.1.10).
+ * Events whose `data` carries `{ text?: string, tooltip?: string }` update the button. */
+export interface PanelButtonTopic {
+  /** Core plugin id (must be in the UI plugin's `requires.core`). */
+  plugin: string;
+  /** Topic name declared by that core plugin. */
+  name: string;
+  /** `core` (default) or `workspace` (follows the active tab's workspace). */
+  scope?: 'core' | 'workspace';
+}
+
 /** A declarative `composer.button` or `statusbar.button` of a sandboxed panel plugin
  * (since 0.1.9). */
 export interface PanelButton {
@@ -325,6 +337,8 @@ export interface PanelButton {
   text?: string;
   /** Shown on hover; the title when absent. */
   tooltip?: string;
+  /** Live text and tooltip updates from a required core plugin's topic (since 0.1.10). */
+  topic?: PanelButtonTopic;
   opens: PanelButtonOpens;
 }
 

@@ -86,6 +86,44 @@ pub mod threads {
     };
 }
 
+/// Generated bindings for `kumikit:host@0.3.0` (`topics`, `files`, `confirm`; ADR 0040).
+#[allow(missing_docs, clippy::all, unsafe_code)]
+pub mod host_v3_bindings {
+    wit_bindgen::generate!({
+        path: [
+            "../../wit/kumikit-host@0.2.0",
+            "../../wit/kumikit-host@0.3.0",
+        ],
+        world: "kumikit:host/extras@0.3.0",
+        with: {
+            "kumikit:host/types@0.2.0": crate::bindings::kumikit::host::types,
+            "wasi:io/poll@0.2.12": wasip2::io::poll,
+        },
+        generate_all,
+    });
+}
+
+/// Plugin-owned event topics (`docs/spec/04-plugin-host.md#topics`, ADR 0040).
+/// Every topic must be declared under `[contributes] topics` in the plugin manifest.
+pub mod topics {
+    pub use crate::host_v3_bindings::kumikit::host0_3_0::topics::publish;
+}
+
+/// Workspace file access (`docs/spec/04-plugin-host.md#files`, ADR 0040).
+/// Gated by `permissions.files` and limited to the acting workspace.
+pub mod files {
+    pub use crate::host_v3_bindings::kumikit::host0_3_0::files::{
+        Entry, EntryKind, ListOptions, ReadResult, WatchEvent, WatchKind, Watcher, create_dir,
+        list, read, remove, rename, stat, watch, write,
+    };
+}
+
+/// User confirmation outside a turn (`docs/spec/03-kernel.md#confirmations`, ADR 0040).
+/// Asks the user on the calling connection and waits for an answer.
+pub mod confirm {
+    pub use crate::host_v3_bindings::kumikit::host0_3_0::confirm::ask;
+}
+
 #[doc(hidden)]
 pub use bindings::__export_base_world;
 pub use bindings::kumikit::host::process::{self, Child, ExitStatus, SpawnRequest};

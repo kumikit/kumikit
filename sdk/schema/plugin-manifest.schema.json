@@ -234,6 +234,27 @@
             }
           }
         },
+        "topics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "scope": {
+                "enum": [
+                  "core",
+                  "workspace"
+                ]
+              }
+            }
+          }
+        },
         "tools": {
           "type": "array",
           "items": {

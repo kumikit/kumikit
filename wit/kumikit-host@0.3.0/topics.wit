@@ -1,0 +1,15 @@
+package kumikit:host@0.3.0;
+
+/// Plugin-owned event topics (`docs/spec/04-plugin-host.md#topics`, ADR 0040).
+/// Every topic a plugin publishes to must be declared under `[contributes] topics` in
+/// its manifest. Needs no permission: a plugin can only publish under its own id.
+interface topics {
+  use kumikit:host/types@0.2.0.{error};
+
+  /// Publishes a JSON event on one of this plugin's declared topics:
+  /// - for a `core`-scoped topic (`plugin:<id>/<name>`), `workspace` must be `none`;
+  /// - for a `workspace`-scoped topic (`plugin:<id>/<name>/<workspace>`), `workspace`
+  ///   names an open workspace id (or `none` to use the current call's acting workspace).
+  /// `kind` is the plugin-defined event kind; `data` is a JSON value (UTF-8 string).
+  publish: func(name: string, workspace: option<string>, kind: string, data: string) -> result<_, error>;
+}

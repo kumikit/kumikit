@@ -364,11 +364,11 @@ impl client::Host for HostState {
                     format!("topic {name} is reserved"),
                 ));
             }
-            // Usage data is for clients; no plugin permission covers it.
-            Topic::Usage => {
+            // Usage and plugin topics are for clients; no plugin permission covers them.
+            Topic::Usage | Topic::Plugin { .. } => {
                 return Err(err(
                     ErrorCode::InvalidArgument,
-                    "the usage topic is not available to plugins",
+                    "this topic is not available to plugins",
                 ));
             }
         };

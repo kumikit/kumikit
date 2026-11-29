@@ -309,7 +309,7 @@ impl Client {
         let mut c = Client::connect(address).await;
         c.call(
             "core.hello",
-            json!({"protocol":"0.14", "client": {"name": "kumikit-test", "version": "0.0.0"}}),
+            json!({"protocol":"0.15", "client": {"name": "kumikit-test", "version": "0.0.0"}}),
         )
         .await;
         c
@@ -325,6 +325,26 @@ impl Client {
         let v: Value = serde_json::from_str(&line).unwrap();
         self.transcript.push(v.clone());
         v
+    }
+
+    /// Sends a request without waiting for its response; returns its JSON-RPC id.
+    pub async fn send_request(&mut self, method: &str, params: Value) -> i64 {
+        self.next_id += 1;
+        let id = self.next_id;
+        let msg = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        self.transcript.push(msg.clone());
+        let mut line = msg.to_string();
+        line.push('\n');
+        self.write.write_all(line.as_bytes()).await.unwrap();
+        id
+    }
+
+    /// Reads the next raw message (response or notification) from the connection.
+    pub async fn next_raw(&mut self) -> Value {
+        if let Some(m) = self.pending.pop_front() {
+            return m;
+        }
+        self.recv().await
     }
 
     /// Sends a request and returns the whole response object.

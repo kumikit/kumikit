@@ -232,6 +232,9 @@ methods! {
         CommandList = "command.list" (Empty) -> CommandListResult;
         /// `command.run`: runs a core plugin's command.
         CommandRun = "command.run" (CommandRunParams) -> CommandResult;
+        /// `confirm.respond`: answers a `confirm.requested` prompt from a plugin method
+        /// or command on this connection (since 0.15).
+        ConfirmRespond = "confirm.respond" (ConfirmRespondParams) -> Empty;
     }
     notifications {
         /// `events.event`: one event on a subscribed topic.
@@ -239,6 +242,9 @@ methods! {
         /// `core.pluginsChanged`: the enabled plugins or their available contributions
         /// changed; the full new list.
         CorePluginsChanged = "core.pluginsChanged" (PluginsChanged);
+        /// `confirm.requested`: a plugin method or command on this connection asks the
+        /// user to confirm an action (since 0.15).
+        ConfirmRequested = "confirm.requested" (ConfirmRequest);
     }
 }
 
@@ -1819,6 +1825,33 @@ pub struct WorkspaceWorktreeCreateResult {
     pub path: String,
     /// Git state of the new worktree checkout.
     pub git: WorkspaceGitInfo,
+}
+
+/// Params of `confirm.requested`: a plugin method or command asks the user to confirm an
+/// action (since 0.15).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct ConfirmRequest {
+    /// Request id, passed back in `confirm.respond`.
+    pub id: String,
+    /// The plugin asking.
+    pub plugin: String,
+    /// Short description of the action.
+    pub summary: String,
+    /// Optional longer detail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// Params of `confirm.respond`: the user's answer to `confirm.requested` (since 0.15).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmRespondParams {
+    /// Request id from `confirm.requested`.
+    pub id: String,
+    /// True if confirmed, false if declined.
+    pub confirmed: bool,
 }
 
 #[cfg(test)]

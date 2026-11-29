@@ -7,6 +7,8 @@ import type { AuthTokenResult } from "./AuthTokenResult";
 import type { CommandListResult } from "./CommandListResult";
 import type { CommandResult } from "./CommandResult";
 import type { CommandRunParams } from "./CommandRunParams";
+import type { ConfirmRequest } from "./ConfirmRequest";
+import type { ConfirmRespondParams } from "./ConfirmRespondParams";
 import type { CoreActivityResult } from "./CoreActivityResult";
 import type { CoreConfigResult } from "./CoreConfigResult";
 import type { CoreConfigSetParams } from "./CoreConfigSetParams";
@@ -91,7 +93,7 @@ import type { WorktreeDeleteParams } from "./WorktreeDeleteParams";
 import type { WorktreeListResult } from "./WorktreeListResult";
 
 /** Protocol version spoken by this package, `MAJOR.MINOR`. */
-export const PROTOCOL_VERSION = "0.14";
+export const PROTOCOL_VERSION = "0.15";
 
 /** Every request method with its params and result types. */
 export type Methods = {
@@ -169,12 +171,14 @@ export type Methods = {
   "gateway.attach": { params: GatewayAttachParams; result: Empty };
   "command.list": { params: Empty; result: CommandListResult };
   "command.run": { params: CommandRunParams; result: CommandResult };
+  "confirm.respond": { params: ConfirmRespondParams; result: Empty };
 };
 
 /** Every notification the core sends, with its params type. */
 export type Notifications = {
   "events.event": EventNotification;
   "core.pluginsChanged": PluginsChanged;
+  "confirm.requested": ConfirmRequest;
 };
 
 export type MethodName = keyof Methods;

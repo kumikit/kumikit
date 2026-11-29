@@ -1,0 +1,19 @@
+[package]
+name = "kumikit-test-files"
+description = "Test plugin: exercises kumikit:host@0.3.0 files, topics and confirm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+kumikit-plugin = { path = "../../sdk/rust" }
+serde_json = "1.0.154"

@@ -1,0 +1,22 @@
+id = "yourname.files-ui"
+name = "Workspace files UI"
+version = "0.1.0"
+description = "Live-updating file list backed by yourname.files."
+license = "MIT"
+repository = "https://github.com/yourname/kumikit-files"
+kind = ["ui"]
+api = "^0.1.10"
+
+[ui]
+entry = "index.html"
+isolation = "iframe"
+network = []
+
+[requires]
+core = ["yourname.files@^0.1"]
+
+[contributes]
+slots = [
+  { slot = "sidebar.section", id = "files", title = "Files", placements = ["sidebar.section", "inspector.tab", "view"] },
+  { slot = "statusbar.button", id = "count", title = "Workspace files", text = "0 files", topic = { plugin = "yourname.files", name = "count", scope = "workspace" }, opens = { in = "popover" } },
+]

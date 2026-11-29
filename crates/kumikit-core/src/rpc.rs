@@ -2,10 +2,14 @@
 //! (`docs/spec/02-protocol.md`). Transport-independent, so tests drive it in memory.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
-use kumikit_kernel::{Kernel, KernelError, ThreadSubscription};
+use kumikit_kernel::{Kernel, KernelError, PluginTopicMessage, ThreadSubscription};
 use kumikit_plugin_host::lifecycle::PluginHost;
+use kumikit_plugin_host::manifest::Scope as ManifestScope;
+use kumikit_plugin_host::runtime::{ConfirmPrompt, Confirmer};
 use kumikit_protocol::event::{EventNotification, ThreadChange};
 use kumikit_protocol::jsonrpc::{Notification, Request, RequestId, Response};
 use kumikit_protocol::methods::{
@@ -42,6 +46,8 @@ pub const CAPABILITIES: &[&str] = &[
     "commands",
     "schedules",
     "gateway",
+    "plugin_topics",
+    "confirm",
 ];
 
 /// What `core.hello` says about this core.
@@ -124,6 +130,7 @@ pub async fn serve_messages<R, W>(
     let writer = tokio::spawn(writer.run(rx, close_rx));
     tokio::pin!(stop);
     let mut close_tx = Some(close_tx);
+    let confirmer = Arc::new(ConnConfirmer::new(tx.clone()));
     let mut conn = Conn {
         kernel: host.manager().kernel().clone(),
         host,
@@ -139,6 +146,8 @@ pub async fn serve_messages<R, W>(
         deferred: None,
         plugins_watch: None,
         plugin_changes: None,
+        confirmer,
+        in_flight: Vec::new(),
     };
     let mut first = true;
     loop {
@@ -226,6 +235,10 @@ pub async fn serve_messages<R, W>(
             )));
         }
     }
+    conn.confirmer.cancel_all();
+    for task in conn.in_flight.drain(..) {
+        task.abort();
+    }
     for (_, task) in conn.subs.drain() {
         task.abort();
     }
@@ -247,6 +260,97 @@ enum Deferred {
     Thread(ThreadSubscription),
     Workspace(WorkspaceId, broadcast::Receiver<WorkspaceEvent>),
     Usage(broadcast::Receiver<UsageEvent>),
+    Plugin {
+        plugin: String,
+        name: String,
+        workspace: Option<WorkspaceId>,
+        rx: broadcast::Receiver<PluginTopicMessage>,
+    },
+}
+
+/// Routes `kumikit:host/confirm` prompts to this connection and delivers `confirm.respond`
+/// answers back to waiting plugin calls (ADR 0040).
+#[derive(Debug)]
+struct ConnConfirmer {
+    tx: mpsc::Sender<String>,
+    pending: Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>>,
+    next_id: AtomicU64,
+}
+
+impl ConnConfirmer {
+    fn new(tx: mpsc::Sender<String>) -> Self {
+        ConnConfirmer {
+            tx,
+            pending: Arc::new(Mutex::new(HashMap::new())),
+            next_id: AtomicU64::new(1),
+        }
+    }
+
+    fn respond(&self, id: &str, confirmed: bool) -> bool {
+        let sender = self
+            .pending
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(id);
+        match sender {
+            Some(tx) => {
+                let _ = tx.send(confirmed);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn cancel_all(&self) {
+        self.pending
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
+    }
+}
+
+impl Confirmer for ConnConfirmer {
+    fn confirm(
+        &self,
+        prompt: ConfirmPrompt,
+    ) -> Pin<Box<dyn Future<Output = Option<bool>> + Send + '_>> {
+        Box::pin(async move {
+            let id = format!("cfm_{}", self.next_id.fetch_add(1, Ordering::Relaxed));
+            let (ans_tx, ans_rx) = tokio::sync::oneshot::channel();
+            {
+                let mut map = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+                map.insert(id.clone(), ans_tx);
+            }
+            struct Guard {
+                pending: Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>>,
+                id: String,
+            }
+            impl Drop for Guard {
+                fn drop(&mut self) {
+                    self.pending
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .remove(&self.id);
+                }
+            }
+            let _guard = Guard {
+                pending: Arc::clone(&self.pending),
+                id: id.clone(),
+            };
+            let req = m::ConfirmRequest {
+                id,
+                plugin: prompt.plugin,
+                summary: prompt.summary,
+                detail: prompt.detail,
+            };
+            let params = serde_json::to_value(req).ok()?;
+            let line = encode(&Notification::new(m::ConfirmRequested::NAME, params));
+            if self.tx.send(line).await.is_err() {
+                return None;
+            }
+            ans_rx.await.ok()
+        })
+    }
 }
 
 struct Conn {
@@ -266,6 +370,10 @@ struct Conn {
     /// Taken in `core.hello` before its plugin list is built, so no change between the
     /// two can be missed; handed to `plugins_watch` once the result is queued.
     plugin_changes: Option<watch::Receiver<u64>>,
+    /// Pending `confirm.requested` prompts on this connection.
+    confirmer: Arc<ConnConfirmer>,
+    /// Concurrent plugin method / command calls that may await `confirm.respond`.
+    in_flight: Vec<JoinHandle<()>>,
 }
 
 /// Sends `core.pluginsChanged` whenever the enabled plugins change, until the
@@ -389,6 +497,44 @@ impl Conn {
         // Method names and timing only: params and results are never logged here.
         let started = std::time::Instant::now();
         tracing::debug!(device = ?self.device, method = %request.method, "request");
+        // Plugin methods and `command.run` may call `kumikit:host/confirm`, which waits
+        // for a `confirm.respond` RPC on this same connection. Run them on a spawned task
+        // so the read loop stays free to receive `confirm.respond` and other requests.
+        if self.hello && (request.method == m::CommandRun::NAME || request.method.contains('/')) {
+            self.in_flight.retain(|h| !h.is_finished());
+            let kernel = self.kernel.clone();
+            let host = self.host.clone();
+            let tx = self.tx.clone();
+            let confirmer: Arc<dyn Confirmer> = Arc::clone(&self.confirmer) as Arc<dyn Confirmer>;
+            let device = self.device.clone();
+            let method = request.method;
+            let params = request.params;
+            let task = tokio::spawn(async move {
+                let outcome = if method == m::CommandRun::NAME {
+                    run_command_call(&kernel, &host, params, Some(confirmer)).await
+                } else if let Some((plugin, name)) = method.split_once('/') {
+                    run_plugin_method(&kernel, &host, plugin, name, params, Some(confirmer)).await
+                } else {
+                    Err(RpcError::new(
+                        ErrorCode::MethodNotFound,
+                        format!("no method {method}"),
+                    ))
+                };
+                let response = match outcome {
+                    Ok(result) => Response::success(id, result),
+                    Err(err) => Response::error(Some(id), err),
+                };
+                tracing::debug!(
+                    device = ?device,
+                    method = %method,
+                    ms = started.elapsed().as_millis() as u64,
+                    "answered"
+                );
+                let _ = tx.send(encode(&response)).await;
+            });
+            self.in_flight.push(task);
+            return None;
+        }
         let response = match self.dispatch(&request.method, request.params).await {
             Ok(result) => Response::success(id, result),
             Err(err) => Response::error(Some(id), err),
@@ -788,6 +934,55 @@ impl Conn {
                         }
                         (Deferred::Usage(k.usage_changes()), 0)
                     }
+                    Topic::Plugin {
+                        plugin,
+                        name,
+                        workspace,
+                    } => {
+                        if p.after != 0 {
+                            return Err(RpcError::new(
+                                ErrorCode::InvalidParams,
+                                "plugin topics have no log; subscribe with after: 0",
+                            ));
+                        }
+                        let scope = self
+                            .host
+                            .topic_scope(plugin, name)
+                            .map_err(crate::plugins::host_err)?;
+                        match (scope, workspace) {
+                            (ManifestScope::Core, Some(_)) => {
+                                return Err(RpcError::new(
+                                    ErrorCode::InvalidParams,
+                                    format!(
+                                        "topic plugin:{plugin}/{name} is core-scoped; omit the workspace"
+                                    ),
+                                ));
+                            }
+                            (ManifestScope::Workspace, None) => {
+                                return Err(RpcError::new(
+                                    ErrorCode::InvalidParams,
+                                    format!(
+                                        "topic plugin:{plugin}/{name} is workspace-scoped; include the workspace id"
+                                    ),
+                                ));
+                            }
+                            _ => {}
+                        }
+                        // Listen before checking the workspace, so nothing after the result is missed.
+                        let rx = k.plugin_topic_changes();
+                        if let Some(ws) = workspace {
+                            k.workspace_require(ws).await.map_err(kernel_err)?;
+                        }
+                        (
+                            Deferred::Plugin {
+                                plugin: plugin.clone(),
+                                name: name.clone(),
+                                workspace: workspace.clone(),
+                                rx,
+                            },
+                            0,
+                        )
+                    }
                     Topic::Reserved(name) => {
                         return Err(RpcError::new(
                             ErrorCode::Unsupported,
@@ -1104,74 +1299,27 @@ impl Conn {
                     .collect();
                 reply::<m::CommandList>(m::CommandListResult { commands })
             }
-            m::CommandRun::NAME => {
-                let p = parse::<m::CommandRun>(params)?;
-                let scoped = self
-                    .host
-                    .command_scope(&p.plugin, &p.command)
-                    .map_err(crate::plugins::host_err)?;
-                let workspace = self.acting_workspace(scoped, p.workspace.as_ref()).await?;
-                let args = p.args.unwrap_or_else(|| Value::Object(Default::default()));
-                let (message, view) = self
-                    .host
-                    .run_command(&p.plugin, &p.command, &args, workspace)
-                    .await
-                    .map_err(crate::plugins::host_err)?;
-                reply::<m::CommandRun>(m::CommandResult { message, view })
+            m::CommandRun::NAME => run_command_call(&self.kernel, &self.host, params, None).await,
+            m::ConfirmRespond::NAME => {
+                let p = parse::<m::ConfirmRespond>(params)?;
+                if !self.confirmer.respond(&p.id, p.confirmed) {
+                    return Err(RpcError::new(
+                        ErrorCode::NotFound,
+                        format!("no pending confirmation {}", p.id),
+                    ));
+                }
+                reply::<m::ConfirmRespond>(Empty {})
             }
             other => match other.split_once('/') {
-                Some((plugin, name)) => self.plugin_method(plugin, name, params).await,
+                Some((plugin, name)) => {
+                    run_plugin_method(&self.kernel, &self.host, plugin, name, params, None).await
+                }
                 None => Err(RpcError::new(
                     ErrorCode::MethodNotFound,
                     format!("no method {other}"),
                 )),
             },
         }
-    }
-
-    /// The workspace a `workspace`-scoped call acts for: required, open, with its root.
-    async fn acting_workspace(
-        &self,
-        scoped: bool,
-        workspace: Option<&WorkspaceId>,
-    ) -> Result<Option<kumikit_plugin_host::runtime::WorkspaceRef>, RpcError> {
-        if !scoped {
-            return Ok(None);
-        }
-        let id = workspace.ok_or_else(|| {
-            RpcError::new(ErrorCode::InvalidParams, "this call needs a workspace")
-        })?;
-        let ws = self.kernel.workspace_get(id).await.map_err(kernel_err)?;
-        Ok(Some(kumikit_plugin_host::runtime::WorkspaceRef {
-            id: ws.id.0,
-            root: ws.root,
-        }))
-    }
-
-    /// `<plugin id>/<name>`: a method the enabled plugin declares
-    /// (`docs/spec/02-protocol.md#methods-added-in-06`).
-    async fn plugin_method(
-        &self,
-        plugin: &str,
-        name: &str,
-        params: Option<Value>,
-    ) -> Result<Value, RpcError> {
-        let Some(scoped) = self.host.method_scope(plugin, name) else {
-            return Err(RpcError::new(
-                ErrorCode::MethodNotFound,
-                format!("no method {plugin}/{name}"),
-            ));
-        };
-        let params = params.unwrap_or_else(|| Value::Object(Default::default()));
-        let workspace = match params.get("workspace") {
-            Some(Value::String(w)) => Some(WorkspaceId(w.clone())),
-            _ => None,
-        };
-        let workspace = self.acting_workspace(scoped, workspace.as_ref()).await?;
-        self.host
-            .call_method(plugin, name, &params, workspace)
-            .await
-            .map_err(crate::plugins::host_err)
     }
 
     fn start(&mut self, topic: String, deferred: Deferred) {
@@ -1190,9 +1338,86 @@ impl Conn {
                 topic.clone(),
                 self.tx.clone(),
             )),
+            Deferred::Plugin {
+                plugin,
+                name,
+                workspace,
+                rx,
+            } => tokio::spawn(pump_plugin_topic(
+                plugin,
+                name,
+                workspace,
+                rx,
+                topic.clone(),
+                self.tx.clone(),
+            )),
         };
         self.subs.insert(topic, task);
     }
+}
+
+/// The workspace a `workspace`-scoped call acts for: required, open, with its root.
+async fn acting_workspace(
+    kernel: &Kernel,
+    scoped: bool,
+    workspace: Option<&WorkspaceId>,
+) -> Result<Option<kumikit_plugin_host::runtime::WorkspaceRef>, RpcError> {
+    if !scoped {
+        return Ok(None);
+    }
+    let id = workspace
+        .ok_or_else(|| RpcError::new(ErrorCode::InvalidParams, "this call needs a workspace"))?;
+    let ws = kernel.workspace_get(id).await.map_err(kernel_err)?;
+    Ok(Some(kumikit_plugin_host::runtime::WorkspaceRef {
+        id: ws.id.0,
+        root: ws.root,
+    }))
+}
+
+async fn run_command_call(
+    kernel: &Kernel,
+    host: &PluginHost,
+    params: Option<Value>,
+    confirmer: Option<Arc<dyn Confirmer>>,
+) -> Result<Value, RpcError> {
+    let p = parse::<m::CommandRun>(params)?;
+    let scoped = host
+        .command_scope(&p.plugin, &p.command)
+        .map_err(crate::plugins::host_err)?;
+    let workspace = acting_workspace(kernel, scoped, p.workspace.as_ref()).await?;
+    let args = p.args.unwrap_or_else(|| Value::Object(Default::default()));
+    let (message, view) = host
+        .run_command_with_confirmer(&p.plugin, &p.command, &args, workspace, confirmer)
+        .await
+        .map_err(crate::plugins::host_err)?;
+    reply::<m::CommandRun>(m::CommandResult { message, view })
+}
+
+/// `<plugin id>/<name>`: a method the enabled plugin declares
+/// (`docs/spec/02-protocol.md#methods-added-in-06`).
+async fn run_plugin_method(
+    kernel: &Kernel,
+    host: &PluginHost,
+    plugin: &str,
+    name: &str,
+    params: Option<Value>,
+    confirmer: Option<Arc<dyn Confirmer>>,
+) -> Result<Value, RpcError> {
+    let Some(scoped) = host.method_scope(plugin, name) else {
+        return Err(RpcError::new(
+            ErrorCode::MethodNotFound,
+            format!("no method {plugin}/{name}"),
+        ));
+    };
+    let params = params.unwrap_or_else(|| Value::Object(Default::default()));
+    let workspace = match params.get("workspace") {
+        Some(Value::String(w)) => Some(WorkspaceId(w.clone())),
+        _ => None,
+    };
+    let workspace = acting_workspace(kernel, scoped, workspace.as_ref()).await?;
+    host.call_method_with_confirmer(plugin, name, &params, workspace, confirmer)
+        .await
+        .map_err(crate::plugins::host_err)
 }
 
 /// Forwards a subscription's events to the connection. Waits when the client is slow:
@@ -1332,6 +1557,51 @@ async fn pump_usage(
             {
                 return;
             }
+        }
+    }
+}
+
+/// Forwards live events on one `plugin:<id>/<name>[/<workspace>]` topic. Nothing is
+/// logged: `seq` counts within this subscription (ADR 0040).
+async fn pump_plugin_topic(
+    plugin: String,
+    name: String,
+    workspace: Option<WorkspaceId>,
+    mut rx: broadcast::Receiver<PluginTopicMessage>,
+    topic: String,
+    tx: mpsc::Sender<String>,
+) {
+    let mut seq = 0u64;
+    loop {
+        let msg = match rx.recv().await {
+            Ok(m) if m.plugin == plugin && m.name == name && m.workspace == workspace => m,
+            Ok(_) => continue,
+            Err(broadcast::error::RecvError::Lagged(missed)) => {
+                tracing::debug!(%topic, missed, "plugin topic listener lagged");
+                continue;
+            }
+            Err(broadcast::error::RecvError::Closed) => return,
+        };
+        seq += 1;
+        let params = EventNotification {
+            topic: topic.clone(),
+            seq,
+            time: msg.time,
+            event: msg.event.into(),
+        };
+        let params = match serde_json::to_value(params) {
+            Ok(v) => v,
+            Err(err) => {
+                tracing::error!(%topic, error = %err, "failed to encode a plugin topic event");
+                return;
+            }
+        };
+        if tx
+            .send(encode(&Notification::new(m::EventsEvent::NAME, params)))
+            .await
+            .is_err()
+        {
+            return;
         }
     }
 }

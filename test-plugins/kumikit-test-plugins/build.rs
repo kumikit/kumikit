@@ -17,6 +17,7 @@ const GUESTS: &[(&str, &str)] = &[
     ("kumikit-test-probe", "kumikit_test_probe"),
     ("kumikit-test-limits", "kumikit_test_limits"),
     ("kumikit-test-client", "kumikit_test_client"),
+    ("kumikit-test-files", "kumikit_test_files"),
     ("kumikit-test-tool", "kumikit_test_tool"),
     // First-party plugins, built here so end-to-end tests can install them.
     ("kumikit-provider-acp", "kumikit_provider_acp"),

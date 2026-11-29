@@ -87,6 +87,7 @@ test('sidebars resize and collapse, splits start new threads, and right inspecto
   await kk.pick(kk.provider('claude-text'));
   await page.getByRole('region', { name: /On this core/ }).getByRole('button', { name: 'Install from folder…' }).click();
   await page.getByRole('button', { name: 'Grant and enable' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 30_000 });
   // Close Plugins overlay by clicking outside on the backdrop scrim.
   await page.locator('[data-overlay-scrim]').click({ position: { x: 8, y: 8 } });
   await expect(page.locator('[data-overlay="plugins"]')).toHaveCount(0);

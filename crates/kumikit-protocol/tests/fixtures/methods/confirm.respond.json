@@ -1,0 +1,16 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 42,
+    "method": "confirm.respond",
+    "params": {
+      "id": "cfm_01J",
+      "confirmed": true
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 42,
+    "result": {}
+  }
+]

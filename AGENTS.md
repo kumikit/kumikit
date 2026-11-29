@@ -29,7 +29,7 @@ webviews; [plan](docs/plans/2026-11-29-m10-plugin-surfaces.md)) is next. Done so
 `kumikit:usage@0.1.0` and `kumikit:session@0.1.0`) with permissions, secrets, settings, plugin methods, core
 commands, outgoing HTTP, client interface, schedules and MCP tool gateway, bundled
 `provider-acp` and `threads` core plugins, `kumikit plugin`, the desktop app (Tauri shell,
-Svelte UI kernel, UI SDK 0.1.9, ui-chat, ui-settings, ui-usage, bundled JSON themes), remote cores over TLS
+Svelte UI kernel, UI SDK 0.1.10, ui-chat, ui-settings, ui-usage, bundled JSON themes), remote cores over TLS
 with pairing and device tokens or through SSH, the browser client served by a core, signed
 packages, plugin registries with installs by id, updates and lockfiles, sandboxed UI panels,
 `kumikit theme check`, plugin templates, and the external first-party plugin repositories
@@ -71,7 +71,7 @@ Now:
 - `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo test --workspace` (builds the test plugins for `wasm32-wasip2`; the target comes
   with `rust-toolchain.toml` under rustup, or a distribution's Rust WASM package)
-- `cargo clippy --target wasm32-wasip2 -p kumikit-plugin -p kumikit-provider -p kumikit-tool -p kumikit-test-hello -p kumikit-test-probe -p kumikit-test-client -p kumikit-test-tool -p kumikit-provider-acp -p kumikit-threads -- -D warnings`
+- `cargo clippy --target wasm32-wasip2 -p kumikit-plugin -p kumikit-provider -p kumikit-tool -p kumikit-test-hello -p kumikit-test-probe -p kumikit-test-client -p kumikit-test-files -p kumikit-test-tool -p kumikit-provider-acp -p kumikit-threads -- -D warnings`
 - `sh scripts/check-plugin-names.sh`: no plugin id, provider id or backend key in
   `crates/*/src`
 - `cargo run -p kumikit-core -- theme check --strict themes`: the

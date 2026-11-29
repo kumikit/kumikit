@@ -362,7 +362,50 @@ export class Kernel {
   }
 
   #options(profile: Omit<ProfileInfo, 'name'>): ConstructorParameters<typeof CoreConnection>[2] {
-    return this.#timers ? { profile, timers: this.#timers } : { profile };
+    const onConfirm = (conn: CoreConnection, req: import('@kumikit/protocol').ConfirmRequest) =>
+      this.#enqueueConfirm(conn, req);
+    return this.#timers ? { profile, timers: this.#timers, onConfirm } : { profile, onConfirm };
+  }
+
+  #confirmQueue: { conn: CoreConnection; req: import('@kumikit/protocol').ConfirmRequest }[] = [];
+  #confirmActive = false;
+
+  #enqueueConfirm(conn: CoreConnection, req: import('@kumikit/protocol').ConfirmRequest): void {
+    this.#confirmQueue.push({ conn, req });
+    if (!this.#confirmActive && !this.dialog) this.#drainConfirm();
+  }
+
+  #drainConfirm(): void {
+    const next = this.#confirmQueue.shift();
+    if (!next) {
+      this.#confirmActive = false;
+      return;
+    }
+    this.#confirmActive = true;
+    const { conn, req } = next;
+    const pluginName = this.corePlugins.plugins.find((p) => p.id === req.plugin)?.name ?? req.plugin;
+    const finish = (confirmed: boolean) => {
+      this.#confirmActive = false;
+      const send = conn.call('confirm.respond', { id: req.id, confirmed }).catch(() => {});
+      queueMicrotask(() => {
+        if (!this.dialog && this.#confirmQueue.length > 0) this.#drainConfirm();
+      });
+      return send;
+    };
+    this.dialog = {
+      kind: 'confirm',
+      title: req.summary,
+      message: `${pluginName} asks to confirm this action.`,
+      ...(req.detail !== undefined ? { detail: req.detail } : {}),
+      confirmLabel: 'Confirm',
+      tone: 'primary',
+      onConfirm: async () => {
+        await finish(true);
+      },
+      onCancel: () => {
+        void finish(false);
+      },
+    };
   }
 
   /** Records a core the shell just added, and connects to it. */

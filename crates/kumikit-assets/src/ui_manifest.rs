@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 /// The UI SDK version this Kumikit provides; manifests' `api` ranges must accept it.
-pub const UI_SDK_VERSION: &str = "0.1.9";
+pub const UI_SDK_VERSION: &str = "0.1.10";
 
 /// Slots a sandboxed panel may contribute to (07-ui-plugins, Level 2), including the
 /// declarative buttons that open a frame of it (UI SDK 0.1.9).

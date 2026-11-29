@@ -5,6 +5,7 @@
  */
 import {
   PROTOCOL_VERSION,
+  type ConfirmRequest,
   type EventNotification,
   type HelloResult,
   type Methods,
@@ -56,6 +57,8 @@ export interface ConnectionOptions {
   client?: { name: string; version: string };
   /** The profile's label and kind; `local` by default. */
   profile?: Omit<ProfileInfo, 'name'>;
+  /** Called when a plugin method or command on this connection asks for confirmation. */
+  onConfirm?: (conn: CoreConnection, req: ConfirmRequest) => void;
 }
 
 export class CoreConnection {
@@ -92,6 +95,7 @@ export class CoreConnection {
   #connecting = false;
   #models = new Map<string, Promise<ModelInfo[]>>();
   #watched = new Set<string>();
+  #onConfirm: ((conn: CoreConnection, req: ConfirmRequest) => void) | undefined;
 
   constructor(id: string, platform: Platform, options: ConnectionOptions = {}) {
     this.id = id;
@@ -101,6 +105,7 @@ export class CoreConnection {
     this.#platform = platform;
     this.#timers = options.timers ?? realTimers;
     this.#client = options.client ?? { name: 'kumikit-desktop', version: '0.1.0' };
+    this.#onConfirm = options.onConfirm;
   }
 
   get ready(): boolean {
@@ -358,6 +363,10 @@ export class CoreConnection {
       this.plugins = n.params.plugins;
       this.#models.clear();
       void this.#refreshProviders();
+      return;
+    }
+    if (n.method === 'confirm.requested') {
+      this.#onConfirm?.(this, n.params);
       return;
     }
     if (n.method === 'events.event') {
