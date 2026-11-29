@@ -307,6 +307,11 @@ pub fn describe(p: &Permissions) -> Vec<String> {
             "can start the `{prog}` program, which runs with your full user access, outside the sandbox"
         ));
     }
+    for prog in &p.pty {
+        lines.push(format!(
+            "can run an interactive shell (`{prog}`), which runs with your full user access, outside the sandbox"
+        ));
+    }
     for host in &p.network {
         lines.push(format!("can connect to {host}"));
     }

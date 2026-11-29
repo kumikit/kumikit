@@ -135,6 +135,13 @@ fn add_host_v3_imports(l: &mut Linker<HostState>) -> wasmtime::Result<()> {
     Ok(())
 }
 
+fn add_host_v4_imports(l: &mut Linker<HostState>) -> wasmtime::Result<()> {
+    use bindings::host_v4::kumikit::host0_4_0 as host;
+    type D = HasSelf<HostState>;
+    host::pty::add_to_linker::<HostState, D>(l, |s| s)?;
+    Ok(())
+}
+
 fn wasi_linker(engine: &wasmtime::Engine) -> wasmtime::Result<Linker<HostState>> {
     let mut linker = Linker::new(engine);
     wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
@@ -166,6 +173,7 @@ impl Runtime {
                 let mut base = wasi_linker(engine.engine()).map_err(|e| e.to_string())?;
                 add_base_imports(&mut base).map_err(|e| e.to_string())?;
                 add_host_v3_imports(&mut base).map_err(|e| e.to_string())?;
+                add_host_v4_imports(&mut base).map_err(|e| e.to_string())?;
                 bindings::turn_client::kumikit::turn::client::add_to_linker::<
                     HostState,
                     HasSelf<HostState>,
@@ -223,6 +231,7 @@ impl Runtime {
                 )
                 .map_err(|e| e.to_string())?;
                 add_host_v3_imports(&mut provider).map_err(|e| e.to_string())?;
+                add_host_v4_imports(&mut provider).map_err(|e| e.to_string())?;
                 let mut tool = wasi_linker(engine.engine()).map_err(|e| e.to_string())?;
                 bindings::tool::Plugin::add_to_linker::<HostState, HasSelf<HostState>>(
                     &mut tool,
@@ -230,6 +239,7 @@ impl Runtime {
                 )
                 .map_err(|e| e.to_string())?;
                 add_host_v3_imports(&mut tool).map_err(|e| e.to_string())?;
+                add_host_v4_imports(&mut tool).map_err(|e| e.to_string())?;
                 bindings::base::kumikit::host::client::add_to_linker::<
                     HostState,
                     HasSelf<HostState>,

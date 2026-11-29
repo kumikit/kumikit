@@ -1,0 +1,29 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "pty.list",
+    "params": {
+      "workspace": "01JWORKSPACE00000000000000"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+      "sessions": [
+        {
+          "id": "01JPTY00000000000000000001",
+          "plugin": "acme.terminal",
+          "workspace": "01JWORKSPACE00000000000000",
+          "program": "$SHELL",
+          "title": "Shell",
+          "cols": 80,
+          "rows": 24,
+          "running": true,
+          "lastSeq": 12
+        }
+      ]
+    }
+  }
+]

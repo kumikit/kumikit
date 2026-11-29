@@ -52,6 +52,7 @@ pub fn grants(p: &Permissions, manifest: Option<&Manifest>) -> Result<Grants, Rp
 pub fn grants_of(p: &Permissions) -> Grants {
     Grants {
         spawn: p.spawn.iter().cloned().collect(),
+        pty: p.pty.iter().cloned().collect(),
         network: p.network.iter().cloned().collect(),
         files: match p.files {
             FilesAccess::None => FilesGrant::None,

@@ -25,6 +25,8 @@ pub enum Topic {
         /// The workspace id, for a `workspace`-scoped topic.
         workspace: Option<WorkspaceId>,
     },
+    /// `pty:<id>`: output and exit events of a kernel-owned PTY session (since 0.16).
+    Pty(String),
     /// A topic the spec reserves but does not define yet.
     Reserved(String),
 }
@@ -60,6 +62,9 @@ impl Topic {
                 workspace: workspace.map(|w| WorkspaceId(w.to_owned())),
             });
         }
+        if let Some(id) = value.strip_prefix("pty:") {
+            return (!id.is_empty()).then(|| Topic::Pty(id.to_owned()));
+        }
         let reserved = value == "core" || value == "approvals";
         reserved.then(|| Topic::Reserved(value.to_owned()))
     }
@@ -81,6 +86,11 @@ impl Topic {
             workspace,
         }
     }
+
+    /// The topic for a PTY session.
+    pub fn pty(id: impl Into<String>) -> Topic {
+        Topic::Pty(id.into())
+    }
 }
 
 impl fmt::Display for Topic {
@@ -99,6 +109,7 @@ impl fmt::Display for Topic {
                 name,
                 workspace: Some(ws),
             } => write!(f, "plugin:{plugin}/{name}/{ws}"),
+            Topic::Pty(id) => write!(f, "pty:{id}"),
             Topic::Reserved(s) => f.write_str(s),
         }
     }

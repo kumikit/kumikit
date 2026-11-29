@@ -85,6 +85,12 @@
             "type": "string"
           }
         },
+        "pty": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "network": {
           "type": "array",
           "items": {

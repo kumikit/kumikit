@@ -772,6 +772,41 @@ impl PluginTopicEvent {
     }
 }
 
+/// Events delivered on a `pty:<id>` topic (`docs/spec/02-protocol.md#pty-topic`,
+/// since 0.16, ADR 0041).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", content = "data")]
+pub enum PtyEvent {
+    /// `pty.output`: raw output bytes from the PTY, base64-encoded so arbitrary terminal
+    /// bytes and partial UTF-8 sequences survive JSON.
+    #[serde(rename = "pty.output")]
+    Output {
+        /// Standard base64-encoded output bytes.
+        data: String,
+    },
+    /// `pty.exited`: the child process running inside the PTY exited.
+    #[serde(rename = "pty.exited")]
+    Exited {
+        /// Exit code reported by the OS, if any.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        code: Option<i32>,
+    },
+}
+
+impl PtyEvent {
+    /// Every kind string, in spec table order.
+    pub const KINDS: [&'static str; 2] = ["pty.output", "pty.exited"];
+
+    /// This event's kind string.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            PtyEvent::Output { .. } => "pty.output",
+            PtyEvent::Exited { .. } => "pty.exited",
+        }
+    }
+}
+
 /// An event on any topic. Kinds never overlap, so the `kind` string says which.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(untagged)]
@@ -784,6 +819,14 @@ pub enum TopicEvent {
     Usage(UsageEvent),
     /// An event published by a plugin on one of its topics (since 0.15).
     Plugin(PluginTopicEvent),
+    /// Output or exit of a kernel-owned PTY session (since 0.16).
+    Pty(PtyEvent),
+}
+
+impl From<PtyEvent> for TopicEvent {
+    fn from(e: PtyEvent) -> Self {
+        TopicEvent::Pty(e)
+    }
 }
 
 impl From<PluginTopicEvent> for TopicEvent {

@@ -33,6 +33,12 @@ mod windows;
 #[cfg(windows)]
 use windows::Tree;
 
+pub mod pty;
+pub use pty::{
+    PTY_MAX_COLS, PTY_MAX_ROWS, PTY_MAX_WRITE, PTY_SCROLLBACK_DEFAULT, PtyContext, PtyOpenRequest,
+    PtySession, PtySessionInfo, PtyStreamEvent,
+};
+
 #[cfg(test)]
 mod tests;
 
@@ -199,6 +205,7 @@ pub struct Supervisor {
 struct SupervisorInner {
     config: SupervisorConfig,
     table: Mutex<HashMap<OwnerId, Vec<Entry>>>,
+    ptys: Mutex<HashMap<String, Arc<PtySession>>>,
 }
 
 #[derive(Debug)]
@@ -219,6 +226,7 @@ impl Supervisor {
             inner: Arc::new(SupervisorInner {
                 config,
                 table: Mutex::new(HashMap::new()),
+                ptys: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -400,13 +408,14 @@ impl Supervisor {
         kill_all(entries).await;
     }
 
-    /// Kills every supervised process; used when the core stops.
+    /// Kills every supervised process and PTY session; used when the core stops.
     pub async fn shutdown(&self) {
         let entries: Vec<Entry> = lock(&self.inner.table)
             .drain()
             .flat_map(|(_, v)| v)
             .collect();
         kill_all(entries).await;
+        self.shutdown_ptys().await;
     }
 }
 

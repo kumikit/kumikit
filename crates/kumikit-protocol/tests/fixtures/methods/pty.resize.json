@@ -1,0 +1,17 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "method": "pty.resize",
+    "params": {
+      "id": "01JPTY00000000000000000001",
+      "cols": 120,
+      "rows": 36
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "result": {}
+  }
+]

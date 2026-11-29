@@ -242,7 +242,7 @@ async fn sample_remote() -> (Duration, Sample) {
         (
             2,
             "core.hello",
-            json!({"protocol":"0.15", "client": {"name": "footprint", "version": "0"}}),
+            json!({"protocol":"0.16", "client": {"name": "footprint", "version": "0"}}),
         ),
     ] {
         ws.send(Message::text(

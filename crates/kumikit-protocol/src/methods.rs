@@ -235,6 +235,14 @@ methods! {
         /// `confirm.respond`: answers a `confirm.requested` prompt from a plugin method
         /// or command on this connection (since 0.15).
         ConfirmRespond = "confirm.respond" (ConfirmRespondParams) -> Empty;
+        /// `pty.list`: lists kernel-owned PTY sessions visible to this connection (since 0.16).
+        PtyList = "pty.list" (PtyListParams) -> PtyListResult;
+        /// `pty.write`: writes UTF-8 text or base64-encoded bytes to a PTY session (since 0.16).
+        PtyWrite = "pty.write" (PtyWriteParams) -> Empty;
+        /// `pty.resize`: resizes a PTY session window (since 0.16).
+        PtyResize = "pty.resize" (PtyResizeParams) -> Empty;
+        /// `pty.close`: terminates and removes a PTY session (since 0.16).
+        PtyClose = "pty.close" (PtyCloseParams) -> Empty;
     }
     notifications {
         /// `events.event`: one event on a subscribed topic.
@@ -518,6 +526,10 @@ pub struct Permissions {
     /// Programs it may start. A started program runs with the user's full access.
     #[serde(default)]
     pub spawn: Vec<String>,
+    /// Programs it may open in an interactive PTY (`"$SHELL"` or bare names; since 0.16).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub pty: Vec<String>,
     /// Hosts it may connect to.
     #[serde(default)]
     pub network: Vec<String>,
@@ -1681,6 +1693,10 @@ pub struct CoreConfigResult {
     pub home_dir: String,
     /// Platform default Kumikit home directory (for example `~/.kumikit`).
     pub default_home_dir: String,
+    /// Whether paired remote connections (TLS/relay) may use PTY sessions (since 0.16; default false).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub allow_remote_terminals: bool,
 }
 
 /// Params of `core.config.set`.
@@ -1688,9 +1704,13 @@ pub struct CoreConfigResult {
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct CoreConfigSetParams {
-    /// Custom Kumikit home directory; omit or set to an empty string to reset to the platform default.
+    /// Custom Kumikit home directory; omit or set to an empty string to reset to the platform default
+    /// (when no other fields are provided, `{}` resets `homeDir`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_dir: Option<String>,
+    /// Whether paired remote connections (TLS/relay) may use PTY sessions (since 0.16).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_remote_terminals: Option<bool>,
 }
 
 /// One managed Git worktree stored under `<homeDir>/worktrees/` (`core.worktrees.list`).
@@ -1852,6 +1872,92 @@ pub struct ConfirmRespondParams {
     pub id: String,
     /// True if confirmed, false if declined.
     pub confirmed: bool,
+}
+
+/// Metadata of a kernel-owned PTY session (`pty.list`, since 0.16, ADR 0041).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct PtyInfo {
+    /// Session id (ULID).
+    pub id: String,
+    /// Owning plugin id.
+    pub plugin: String,
+    /// Workspace id the session belongs to.
+    pub workspace: WorkspaceId,
+    /// Program requested when opening (e.g. `"$SHELL"` or `"bash"`).
+    pub program: String,
+    /// Display title.
+    pub title: String,
+    /// Current column count.
+    pub cols: u16,
+    /// Current row count.
+    pub rows: u16,
+    /// Whether the child process is still running.
+    pub running: bool,
+    /// Exit code once the child has exited, if reported by the OS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    /// Highest sequence number emitted so far (0 before any output or exit).
+    #[ts(type = "number")]
+    pub last_seq: u64,
+}
+
+/// Params of `pty.list` (since 0.16).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct PtyListParams {
+    /// Optional workspace filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<WorkspaceId>,
+    /// Optional owning plugin filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<String>,
+}
+
+/// Result of `pty.list` (since 0.16).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PtyListResult {
+    /// Matching PTY sessions.
+    pub sessions: Vec<PtyInfo>,
+}
+
+/// Params of `pty.write` (since 0.16). Provide either `text` (UTF-8) or `bytes`
+/// (standard base64), not both.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct PtyWriteParams {
+    /// Session id.
+    pub id: String,
+    /// UTF-8 input text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Standard base64-encoded raw input bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<String>,
+}
+
+/// Params of `pty.resize` (since 0.16).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PtyResizeParams {
+    /// Session id.
+    pub id: String,
+    /// New column count (`1..=1000`).
+    pub cols: u16,
+    /// New row count (`1..=1000`).
+    pub rows: u16,
+}
+
+/// Params of `pty.close` (since 0.16).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PtyCloseParams {
+    /// Session id.
+    pub id: String,
 }
 
 #[cfg(test)]

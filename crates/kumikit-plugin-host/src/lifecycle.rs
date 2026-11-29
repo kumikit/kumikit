@@ -1192,9 +1192,11 @@ impl PluginHost {
         }
     }
 
-    /// Stops every instance of a plugin (disable, uninstall).
+    /// Stops every instance of a plugin (disable, uninstall) and closes any PTY sessions
+    /// it owns.
     async fn unload(&self, plugin: &str, why: &str) {
         self.clear_models_cache_for_plugin(plugin);
+        self.kernel().supervisor().kill_plugin_ptys(plugin).await;
         let (control, sessions) = {
             let mut runs = lock(&self.inner.runs);
             let Some(run) = runs.get_mut(plugin) else {

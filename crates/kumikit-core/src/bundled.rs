@@ -32,6 +32,7 @@ const INTERNAL_CLIENT_OPS: &[&str] = &[
 fn auto_enable_eligible(grants: &Grants) -> bool {
     let Grants {
         spawn,
+        pty,
         network,
         files,
         secrets,
@@ -41,6 +42,7 @@ fn auto_enable_eligible(grants: &Grants) -> bool {
         schedules,
     } = grants;
     spawn.is_empty()
+        && pty.is_empty()
         && network.is_empty()
         && *files == FilesGrant::None
         && secrets.is_empty()
@@ -229,6 +231,9 @@ mod tests {
         ])));
         let mut g = Grants::default();
         g.spawn.insert("git".into());
+        assert!(!auto_enable_eligible(&g));
+        let mut g = Grants::default();
+        g.pty.insert("$SHELL".into());
         assert!(!auto_enable_eligible(&g));
         let mut g = Grants::default();
         g.network.insert("example.com".into());

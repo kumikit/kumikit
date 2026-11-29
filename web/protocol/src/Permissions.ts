@@ -12,6 +12,10 @@ export type Permissions = {
  */
 spawn: Array<string>, 
 /**
+ * Programs it may open in an interactive PTY (`"$SHELL"` or bare names; since 0.16).
+ */
+pty?: Array<string>, 
+/**
  * Hosts it may connect to.
  */
 network: Array<string>, 

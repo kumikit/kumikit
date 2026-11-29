@@ -978,3 +978,48 @@ impl super::bindings::host_v3::kumikit::host0_3_0::confirm::Host for HostState {
         })
     }
 }
+
+impl super::bindings::host_v4::kumikit::host0_4_0::pty::Host for HostState {
+    async fn open(
+        &mut self,
+        req: super::bindings::host_v4::kumikit::host0_4_0::pty::OpenRequest,
+    ) -> Result<super::bindings::host_v4::kumikit::host0_4_0::pty::SessionInfo, Error> {
+        let Some(workspace) = self.call_workspace.clone() else {
+            return Err(self.deny(
+                "pty.open",
+                "a PTY can only be opened for a workspace".into(),
+            ));
+        };
+        let ctx = process::PtyContext {
+            plugin: &self.id.plugin,
+            workspace,
+            grants: &self.id.grants,
+            workspaces: &self.id.workspaces,
+        };
+        let request = process::PtyOpenRequest {
+            program: req.program,
+            args: req.args,
+            cwd: req.cwd,
+            cols: req.cols,
+            rows: req.rows,
+            title: req.title,
+            env: req.env,
+        };
+        let info = self
+            .kernel
+            .supervisor()
+            .open_pty(&ctx, request)
+            .await
+            .map_err(process_err)?;
+        Ok(
+            super::bindings::host_v4::kumikit::host0_4_0::pty::SessionInfo {
+                id: info.id,
+                workspace: info.workspace.0,
+                program: info.program,
+                title: info.title,
+                cols: info.cols,
+                rows: info.rows,
+            },
+        )
+    }
+}

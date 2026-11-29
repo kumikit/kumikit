@@ -118,6 +118,28 @@ pub mod files {
     };
 }
 
+/// Generated bindings for `kumikit:host@0.4.0` (`pty`; ADR 0041).
+#[allow(missing_docs, clippy::all, unsafe_code)]
+pub mod host_v4_bindings {
+    wit_bindgen::generate!({
+        path: [
+            "../../wit/kumikit-host@0.2.0",
+            "../../wit/kumikit-host@0.4.0",
+        ],
+        world: "kumikit:host/extras@0.4.0",
+        with: {
+            "kumikit:host/types@0.2.0": crate::bindings::kumikit::host::types,
+        },
+        generate_all,
+    });
+}
+
+/// Kernel-owned interactive PTY sessions (`docs/spec/04-plugin-host.md#pty`, ADR 0041).
+/// Gated by `permissions.pty` (bare program names or `"$SHELL"`).
+pub mod pty {
+    pub use crate::host_v4_bindings::kumikit::host0_4_0::pty::{OpenRequest, SessionInfo, open};
+}
+
 /// User confirmation outside a turn (`docs/spec/03-kernel.md#confirmations`, ADR 0040).
 /// Asks the user on the calling connection and waits for an answer.
 pub mod confirm {

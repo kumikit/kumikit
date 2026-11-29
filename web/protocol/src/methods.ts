@@ -38,6 +38,11 @@ import type { ProviderLimits } from "./ProviderLimits";
 import type { ProviderListResult } from "./ProviderListResult";
 import type { ProviderModelsParams } from "./ProviderModelsParams";
 import type { ProviderModelsResult } from "./ProviderModelsResult";
+import type { PtyCloseParams } from "./PtyCloseParams";
+import type { PtyListParams } from "./PtyListParams";
+import type { PtyListResult } from "./PtyListResult";
+import type { PtyResizeParams } from "./PtyResizeParams";
+import type { PtyWriteParams } from "./PtyWriteParams";
 import type { QueueEntryRef } from "./QueueEntryRef";
 import type { QueueEntryResult } from "./QueueEntryResult";
 import type { QueueMoveParams } from "./QueueMoveParams";
@@ -93,7 +98,7 @@ import type { WorktreeDeleteParams } from "./WorktreeDeleteParams";
 import type { WorktreeListResult } from "./WorktreeListResult";
 
 /** Protocol version spoken by this package, `MAJOR.MINOR`. */
-export const PROTOCOL_VERSION = "0.15";
+export const PROTOCOL_VERSION = "0.16";
 
 /** Every request method with its params and result types. */
 export type Methods = {
@@ -172,6 +177,10 @@ export type Methods = {
   "command.list": { params: Empty; result: CommandListResult };
   "command.run": { params: CommandRunParams; result: CommandResult };
   "confirm.respond": { params: ConfirmRespondParams; result: Empty };
+  "pty.list": { params: PtyListParams; result: PtyListResult };
+  "pty.write": { params: PtyWriteParams; result: Empty };
+  "pty.resize": { params: PtyResizeParams; result: Empty };
+  "pty.close": { params: PtyCloseParams; result: Empty };
 };
 
 /** Every notification the core sends, with its params type. */

@@ -270,7 +270,10 @@ impl Kernel {
     /// processes.
     pub async fn stats(&self) -> KernelResult<KernelStats> {
         let active_turns = u32::try_from(lock(&self.inner.runs).len()).unwrap_or(u32::MAX);
-        let processes = u32::try_from(self.inner.supervisor.processes().len()).unwrap_or(u32::MAX);
+        let processes = u32::try_from(
+            self.inner.supervisor.processes().len() + self.inner.supervisor.running_pty_count(),
+        )
+        .unwrap_or(u32::MAX);
         let db = self.inner.database.clone();
         let database_bytes = tokio::task::spawn_blocking(move || {
             let mut total = 0u64;
@@ -291,19 +294,37 @@ impl Kernel {
         })
     }
 
-    /// Reads core-level configuration (active and default Kumikit home directory).
+    /// Reads core-level configuration (active and default Kumikit home directory, remote
+    /// terminal policy).
     pub async fn core_config(&self) -> KernelResult<CoreConfigResult> {
         let default_home = self.inner.default_home_dir.to_string_lossy().into_owned();
-        let saved = self
+        let (saved_home, saved_pty) = self
             .inner
             .store
-            .read(|c| repo::core_setting_get(c, "home_dir"))
+            .read(|c| {
+                let h = repo::core_setting_get(c, "home_dir")?;
+                let p = repo::core_setting_get(c, "allow_remote_terminals")?;
+                Ok::<_, KernelError>((h, p))
+            })
             .await?;
-        let home_dir = saved.unwrap_or_else(|| default_home.clone());
+        let home_dir = saved_home.unwrap_or_else(|| default_home.clone());
+        let allow_remote_terminals = saved_pty.as_deref() == Some("true");
         Ok(CoreConfigResult {
             home_dir,
             default_home_dir: default_home,
+            allow_remote_terminals,
         })
+    }
+
+    /// Whether paired remote connections (TLS/relay) are allowed to use PTY sessions
+    /// (default `false`; ADR 0041).
+    pub async fn allow_remote_terminals(&self) -> KernelResult<bool> {
+        let saved = self
+            .inner
+            .store
+            .read(|c| repo::core_setting_get(c, "allow_remote_terminals"))
+            .await?;
+        Ok(saved.as_deref() == Some("true"))
     }
 
     /// Updates the Kumikit home directory (`None` or empty resets to the platform default).
@@ -311,32 +332,59 @@ impl Kernel {
         &self,
         home_dir: Option<String>,
     ) -> KernelResult<CoreConfigResult> {
-        let cleaned = home_dir.as_deref().map(str::trim).filter(|s| !s.is_empty());
-        match cleaned {
-            None => {
-                self.inner
-                    .store
-                    .write(|c| repo::core_setting_delete(c, "home_dir"))
-                    .await?;
-            }
-            Some(raw) => {
-                if raw.chars().any(|c| c.is_control()) {
-                    return Err(KernelError::InvalidParams(
-                        "home directory contains control characters".into(),
-                    ));
+        self.set_core_config_params(kumikit_protocol::methods::CoreConfigSetParams {
+            home_dir,
+            allow_remote_terminals: None,
+        })
+        .await
+    }
+
+    /// Applies `core.config.set` parameters. Passing `{}` resets `homeDir` to default for
+    /// backwards compatibility; passing only `allowRemoteTerminals` leaves `homeDir` intact.
+    pub async fn set_core_config_params(
+        &self,
+        params: kumikit_protocol::methods::CoreConfigSetParams,
+    ) -> KernelResult<CoreConfigResult> {
+        let touch_home = params.home_dir.is_some() || params.allow_remote_terminals.is_none();
+        if touch_home {
+            let cleaned = params
+                .home_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            match cleaned {
+                None => {
+                    self.inner
+                        .store
+                        .write(|c| repo::core_setting_delete(c, "home_dir"))
+                        .await?;
                 }
-                let expanded = expand_tilde(raw);
-                if !Path::new(&expanded).is_absolute() {
-                    return Err(KernelError::InvalidParams(format!(
-                        "home directory must be an absolute path: `{raw}`"
-                    )));
+                Some(raw) => {
+                    if raw.chars().any(|c| c.is_control()) {
+                        return Err(KernelError::InvalidParams(
+                            "home directory contains control characters".into(),
+                        ));
+                    }
+                    let expanded = expand_tilde(raw);
+                    if !Path::new(&expanded).is_absolute() {
+                        return Err(KernelError::InvalidParams(format!(
+                            "home directory must be an absolute path: `{raw}`"
+                        )));
+                    }
+                    let val = expanded;
+                    self.inner
+                        .store
+                        .write(move |c| repo::core_setting_set(c, "home_dir", &val))
+                        .await?;
                 }
-                let val = expanded;
-                self.inner
-                    .store
-                    .write(move |c| repo::core_setting_set(c, "home_dir", &val))
-                    .await?;
             }
+        }
+        if let Some(allow) = params.allow_remote_terminals {
+            let val = if allow { "true" } else { "false" };
+            self.inner
+                .store
+                .write(move |c| repo::core_setting_set(c, "allow_remote_terminals", val))
+                .await?;
         }
         self.core_config().await
     }

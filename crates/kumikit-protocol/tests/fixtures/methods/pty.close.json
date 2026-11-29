@@ -1,0 +1,15 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 5,
+    "method": "pty.close",
+    "params": {
+      "id": "01JPTY00000000000000000001"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 5,
+    "result": {}
+  }
+]

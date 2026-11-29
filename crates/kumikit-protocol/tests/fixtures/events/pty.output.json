@@ -1,0 +1,15 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "method": "events.event",
+    "params": {
+      "topic": "pty:01JPTY00000000000000000001",
+      "seq": 1,
+      "time": "2026-11-29T12:00:00.000Z",
+      "kind": "pty.output",
+      "data": {
+        "data": "aGVsbG8K"
+      }
+    }
+  }
+]
