@@ -7,13 +7,34 @@ import { renderMarkdown } from '../declarative/markdown';
 import { variantKey } from '../theme/engine.svelte';
 import { openModelPicker } from '../ui/open-model-picker';
 
+function fallbackText(item: TranscriptItem): string {
+  return item.kind === 'message' || item.kind === 'reasoning' ? item.text : `${item.kind}\n${JSON.stringify(item, null, 2)}`;
+}
+
 /** Shown for an item no plugin renders. */
-function fallback(el: HTMLElement, item: TranscriptItem): Unmount {
+function fallback(el: HTMLElement, item: TranscriptItem): { unmount: Unmount; update: (props: RendererProps) => void } {
   const pre = document.createElement('pre');
   pre.className = 'kk-fallback';
-  pre.textContent = item.kind === 'message' || item.kind === 'reasoning' ? item.text : `${item.kind}\n${JSON.stringify(item, null, 2)}`;
+  pre.textContent = fallbackText(item);
   el.append(pre);
-  return () => pre.remove();
+  return {
+    unmount: () => pre.remove(),
+    update: (props) => {
+      pre.textContent = fallbackText(props.item);
+    },
+  };
+}
+
+interface MountedItem {
+  kind: string;
+  plugin?: string;
+  update?: (props: RendererProps) => void;
+}
+
+const mountedItems = new WeakMap<HTMLElement, MountedItem>();
+
+function itemKind(item: TranscriptItem): string {
+  return item.kind === 'plugin.event' ? `plugin.event:${item.plugin}/${item.event}` : item.kind;
 }
 
 export function createContext(k: Kernel, id: string, dispose: (() => void)[]): PluginContext {
@@ -83,16 +104,52 @@ export function createContext(k: Kernel, id: string, dispose: (() => void)[]): P
     ui: {
       markdown: (el, text) => renderMarkdown(el, text),
       renderItem(el: HTMLElement, props: RendererProps): Unmount {
-        const kind = props.item.kind === 'plugin.event' ? `plugin.event:${props.item.plugin}/${props.item.event}` : props.item.kind;
+        const kind = itemKind(props.item);
         // Renderers whose plugin's requires.core this thread's core does not meet are skipped.
         const entry = k.rendererFor(kind, props.address.connection);
-        if (!entry) return fallback(el, props.item);
+        if (!entry) {
+          const fb = fallback(el, props.item);
+          mountedItems.set(el, { kind, update: fb.update });
+          return () => {
+            mountedItems.delete(el);
+            if (typeof fb.unmount === 'function') fb.unmount();
+          };
+        }
         try {
-          return entry.contribution.mount(el, props);
+          const disposeItem = entry.contribution.mount(el, props);
+          const updater = entry.contribution.update;
+          mountedItems.set(
+            el,
+            updater
+              ? { kind, plugin: entry.plugin, update: (next) => updater(el, next) }
+              : { kind, plugin: entry.plugin },
+          );
+          return () => {
+            mountedItems.delete(el);
+            if (typeof disposeItem === 'function') disposeItem();
+          };
         } catch (e) {
           k.slots.fail(entry.plugin, e);
           el.replaceChildren();
-          return fallback(el, props.item);
+          const fb = fallback(el, props.item);
+          mountedItems.set(el, { kind, update: fb.update });
+          return () => {
+            mountedItems.delete(el);
+            if (typeof fb.unmount === 'function') fb.unmount();
+          };
+        }
+      },
+      updateItem(el: HTMLElement, props: RendererProps): boolean {
+        const mounted = mountedItems.get(el);
+        const kind = itemKind(props.item);
+        if (!mounted || mounted.kind !== kind || !mounted.update) return false;
+        try {
+          mounted.update(props);
+          return true;
+        } catch (e) {
+          if (mounted.plugin) k.slots.fail(mounted.plugin, e);
+          mountedItems.delete(el);
+          return false;
         }
       },
       pickModel: (anchor, request) => openModelPicker(k, anchor, request),
