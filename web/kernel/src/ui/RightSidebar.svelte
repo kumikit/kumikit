@@ -43,15 +43,15 @@
   const activeThread = $derived(kernel.activeThread);
   const scopeKey = $derived(
     active
-      ? `${activeTab?.connection ?? kernel.connection.id}/${activeTab?.workspace ?? ''}/${activeThread?.thread ?? ''}/${active.plugin}/${active.contribution.id}`
+      ? `${activeTab?.connection ?? kernel.connection.id}/${kernel.activeWorkspace?.workspace ?? ''}/${activeThread?.thread ?? ''}/${active.plugin}/${active.contribution.id}`
       : '',
   );
   const panelProps = $derived.by(() => {
     void scopeKey;
-    return untrack(() => ({
-      address: activeThread,
-      connection: kernel.pluginConnection(activeTab?.connection),
-    }));
+    return untrack(() => {
+      const thread = kernel.activeThread;
+      return thread ? { ...kernel.workspaceProps(), address: thread } : kernel.workspaceProps();
+    });
   });
 
   let menuOpen = $state(false);

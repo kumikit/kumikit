@@ -33,7 +33,7 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
   view tabs in a split.
 - [x] **A.2 — `ctx.ui.openView`.** Open a view in the active pane or a new split, from
   plugin code and from commands.
-- [ ] **A.3 — Workspace context.** `inspector.tab`, `sidebar.section` and `view` props carry
+- [x] **A.3 — Workspace context.** `inspector.tab`, `sidebar.section` and `view` props carry
   `{ connection, workspace? }` without an open thread.
 - [ ] **A.4 — Popover and dialog.** `ctx.ui.popover(anchor, mountable)` and
   `ctx.ui.dialog(mountable, options)`, hosted by the UI kernel (focus in and back, Escape,

@@ -229,11 +229,12 @@
   });
 
   // Sidebar sections get the active core's connection. The props change only when that
-  // core does: a new object on every render would remount every section on any change.
-  const activeCore = $derived(kernel.connection.id);
+  // core or workspace does: a new object on every render would remount every section on
+  // any change.
+  const activeScope = $derived(`${kernel.connection.id}/${kernel.activeWorkspace?.workspace ?? ''}`);
   const sectionProps = $derived.by(() => {
-    void activeCore;
-    return untrack(() => ({ connection: kernel.pluginConnection() }));
+    void activeScope;
+    return untrack(() => kernel.workspaceProps());
   });
 
   const statusText: Record<string, string> = {

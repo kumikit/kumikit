@@ -181,6 +181,19 @@ export interface ThreadProps {
   connection: Connection;
 }
 
+/** The core and workspace a contribution acts for, with or without an open thread
+ * (since 0.1.9). `workspace` is absent when the active tab has none. */
+export interface WorkspaceProps {
+  connection: Connection;
+  workspace?: string;
+}
+
+/** Props of an `inspector.tab` mount: the active tab's workspace, and its thread if one is
+ * open. */
+export interface InspectorProps extends WorkspaceProps {
+  address?: ThreadAddress;
+}
+
 /** Props of a `composer.accessory` mount. */
 export interface ComposerProps extends ThreadProps {
   /** Inserts text at the composer's cursor. */
@@ -216,17 +229,18 @@ export interface OpenViewOptions {
 
 /** Props of a `view` mount. `connection` and `workspace` are the ones the view was opened
  * for; they do not follow the active tab (since 0.1.9; 0.1.8 gave only `args`). */
-export interface ViewProps {
+export interface ViewProps extends WorkspaceProps {
   args?: unknown;
-  connection: Connection;
-  workspace?: string;
   view: ViewHandle;
 }
 
 /** What each slot accepts. */
 export interface SlotContributions {
-  'sidebar.section': { id: string; title: string } & Mountable<{ connection: Connection }>;
-  'inspector.tab': { id: string; title: string } & Mountable<Partial<ThreadProps>>;
+  /** Props follow the active tab's core and workspace (the workspace since 0.1.9). */
+  'sidebar.section': { id: string; title: string } & Mountable<WorkspaceProps>;
+  /** Props follow the active tab's core, workspace and thread (`InspectorProps` since
+   * 0.1.9; before, `address` and `connection` only). */
+  'inspector.tab': { id: string; title: string } & Mountable<InspectorProps>;
   'statusbar.item': { id: string } & Mountable<Record<string, never>>;
   'composer.accessory': { id: string } & Mountable<ComposerProps>;
   'thread.header': { id: string } & Mountable<ThreadProps>;

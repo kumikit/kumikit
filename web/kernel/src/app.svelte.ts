@@ -5,7 +5,7 @@
  */
 import type { Attachment, PermissionMode, Thread } from '@kumikit/protocol';
 import { untrack } from 'svelte';
-import type { Connection, Slot, ThreadAddress, ViewHandle, ViewProps, ViewStatus } from '@kumikit/ui-sdk';
+import type { Connection, Slot, ThreadAddress, ViewHandle, ViewProps, ViewStatus, WorkspaceProps } from '@kumikit/ui-sdk';
 
 import { CommandRegistry, type WhenContext } from './commands/registry.svelte';
 import { CoreCommands, type CoreView } from './commands/core.svelte';
@@ -961,7 +961,16 @@ export class Kernel {
     return props;
   }
 
-  /** A connection as the UI SDK shows it to plugins: the active tab's by default.
+  /** The active tab's core and workspace as plugins get them (`WorkspaceProps`), with or
+   * without a thread. */
+  workspaceProps(): WorkspaceProps {
+    const ws = this.activeWorkspace;
+    const props: WorkspaceProps = { connection: this.pluginConnection(this.activeTab?.connection) };
+    if (ws) props.workspace = ws.workspace;
+    return props;
+  }
+
+    /** A connection as the UI SDK shows it to plugins: the active tab's by default.
    * Inline plugins run in the page, so this is not a security boundary; the limits for
    * sandboxed panels come with them (M4). */
   pluginConnection(id?: string): Connection {

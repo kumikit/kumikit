@@ -15,8 +15,8 @@ that core's code in your webview ([ADR 0007](../decisions/0007-core-plugins-decl
 
 | Slot | Content |
 |---|---|
-| `sidebar.section` | A section in the sidebar |
-| `inspector.tab` | A tab in the right-hand inspector |
+| `sidebar.section` | A section in the sidebar; props: the active tab's core and workspace |
+| `inspector.tab` | A tab in the right-hand inspector; props: the active tab's core and workspace, and its thread if one is open |
 | `statusbar.item` | A status bar item |
 | `composer.accessory` | A control next to the message composer |
 | `thread.header` | Controls in a thread's header |
@@ -226,6 +226,12 @@ export default {
   panel's manifest, `palette = false` on the slot entry), and the kernel command
   `view.open { view: "<plugin>/<id>", args?, pane?, reuse? }` opens any registered view
   (since 0.1.9)
+- `sidebar.section` mounts get `WorkspaceProps` (`connection`, and `workspace` when the
+  active tab has one, with or without an open thread); `inspector.tab` mounts get
+  `InspectorProps`, the same plus `address` when a thread is open. They are mounted again
+  when the active core or workspace changes (an inspector tab also when the thread does),
+  and not otherwise (since 0.1.9; before, sections got only `connection` and inspector
+  tabs `address` and `connection`)
 - `view` mounts get `ViewProps`: `args`, `connection` and `workspace` (the core and
   workspace the view was opened for) and `view`, a `ViewHandle` with `key`, `setTitle`,
   `setStatus('idle' | 'running' | 'attention')`, `setDirty`, `setArgs` and `close`
