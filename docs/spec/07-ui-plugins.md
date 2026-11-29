@@ -23,7 +23,7 @@ that core's code in your webview ([ADR 0007](../decisions/0007-core-plugins-decl
 | `thread.view` | The main view of a thread; the UI kernel mounts the first enabled one |
 | `transcript.renderer` | A renderer for an event kind, including `plugin.event` kinds |
 | `settings.page` | A page in Settings |
-| `view` | A full view opened from a command or tab |
+| `view` | A view opened as a tab in any pane, several times, each with its own `args` ([06](06-client.md#view-tabs)) |
 | `command` | A palette command |
 
 Slots are versioned with the UI SDK. Adding a slot is a minor change.
@@ -145,8 +145,11 @@ Decided in [ADR 0019](../decisions/0019-sandboxed-panels.md).
   `connection.subscribe`, `threads.watch`, `theme` (tokens, appearance, `onChange`; the SDK
   applies the tokens to the panel's document as `--kk-*` properties and the UI kernel
   pushes changes live), `storage` (async `get`, `set`, `delete`), `notify`, and
-  `commands.run` for the plugin's own commands.
-- **What a panel may call.** Only its tab's connection, and only:
+  `commands.run` for the plugin's own commands. In a view tab it also has `view`: the
+  instance's `key` and `args`, and `setTitle`, `setStatus`, `setDirty`, `setArgs` and
+  `close` (since 0.1.9).
+- **What a panel may call.** Only its tab's connection (for a panel in a view tab, the
+  core and workspace the view was opened for), and only:
   - read-only kernel methods: `workspace.list`, `thread.list`, `thread.get`,
     `provider.list`, `provider.models`, `plugin.list`, and subscriptions to `thread:` and
     `workspace:` topics, with thread and workspace reads limited to the tab's workspace;
@@ -214,3 +217,7 @@ export default {
 - `ctx.ui.pickModel(anchor, request)` — opens the UI kernel's model picker next to
   `anchor` (search, recent models, providers with icons, models and per-model settings)
   and resolves with `{ provider, model, options }` or `undefined` if dismissed (since 0.1.6)
+- `view` mounts get `ViewProps`: `args`, `connection` and `workspace` (the core and
+  workspace the view was opened for) and `view`, a `ViewHandle` with `key`, `setTitle`,
+  `setStatus('idle' | 'running' | 'attention')`, `setDirty`, `setArgs` and `close`
+  ([06](06-client.md#view-tabs); since 0.1.9)

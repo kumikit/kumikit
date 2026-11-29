@@ -16,6 +16,7 @@ import {
   findLeaf,
   firstLeaf,
   parseLayout,
+  parseTabs,
   type LayoutNode,
   type LeftSidebarView,
 } from '../layout/layout';
@@ -29,7 +30,9 @@ export interface CustomTheme {
   tokens: Partial<Record<TokenName, string>>;
 }
 
-export interface TabSpec {
+/** A workspace tab: one per workspace in a pane, showing a thread or a draft. */
+export interface ThreadTab {
+  kind?: undefined;
   connection: string;
   workspace: string;
   /** The thread open in the tab, if any. */
@@ -37,6 +40,26 @@ export interface TabSpec {
   /** Optional linked Git worktree path for a draft thread in this workspace. */
   worktreePath?: string;
 }
+
+/** A plugin view open as a tab (ADR 0039). A view may be open several times; `key` tells
+ * the instances apart. */
+export interface ViewTab {
+  kind: 'view';
+  /** Unique across the layout (`view-<n>`). */
+  key: string;
+  /** The plugin that contributes the view, and the contribution's id. */
+  plugin: string;
+  view: string;
+  /** The core the view acts for, and its workspace if it has one. */
+  connection: string;
+  workspace?: string;
+  /** Saved with the tab and given to the view when it is restored. JSON only. */
+  args?: unknown;
+  /** The last title the view set, shown before its plugin loads. */
+  title?: string;
+}
+
+export type TabSpec = ThreadTab | ViewTab;
 
 export type WindowButtonsMode = 'auto' | 'show' | 'hide';
 
@@ -130,12 +153,7 @@ export function parseSettings(text: string | null): Settings {
   }
   const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<Record<keyof Settings, unknown>>;
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
-  const legacyTabs = Array.isArray(r.tabs)
-    ? (r.tabs as unknown[]).filter(
-        (t): t is TabSpec =>
-          typeof t === 'object' && t !== null && typeof (t as TabSpec).connection === 'string' && typeof (t as TabSpec).workspace === 'string',
-      )
-    : [];
+  const legacyTabs = parseTabs(r.tabs);
   const legacyActiveTab = typeof r.activeTab === 'number' ? r.activeTab : 0;
   const layout = parseLayout(r.layout, legacyTabs, legacyActiveTab);
   const candidatePane = typeof r.activePaneId === 'string' ? findLeaf(layout, r.activePaneId) : undefined;

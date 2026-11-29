@@ -45,6 +45,9 @@ export interface Bundled {
 
 export class ClientPlugins {
   plugins = $state.raw<ClientPlugin[]>([]);
+  /** Every enabled plugin has been activated (or failed) once: a view tab whose view is
+   * still missing now will not appear by itself. */
+  loaded = $state(false);
   bundled: Bundled = {};
   #active = new Map<string, { plugin: Plugin; dispose: (() => void)[] }>();
 
@@ -80,8 +83,12 @@ export class ClientPlugins {
         return Array.isArray(m.kind) && m.kind[0] === 'ui';
       })
       .map((entry) => this.#describe(entry));
-    if (k.platform.safeMode) return;
-    for (const p of this.plugins) if (p.enabled) await this.#activate(p);
+    try {
+      if (k.platform.safeMode) return;
+      for (const p of this.plugins) if (p.enabled) await this.#activate(p);
+    } finally {
+      this.loaded = true;
+    }
   }
 
   #describe(entry: ClientPluginEntry): ClientPlugin {
@@ -140,7 +147,7 @@ export class ClientPlugins {
         continue;
       }
       const title = typeof c.title === 'string' ? c.title : c.id;
-      const contribution = { id: c.id, title, mount: (el: HTMLElement) => mountPanel(k, plugin, slot, { id: c.id as string, title }, el) };
+      const contribution = { id: c.id, title, mount: (el: HTMLElement, props: unknown) => mountPanel(k, plugin, slot, { id: c.id as string, title }, el, props) };
       dispose.push(k.slots.register(id, slot as 'inspector.tab', contribution));
     }
   }

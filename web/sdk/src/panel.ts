@@ -16,7 +16,7 @@
  */
 import type { EventNotification } from '@kumikit/protocol';
 
-import type { Dispose, ThreadAddress, ThreadView } from './index';
+import type { Dispose, ThreadAddress, ThreadView, ViewStatus } from './index';
 
 /** The bridge version this SDK speaks. */
 export const BRIDGE_VERSION = 1;
@@ -40,6 +40,9 @@ export interface PanelHello {
   /** The tab's core and workspace (and thread), when there is a tab. */
   address?: { connection: string; workspace?: string; thread?: string };
   theme: { tokens: Record<string, string>; appearance: 'light' | 'dark' };
+  /** In a view tab: the instance's key and the `args` it was opened or restored with
+   * (since 0.1.9). */
+  view?: { key: string; args?: unknown };
 }
 
 export interface PanelContext {
@@ -69,6 +72,17 @@ export interface PanelContext {
   commands: {
     /** Runs one of this plugin's own commands. */
     run(id: string, args?: unknown): Promise<unknown>;
+  };
+  /** In a view tab, what the view may change about its tab (`ViewHandle`, made
+   * asynchronous; since 0.1.9). Absent in other slots. */
+  view?: {
+    readonly key: string;
+    readonly args: unknown;
+    setTitle(title: string): Promise<void>;
+    setStatus(status: ViewStatus): Promise<void>;
+    setDirty(dirty: boolean): Promise<void>;
+    setArgs(args: unknown): Promise<void>;
+    close(): Promise<void>;
   };
 }
 
@@ -205,6 +219,19 @@ function start(port: MessagePort, win: Window, ready: (ctx: PanelContext) => voi
     commands: {
       run: (id, args) => request('commands.run', { id, args }),
     },
+    ...(hello.view
+      ? {
+          view: {
+            key: hello.view.key,
+            args: hello.view.args,
+            setTitle: async (title: string) => void (await request('view.setTitle', { title })),
+            setStatus: async (status: ViewStatus) => void (await request('view.setStatus', { status })),
+            setDirty: async (dirty: boolean) => void (await request('view.setDirty', { dirty })),
+            setArgs: async (args: unknown) => void (await request('view.setArgs', { args })),
+            close: async () => void (await request('view.close', {})),
+          },
+        }
+      : {}),
   });
   port.start();
 }

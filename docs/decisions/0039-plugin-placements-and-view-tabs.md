@@ -39,6 +39,12 @@ and the UI SDK can't do that today:
    saved `args`. The UI SDK adds `ctx.ui.openView(id, args?, { pane?: 'active' | 'split' })`
    and gives a mounted view a handle to set its title, a status (`idle`, `running`,
    `attention`, matching thread status lights) and a dirty flag that asks before closing.
+   The handle can also replace the view's saved `args` (`setArgs`, so a terminal can save
+   its session id and reattach after a restart) and close its own tab. None of these
+   remounts the view. A view tab mounts when first shown and stays mounted while another
+   tab of its pane is in front. Splitting a pane whose active tab is a view does not copy
+   the view (a second instance of a terminal would attach to the same session); the new
+   pane gets the view's workspace draft, or nothing.
 3. **Workspace context.** `inspector.tab`, `sidebar.section` and `view` props carry the
    active workspace address (`{ connection, workspace? }`) even when no thread is open.
 4. **Popovers and dialogs from the UI kernel.** `ctx.ui.popover(anchor, mountable)` and

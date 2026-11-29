@@ -4,7 +4,7 @@
  * nothing here names a plugin.
  */
 import type { Attachment, PermissionMode, Thread } from '@kumikit/protocol';
-import type { Connection, Slot, ThreadAddress } from '@kumikit/ui-sdk';
+import type { Connection, Slot, ThreadAddress, ViewHandle, ViewProps, ViewStatus } from '@kumikit/ui-sdk';
 
 import { CommandRegistry, type WhenContext } from './commands/registry.svelte';
 import { CoreCommands, type CoreView } from './commands/core.svelte';
@@ -24,9 +24,15 @@ import {
   countLeaves,
   findLeaf,
   firstLeaf,
+  isThreadTab,
+  isViewTab,
   layoutCss,
+  nextViewKey,
+  updateViewTab,
+  viewTabs,
   setSplitRatio,
   splitLeaf,
+  tabKey,
   updateLeaf,
   type LayoutLeaf,
   type LayoutNode,
@@ -38,7 +44,7 @@ import { meetsRequirements } from './plugins/requires';
 import type { Command } from './commands/registry.svelte';
 import type { Entry } from './slots/registry.svelte';
 import { RpcError } from './rpc/client';
-import { SettingsStore, type TabSpec } from './settings/settings.svelte';
+import { SettingsStore, type Storage as SettingsStorage, type TabSpec, type ThreadTab, type ViewTab } from './settings/settings.svelte';
 import { SlotRegistry } from './slots/registry.svelte';
 import { ThemeEngine, variantKey, type ThemeVariant } from './theme/engine.svelte';
 import { parseThemeFile, parseThemeObject } from './theme/file';
@@ -60,7 +66,6 @@ export type MainView =
   | { kind: 'settings'; page?: string }
   | { kind: 'plugins'; starter?: boolean }
   | { kind: 'cores' }
-  | { kind: 'view'; id: string; args?: unknown }
   | { kind: 'core-view'; view: CoreView };
 
 /** A dialog the kernel shows over everything. */
@@ -78,6 +83,15 @@ export type Dialog =
     }
   | undefined;
 
+/** Where `openView` puts a view: the active pane, a new split of it, or a pane by id. */
+export type ViewPane = 'active' | 'split' | { pane: string };
+
+/** What a view tab's instance shows while mounted; not saved. */
+export interface ViewState {
+  status?: ViewStatus;
+  dirty?: boolean;
+}
+
 /** The home profile before the shell lists profiles. */
 function homeProfile(platform: Platform): Omit<ProfileInfo, 'name'> {
   return platform.home === 'local' ? { label: 'This computer', kind: 'local' } : { label: 'This core', kind: 'core' };
@@ -85,12 +99,24 @@ function homeProfile(platform: Platform): Omit<ProfileInfo, 'name'> {
 
 export interface KernelOptions {
   platform: Platform;
-  storage?: Storage;
+  storage?: SettingsStorage;
   document?: Document;
   systemDark?: () => boolean;
   mac?: boolean;
   /** Every connection's timers (tests control backoff with them). */
   timers?: Timers;
+}
+
+/** A JSON copy of view args, so a view cannot keep a live reference into saved state;
+ * `undefined` when they are not JSON. */
+function jsonClone(v: unknown): unknown {
+  if (v === undefined) return undefined;
+  try {
+    const text = JSON.stringify(v);
+    return text === undefined ? undefined : (JSON.parse(text) as unknown);
+  } catch {
+    return undefined;
+  }
 }
 
 export class Kernel {
@@ -111,6 +137,8 @@ export class Kernel {
   /** Core plugins' commands for the active tab's core. */
   readonly coreCommands: CoreCommands;
   dialog = $state.raw<Dialog>(undefined);
+  /** Live status and dirty flag of each open view tab, by key. */
+  viewState = $state.raw<Record<string, ViewState>>({});
   /** Desktop window chrome configuration (undefined in browser/relay). */
   windowChrome = $state.raw<WindowChrome | undefined>(undefined);
   windowMaximized = $state(false);
@@ -167,7 +195,7 @@ export class Kernel {
     const home = this.connections[0]!.start();
     for (const p of await profiles) if (!this.connectionFor(p.name)) this.#add(p);
     for (const leaf of allLeaves(this.layoutRoot)) {
-      for (const tab of leaf.tabs) this.#watch(tab.connection, tab.workspace);
+      for (const tab of leaf.tabs) if (isThreadTab(tab)) this.#watch(tab.connection, tab.workspace);
     }
     const updates = this.updates.start();
     const chrome = this.#initWindowChrome();
@@ -526,14 +554,20 @@ export class Kernel {
   /** The open thread of the active tab. */
   get activeThread(): ThreadAddress | undefined {
     const t = this.activeTab;
-    return t?.thread ? { connection: t.connection, workspace: t.workspace, thread: t.thread } : undefined;
+    return isThreadTab(t) && t.thread ? { connection: t.connection, workspace: t.workspace, thread: t.thread } : undefined;
+  }
+
+  /** The workspace the active tab is in: a thread tab's, or a view's if it has one. */
+  get activeWorkspace(): { connection: string; workspace: string } | undefined {
+    const t = this.activeTab;
+    return t?.workspace !== undefined ? { connection: t.connection, workspace: t.workspace } : undefined;
   }
 
   /** Opens (or focuses) the tab of a workspace on a core in a specific pane (active pane by default). */
   openTab(connection: string, workspace: string, thread?: string, paneId: string = this.activePaneId): void {
     const target = findLeaf(this.layoutRoot, paneId) ?? this.activePane;
     const tabs = [...target.tabs];
-    let i = tabs.findIndex((t) => t.connection === connection && t.workspace === workspace);
+    let i = tabs.findIndex((t) => isThreadTab(t) && t.connection === connection && t.workspace === workspace);
     if (i < 0) {
       tabs.push({ connection, workspace });
       i = tabs.length - 1;
@@ -555,7 +589,7 @@ export class Kernel {
         return first === n.first && second === n.second ? n : { ...n, first, second };
       }
       const tabs = n.tabs.map((t) => {
-        if (t.connection === connection && t.workspace === workspace && t.thread === threadId) {
+        if (isThreadTab(t) && t.connection === connection && t.workspace === workspace && t.thread === threadId) {
           changed = true;
           return { connection: t.connection, workspace: t.workspace };
         }
@@ -682,9 +716,33 @@ export class Kernel {
     return true;
   }
 
+  /** Closes a tab; a dirty view asks first. */
   closeTab(index: number, paneId: string = this.activePaneId): void {
     const target = findLeaf(this.layoutRoot, paneId) ?? this.activePane;
-    const tabs = target.tabs.filter((_, i) => i !== index);
+    const tab = target.tabs[index];
+    if (isViewTab(tab) && this.viewState[tab.key]?.dirty) {
+      const title = this.viewTitle(tab);
+      this.confirm({
+        title: `Close ${title}?`,
+        message: `${title} has changes that are not saved. Closing the tab loses them.`,
+        confirmLabel: 'Close',
+        tone: 'danger',
+        onConfirm: () => this.#closeTabNow(target.id, tab.key),
+      });
+      return;
+    }
+    if (tab) this.#closeTabNow(target.id, tabKey(tab));
+  }
+
+  /** Closes the tab with this key in a pane (the tab may have moved since a dialog asked). */
+  #closeTabNow(paneId: string, key: string): void {
+    const target = findLeaf(this.layoutRoot, paneId);
+    if (!target) return;
+    const at = target.tabs.findIndex((t) => tabKey(t) === key);
+    if (at < 0) return;
+    const gone = target.tabs[at];
+    if (isViewTab(gone)) this.#forgetView(gone.key);
+    const tabs = target.tabs.filter((_, i) => i !== at);
     if (tabs.length === 0 && this.paneCount > 1) {
       this.closePane(target.id);
       return;
@@ -692,6 +750,33 @@ export class Kernel {
     const activeTab = clampTabIndex(tabs, target.activeTab);
     const next = updateLeaf(this.layoutRoot, target.id, (leaf) => ({ ...leaf, tabs, activeTab }));
     this.#commitLayout(next, this.activePaneId);
+  }
+
+  /** Moves a tab out of its pane into a new split next to it. A pane's only tab stays. */
+  moveTabToSplit(key: string, paneId: string = this.activePaneId, direction: SplitDirection = 'horizontal'): void {
+    const leaf = findLeaf(this.layoutRoot, paneId);
+    const tab = leaf?.tabs.find((t) => tabKey(t) === key);
+    if (!leaf || !tab || leaf.tabs.length < 2) return;
+    const split = splitLeaf(this.layoutRoot, leaf.id, direction);
+    let root = updateLeaf(split.root, split.newPaneId, (l) => ({ ...l, tabs: [tab], activeTab: 0 }));
+    root = updateLeaf(root, leaf.id, (l) => {
+      const tabs = l.tabs.filter((t) => tabKey(t) !== key);
+      return { ...l, tabs, activeTab: clampTabIndex(tabs, l.activeTab) };
+    });
+    this.#commitLayout(root, split.newPaneId);
+    this.main = { kind: 'tab' };
+  }
+
+  /** Closes every other tab of a pane; views with unsaved changes stay open. */
+  closeOtherTabs(key: string, paneId: string = this.activePaneId): void {
+    const leaf = findLeaf(this.layoutRoot, paneId);
+    if (!leaf || !leaf.tabs.some((t) => tabKey(t) === key)) return;
+    const keep = (t: TabSpec) => tabKey(t) === key || (isViewTab(t) && this.viewState[t.key]?.dirty === true);
+    const tabs = leaf.tabs.filter(keep);
+    for (const t of leaf.tabs) if (!keep(t) && isViewTab(t)) this.#forgetView(t.key);
+    const activeTab = Math.max(0, tabs.findIndex((t) => tabKey(t) === key));
+    this.#commitLayout(updateLeaf(this.layoutRoot, leaf.id, (l) => ({ ...l, tabs, activeTab })), leaf.id);
+    if (tabs.length > 1) this.notify('Tabs with unsaved changes were left open.', 'info');
   }
 
   selectTab(index: number, paneId: string = this.activePaneId): void {
@@ -706,6 +791,116 @@ export class Kernel {
     const key = `${connection}/${workspace}`;
     const c = this.connectionFor(connection);
     if (c && !this.#unwatch.has(key)) this.#unwatch.set(key, c.watchWorkspace(workspace));
+  }
+
+  // ---- view tabs (ADR 0039) ----
+
+  /** The `view` contribution a view tab shows, if its plugin registered it (and its
+   * `requires.core` is met on the tab's core). */
+  viewEntry(tab: Pick<ViewTab, 'plugin' | 'view' | 'connection'>): Entry<'view'> | undefined {
+    return this.slotsIn('view', tab.connection).find((e) => e.plugin === tab.plugin && e.contribution.id === tab.view);
+  }
+
+  /** A view tab's title: the one the view set, else the contribution's, else its id. */
+  viewTitle(tab: ViewTab): string {
+    return tab.title ?? this.viewEntry(tab)?.contribution.title ?? tab.view;
+  }
+
+  /**
+   * Opens a new instance of a plugin's view as a tab and returns its key. It acts for the
+   * active tab's core and workspace unless `at` names others. `pane` is the active pane,
+   * a new split of it, or a pane by id.
+   */
+  openView(
+    plugin: string,
+    view: string,
+    args?: unknown,
+    options: { pane?: ViewPane; connection?: string; workspace?: string } = {},
+  ): string {
+    const connection = options.connection ?? this.activeTab?.connection ?? this.connection.id;
+    const workspace = options.workspace ?? (options.connection === undefined ? this.activeWorkspace?.workspace : undefined);
+    let root = this.layoutRoot;
+    let paneId = this.activePaneId;
+    const pane = options.pane ?? 'active';
+    if (pane === 'split') {
+      const split = splitLeaf(root, paneId, 'horizontal');
+      root = updateLeaf(split.root, split.newPaneId, (l) => ({ ...l, tabs: [] }));
+      paneId = split.newPaneId;
+    } else if (pane !== 'active' && findLeaf(root, pane.pane)) {
+      paneId = pane.pane;
+    }
+    const key = nextViewKey(root);
+    const tab: ViewTab = { kind: 'view', key, plugin, view, connection };
+    if (workspace !== undefined) tab.workspace = workspace;
+    if (args !== undefined) tab.args = jsonClone(args);
+    root = updateLeaf(root, paneId, (l) => ({ ...l, tabs: [...l.tabs, tab], activeTab: l.tabs.length }));
+    this.#commitLayout(root, paneId);
+    this.main = { kind: 'tab' };
+    return key;
+  }
+
+  /** Focuses a view tab by key; returns whether it is open. */
+  focusView(key: string): boolean {
+    const found = viewTabs(this.layoutRoot).find((v) => v.tab.key === key);
+    if (!found) return false;
+    this.selectTab(found.index, found.pane);
+    return true;
+  }
+
+  /** Closes a view tab by key without asking. */
+  closeView(key: string): void {
+    const found = viewTabs(this.layoutRoot).find((v) => v.tab.key === key);
+    if (found) this.#closeTabNow(found.pane, key);
+  }
+
+  #setViewTab(key: string, fn: (tab: ViewTab) => ViewTab): void {
+    const next = updateViewTab(this.layoutRoot, key, fn);
+    if (next !== this.layoutRoot) this.#commitLayout(next, this.activePaneId);
+  }
+
+  #setViewState(key: string, change: ViewState): void {
+    if (!viewTabs(this.layoutRoot).some((v) => v.tab.key === key)) return;
+    const was = this.viewState[key] ?? {};
+    if (Object.entries(change).every(([k, v]) => was[k as keyof ViewState] === v)) return;
+    this.viewState = { ...this.viewState, [key]: { ...was, ...change } };
+  }
+
+  #forgetView(key: string): void {
+    if (!(key in this.viewState)) return;
+    const { [key]: _gone, ...rest } = this.viewState;
+    this.viewState = rest;
+  }
+
+  /** The handle a mounted view changes its own tab with. Calls after the tab closed do nothing. */
+  viewHandle(key: string): ViewHandle {
+    return {
+      key,
+      setTitle: (title) => {
+        const t = String(title).slice(0, 200);
+        this.#setViewTab(key, (tab) => (tab.title === t ? tab : { ...tab, title: t }));
+      },
+      setStatus: (status) => {
+        if (status === 'idle' || status === 'running' || status === 'attention') this.#setViewState(key, { status });
+      },
+      setDirty: (dirty) => this.#setViewState(key, { dirty: dirty === true }),
+      setArgs: (args) => {
+        const a = jsonClone(args);
+        this.#setViewTab(key, (tab) => {
+          const { args: _old, ...rest } = tab;
+          return a === undefined ? rest : { ...rest, args: a };
+        });
+      },
+      close: () => this.closeView(key),
+    };
+  }
+
+  /** The props a view tab is mounted with. Built once per mount, so the view's own calls
+   * (`setArgs`, `setTitle`) do not remount it. */
+  viewProps(tab: ViewTab): ViewProps {
+    const props: ViewProps = { connection: this.pluginConnection(tab.connection), view: this.viewHandle(tab.key) };
+    if (tab.args !== undefined) props.args = jsonClone(tab.args);
+    if (tab.workspace !== undefined) props.workspace = tab.workspace;
+    return props;
   }
 
   /** A connection as the UI SDK shows it to plugins: the active tab's by default.
@@ -807,14 +1002,14 @@ export class Kernel {
     target?: { connection: string; workspace: string; worktreePath?: string },
     paneId: string = this.activePaneId,
   ): void {
-    const dest = target ?? this.activeTab;
+    const dest = target ?? this.activeWorkspace;
     if (!dest) return;
     const leaf = findLeaf(this.layoutRoot, paneId) ?? this.activePane;
     const tabs = [...leaf.tabs];
-    const draftTab: TabSpec = target?.worktreePath
+    const draftTab: ThreadTab = target?.worktreePath
       ? { connection: dest.connection, workspace: dest.workspace, worktreePath: target.worktreePath }
       : { connection: dest.connection, workspace: dest.workspace };
-    let i = tabs.findIndex((t) => t.connection === dest.connection && t.workspace === dest.workspace);
+    let i = tabs.findIndex((t) => isThreadTab(t) && t.connection === dest.connection && t.workspace === dest.workspace);
     if (i < 0) {
       tabs.push(draftTab);
       i = tabs.length - 1;
@@ -838,7 +1033,7 @@ export class Kernel {
     worktreePath?: string,
     options?: Record<string, string>,
   ): Promise<Thread | undefined> {
-    const tab = target ?? this.activeTab;
+    const tab = target ?? this.activeWorkspace;
     if (!tab) return undefined;
     const params: {
       workspace: string;
@@ -1044,6 +1239,7 @@ export class Kernel {
     return {
       'connection.ready': this.connection.ready,
       'tab.open': this.activeTab !== undefined,
+      'workspace.open': this.activeWorkspace !== undefined,
       'thread.open': this.activeThread !== undefined,
       'pane.split': this.paneCount > 1,
       // Restarting is offered for the local core only: stopping a core elsewhere would
@@ -1064,7 +1260,7 @@ export class Kernel {
     c.register({ id: 'chat.new', title: 'New chat', keybinding: 'Mod+Shift+N', when: 'connection.ready' }, () =>
       this.startNewChat(),
     );
-    c.register({ id: 'thread.new', title: 'New thread', keybinding: 'Mod+N', when: 'connection.ready && tab.open' }, (args) => {
+    c.register({ id: 'thread.new', title: 'New thread', keybinding: 'Mod+N', when: 'connection.ready && workspace.open' }, (args) => {
       const a = args as { connection?: string; workspace?: string; worktreePath?: string } | undefined;
       if (a?.connection && a?.workspace) {
         const target: { connection: string; workspace: string; worktreePath?: string } = {

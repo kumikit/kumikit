@@ -187,6 +187,34 @@ export interface ComposerProps extends ThreadProps {
   insert(text: string): void;
 }
 
+/** A view tab's status light, like a thread's (since 0.1.9). */
+export type ViewStatus = 'idle' | 'running' | 'attention';
+
+/** What a mounted view may change about its own tab (since 0.1.9). */
+export interface ViewHandle {
+  /** The instance's key; stable for as long as the tab is open, across restarts. */
+  readonly key: string;
+  /** The tab's title. Saved, so a restored tab shows it before the view mounts. */
+  setTitle(title: string): void;
+  /** The tab's status light. */
+  setStatus(status: ViewStatus): void;
+  /** While dirty, closing the tab asks the user first. */
+  setDirty(dirty: boolean): void;
+  /** Replaces the saved `args` the view is restored from (JSON only). Does not remount. */
+  setArgs(args: unknown): void;
+  /** Closes the tab, without asking even when dirty. */
+  close(): void;
+}
+
+/** Props of a `view` mount. `connection` and `workspace` are the ones the view was opened
+ * for; they do not follow the active tab (since 0.1.9; 0.1.8 gave only `args`). */
+export interface ViewProps {
+  args?: unknown;
+  connection: Connection;
+  workspace?: string;
+  view: ViewHandle;
+}
+
 /** What each slot accepts. */
 export interface SlotContributions {
   'sidebar.section': { id: string; title: string } & Mountable<{ connection: Connection }>;
@@ -200,7 +228,7 @@ export interface SlotContributions {
   'settings.page': { id: string; title: string; order?: number } & Mountable<
     Record<string, never>
   >;
-  view: { id: string; title: string } & Mountable<{ args?: unknown }>;
+  view: { id: string; title: string } & Mountable<ViewProps>;
   command: CommandSpec;
 }
 

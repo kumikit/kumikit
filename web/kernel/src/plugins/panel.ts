@@ -2,9 +2,10 @@
  * Sandboxed panels (07-ui-plugins, Level 2; ADR 0019): the frame, the bridge and what a
  * panel may call. The SDK side is `@kumikit/ui-sdk/panel`.
  */
-import type { Slot } from '@kumikit/ui-sdk';
+import type { Slot, ViewProps } from '@kumikit/ui-sdk';
 
 import type { Kernel } from '../app.svelte';
+import { isThreadTab } from '../layout/layout';
 
 /** Slots a panel may contribute to. */
 export const PANEL_SLOTS: readonly Slot[] = ['sidebar.section', 'inspector.tab', 'view', 'settings.page'];
@@ -76,6 +77,13 @@ export interface PanelPlugin {
   requires: string[];
 }
 
+/** The view props of a panel mounted in a view tab, if these are they. */
+function viewProps(slot: string, props: unknown): ViewProps | undefined {
+  if (slot !== 'view' || typeof props !== 'object' || props === null) return undefined;
+  const p = props as Partial<ViewProps>;
+  return p.view && p.connection ? (p as ViewProps) : undefined;
+}
+
 /**
  * Mounts a panel into `el`: a sandboxed frame of the plugin's entry, and the bridge.
  * Returns the unmount.
@@ -86,11 +94,14 @@ export function mountPanel(
   slot: string,
   contribution: { id: string; title: string },
   el: HTMLElement,
+  props?: unknown,
 ): () => void {
   const tab = k.activeTab;
-  // The panel acts for the active tab at the time of each call (a sidebar or view panel
-  // is not tied to one tab).
+  const view = viewProps(slot, props);
+  // A panel in a view tab acts for that tab's core and workspace. Elsewhere it acts for the
+  // active tab at the time of each call (a sidebar panel is not tied to one tab).
   const here = () => {
+    if (view) return { connectionId: view.connection.id, workspace: view.workspace };
     const t = k.activeTab;
     return { connectionId: t?.connection ?? k.connection.id, workspace: t?.workspace };
   };
@@ -197,6 +208,20 @@ export function mountPanel(
         k.notify(`${plugin.id}: ${String(p.message).slice(0, 300)}`, tone);
         return {};
       }
+      case 'view.setTitle':
+      case 'view.setStatus':
+      case 'view.setDirty':
+      case 'view.setArgs':
+      case 'view.close': {
+        if (!view) throw { code: 'method_not_found', message: `${r.method}: the panel is not in a view tab` };
+        const h = view.view;
+        if (r.method === 'view.setTitle') h.setTitle(String(p.title ?? ''));
+        else if (r.method === 'view.setStatus') h.setStatus(p.status as 'idle');
+        else if (r.method === 'view.setDirty') h.setDirty(p.dirty === true);
+        else if (r.method === 'view.setArgs') h.setArgs(p.args);
+        else h.close();
+        return {};
+      }
       case 'commands.run': {
         const id = String(p.id);
         if (!id.startsWith(`${plugin.id}.`)) throw { code: 'permission_denied', message: 'panels run only their own commands' };
@@ -252,7 +277,12 @@ export function mountPanel(
       hello: {
         slot,
         contribution: contribution.id,
-        address: tab ? { connection: tab.connection, workspace: tab.workspace, thread: tab.thread } : { connection: here().connectionId },
+        address: view
+          ? { connection: view.connection.id, ...(view.workspace !== undefined ? { workspace: view.workspace } : {}) }
+          : tab
+            ? { connection: tab.connection, workspace: tab.workspace, ...(isThreadTab(tab) && tab.thread ? { thread: tab.thread } : {}) }
+            : { connection: here().connectionId },
+        ...(view ? { view: { key: view.view.key, ...(view.args !== undefined ? { args: view.args } : {}) } } : {}),
         theme: { tokens: { ...k.theme.tokens }, appearance: k.theme.appearance },
       },
     });
