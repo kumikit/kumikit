@@ -104,6 +104,8 @@ export interface Settings {
   pluginStorage: Record<string, Record<string, string>>;
   /** Where the user moved contributions (`<plugin>/<id>` → slot), when not their default. */
   placements: Record<string, Placement>;
+  /** Hosts each plugin may open links to without asking again (`ctx.ui.openExternal`). */
+  externalHosts: Record<string, string[]>;
   /** The first-run welcome was answered (10-distribution, Starter pack). */
   welcomeDone: boolean;
   /** Opt-in automatic desktop updates, applied only when all agents are idle (default false). */
@@ -132,6 +134,7 @@ export const DEFAULTS: Settings = {
   trustedPlugins: [],
   pluginStorage: {},
   placements: {},
+  externalHosts: {},
   welcomeDone: false,
   autoUpdate: false,
   autoSyncSsh: false,
@@ -216,6 +219,14 @@ export function parseSettings(text: string | null): Settings {
         ? Object.fromEntries(
             Object.entries(r.placements as Record<string, unknown>).filter((e): e is [string, Placement] =>
               (PLACEMENTS as readonly unknown[]).includes(e[1]),
+            ),
+          )
+        : {},
+    externalHosts:
+      typeof r.externalHosts === 'object' && r.externalHosts !== null
+        ? Object.fromEntries(
+            Object.entries(r.externalHosts as Record<string, unknown>).flatMap(([k, v]) =>
+              Array.isArray(v) ? [[k, v.filter((x): x is string => typeof x === 'string')]] : [],
             ),
           )
         : {},

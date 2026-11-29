@@ -269,6 +269,13 @@ export default {
   gets `{ close }`; both return `{ close, closed }`. Their fade uses the motion tokens, so
   it is instant with reduced motion. A plugin's popovers and dialogs close when it is
   disabled; content that throws counts as a failure of the plugin (since 0.1.9)
+- `ctx.ui.openExternal(url)` — opens a link outside the app and resolves with whether it
+  did. Only `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`, and never with a
+  user name or password in the URL; anything else is refused without asking. The first
+  link a plugin opens to a host shows the whole URL and asks; after **Open**, links from
+  that plugin to that host open without asking (saved per client, `externalHosts`). In
+  the browser client the link opens in a new tab with no opener. A panel has the same call
+  on its bridge (`ui.openExternal`), since its frame cannot open popups (since 0.1.9)
 - `sidebar.section` mounts get `WorkspaceProps` (`connection`, and `workspace` when the
   active tab has one, with or without an open thread); `inspector.tab` mounts get
   `InspectorProps`, the same plus `address` when a thread is open. They are mounted again

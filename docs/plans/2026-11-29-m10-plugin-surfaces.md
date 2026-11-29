@@ -142,4 +142,8 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
   (an inline plugin has no panel document to open) and the shell's store now accepts the
   two slots for panels and checks that an `icon` is an `.svg` in the package. The new
   slots made the `web/sdk/api/0.1.9/` snapshot necessary here rather than in A.8.
+- **A.7 (in progress):** the shell has no URL opener (links are only copied), so the
+  plan's "existing opener" does not exist. The kernel side, the browser client and the
+  bridge are done; the desktop opener waits for a decision (a new dependency or own code,
+  and an exception to ADR 0013 and the process-supervisor rule either way).
 

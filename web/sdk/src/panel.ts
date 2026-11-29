@@ -82,6 +82,9 @@ export interface PanelContext {
     openView(id: string, args?: unknown, options?: OpenViewOptions): Promise<string>;
     /** In a popover or dialog (`slot` is `popover` or `dialog`): closes it (since 0.1.9). */
     close(): Promise<void>;
+    /** Opens an `https` link outside the app, as `ctx.ui.openExternal` (a panel cannot
+     * open popups itself); resolves with whether it was opened (since 0.1.9). */
+    openExternal(url: string): Promise<boolean>;
   };
   /** In a popover or dialog opened from a `composer.button`: the composer it came from
    * (since 0.1.9). */
@@ -241,6 +244,7 @@ function start(port: MessagePort, win: Window, ready: (ctx: PanelContext) => voi
         return r.key;
       },
       close: async () => void (await request('ui.close', {})),
+      openExternal: async (url) => ((await request('ui.openExternal', { url })) as { opened: boolean }).opened,
     },
     ...(hello.composer ? { composer: { insert: async (text: string) => void (await request('composer.insert', { text })) } } : {}),
     ...(hello.view

@@ -168,6 +168,7 @@ export function createContext(k: Kernel, id: string, dispose: (() => void)[]): P
         if (options?.reuse) o.reuse = true;
         return k.openPluginView(id, view, args, o);
       },
+      openExternal: (url) => k.openExternal(id, url),
       popover: (anchor, content, options) =>
         openOverlay(k.slots, {
           kind: 'popover',

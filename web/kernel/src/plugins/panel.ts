@@ -262,6 +262,8 @@ export function mountPanel(
           throw { code: 'not_found', message: e instanceof Error ? e.message : String(e) };
         }
       }
+      case 'ui.openExternal':
+        return { opened: await k.openExternal(plugin.id, String(p.url ?? '')) };
       case 'ui.close': {
         if (!overlay) throw { code: 'method_not_found', message: 'ui.close: the panel is not in a popover or dialog' };
         overlay.close();

@@ -89,9 +89,12 @@ export type Dialog =
       kind: 'confirm';
       title: string;
       message: string;
+      /** Shown in full under the message, for example a link's whole URL. */
+      detail?: string;
       confirmLabel: string;
       tone?: 'danger' | 'primary';
       onConfirm: () => Promise<void> | void;
+      onCancel?: () => void;
     }
   | undefined;
 
@@ -117,6 +120,22 @@ export interface KernelOptions {
   mac?: boolean;
   /** Every connection's timers (tests control backoff with them). */
   timers?: Timers;
+}
+
+/** A link a plugin may open outside the app, or `undefined`: `https`, or `http` on a
+ * loopback host, with no credentials. */
+export function externalUrl(raw: unknown): URL | undefined {
+  if (typeof raw !== 'string' || raw.length > 8192) return undefined;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  if (u.username || u.password) return undefined;
+  if (u.protocol === 'https:') return u.hostname ? u : undefined;
+  if (u.protocol === 'http:') return ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname) ? u : undefined;
+  return undefined;
 }
 
 /** A JSON copy of view args, so a view cannot keep a live reference into saved state;
@@ -645,9 +664,11 @@ export class Kernel {
   confirm(options: {
     title: string;
     message: string;
+    detail?: string;
     confirmLabel: string;
     tone?: 'danger' | 'primary';
     onConfirm: () => Promise<void> | void;
+    onCancel?: () => void;
   }): void {
     this.dialog = { kind: 'confirm', ...options };
   }
@@ -1050,6 +1071,55 @@ export class Kernel {
       subscribe: (topic, after, fn) => c.subscribe(topic, after, fn),
       models: (provider) => c.models(provider),
     };
+  }
+
+  // ---- external links (ADR 0039) ----
+
+  /**
+   * Opens a plugin's link outside the app: the system browser on the desktop, a new tab in
+   * the browser client. Only `https`, or `http` on this machine (`localhost`, `127.0.0.1`,
+   * `[::1]`), without a user name or password in it. The first link a plugin opens to a
+   * host shows its whole URL and asks; the answer "Open" is remembered for that plugin
+   * and host. Resolves with whether the link was opened.
+   */
+  async openExternal(plugin: string, url: string): Promise<boolean> {
+    const target = externalUrl(url);
+    if (!target) {
+      this.notify(`${plugin}: links must be https (or http on this computer): ${String(url).slice(0, 200)}`, 'warning');
+      return false;
+    }
+    const open = this.platform.openExternal;
+    if (!open) {
+      this.notify(`Links cannot be opened here: ${target.href}`, 'warning');
+      return false;
+    }
+    const go = async () => {
+      try {
+        await open(target.href);
+        return true;
+      } catch (e) {
+        this.notify(`Cannot open the link: ${e instanceof Error ? e.message : String(e)}`, 'danger');
+        return false;
+      }
+    };
+    const known = this.settings.value.externalHosts[plugin] ?? [];
+    if (known.includes(target.host)) return go();
+    const name = this.clientPlugins.plugins.find((p) => p.entry.id === plugin)?.manifest.name ?? plugin;
+    return new Promise<boolean>((resolve) => {
+      this.confirm({
+        title: `Open a link to ${target.host}?`,
+        message: `${name} wants to open this link in your browser. Links it opens to ${target.host} later open without asking.`,
+        detail: target.href,
+        confirmLabel: 'Open',
+        tone: 'primary',
+        onConfirm: async () => {
+          const all = this.settings.value.externalHosts;
+          this.settings.update({ externalHosts: { ...all, [plugin]: [...new Set([...(all[plugin] ?? []), target.host])] } });
+          resolve(await go());
+        },
+        onCancel: () => resolve(false),
+      });
+    });
   }
 
   // ---- actions ----

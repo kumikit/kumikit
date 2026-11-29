@@ -238,9 +238,11 @@
     {kernel}
     title={kernel.dialog.title}
     message={kernel.dialog.message}
+    detail={kernel.dialog.detail}
     confirmLabel={kernel.dialog.confirmLabel}
     tone={kernel.dialog.tone ?? 'danger'}
     onConfirm={kernel.dialog.onConfirm}
+    onCancel={kernel.dialog.onCancel}
   />
 {/if}
 <Toasts {kernel} />

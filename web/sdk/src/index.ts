@@ -497,6 +497,10 @@ export interface PluginContext {
      * kernel: focus stays in it and goes back when it closes; Escape and a click on the
      * backdrop close it (since 0.1.9). */
     dialog?(content: Mountable<OverlayProps>, options: DialogOptions): OverlayHandle;
+    /** Opens an `https` link (or `http` on `localhost`) outside the app: the system browser
+     * in the desktop app, a new tab in the browser client. The first link to each host
+     * shows the whole URL and asks. Resolves with whether it was opened (since 0.1.9). */
+    openExternal?(url: string): Promise<boolean>;
   };
 }
 

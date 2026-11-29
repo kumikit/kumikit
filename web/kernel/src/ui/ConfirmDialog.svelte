@@ -8,23 +8,30 @@
     kernel,
     title,
     message,
+    detail,
     confirmLabel,
     tone = 'danger',
     onConfirm,
+    onCancel,
   }: {
     kernel: Kernel;
     title: string;
     message: string;
+    detail?: string | undefined;
     confirmLabel: string;
     tone?: 'danger' | 'primary';
     onConfirm: () => Promise<void> | void;
+    onCancel?: (() => void) | undefined;
   } = $props();
 
   let busy = $state(false);
 
   function close() {
     if (busy) return;
+    // Read before closing: the props are gone once the dialog unmounts.
+    const cancel = onCancel;
     kernel.dialog = undefined;
+    cancel?.();
   }
 
   async function confirm() {
@@ -59,6 +66,7 @@
 >
   <h2 id="kk-confirm-title">{title}</h2>
   <p id="kk-confirm-msg" class="msg">{message}</p>
+  {#if detail}<p class="detail">{detail}</p>{/if}
   <div class="actions">
     <button type="button" class="kk-button" data-autofocus disabled={busy} onclick={close}>
       Cancel
@@ -109,6 +117,17 @@
     font-size: var(--kk-font-size-small, small);
     color: var(--kk-text-secondary, CanvasText);
     line-height: var(--kk-line-height-body, 1.5);
+  }
+  .detail {
+    margin: 0;
+    padding: 6px 8px;
+    border-radius: var(--kk-radius-small, 0);
+    background: var(--kk-surface-input, Canvas);
+    color: var(--kk-text-primary, CanvasText);
+    font-family: var(--kk-font-mono, monospace);
+    font-size: var(--kk-font-size-small, small);
+    overflow-wrap: anywhere;
+    user-select: text;
   }
   .actions {
     display: flex;
