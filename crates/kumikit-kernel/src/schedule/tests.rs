@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 
 use super::*;
 use crate::KernelConfig;
@@ -21,8 +21,28 @@ async fn kernel(dir: &tempfile::TempDir) -> Kernel {
 #[derive(Default)]
 struct FakeRunner {
     fired: StdMutex<Vec<(String, String, String)>>,
+    fired_notify: Notify,
     gate: Option<Arc<Semaphore>>,
     off: StdMutex<Vec<String>>,
+}
+
+impl FakeRunner {
+    /// Waits for at least `count` spawned fire tasks to invoke `Runner::fire`.
+    async fn wait_fired(&self, count: usize) {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let notified = self.fired_notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if self.fired.lock().unwrap().len() >= count {
+                    return;
+                }
+                notified.await;
+            }
+        })
+        .await
+        .expect("scheduled runner did not fire in time");
+    }
 }
 
 impl Runner for FakeRunner {
@@ -36,6 +56,7 @@ impl Runner for FakeRunner {
         due: String,
     ) -> BoxFuture<'static, Result<(), String>> {
         self.fired.lock().unwrap().push((plugin, key, due));
+        self.fired_notify.notify_waiters();
         let gate = self.gate.clone();
         Box::pin(async move {
             if let Some(g) = gate {
@@ -120,6 +141,7 @@ async fn a_due_schedule_fires_once_and_moves_on() {
             due: "2026-11-20T10:10:00Z".into()
         }]
     );
+    runner.wait_fired(1).await;
     assert_eq!(runner.fired.lock().unwrap().len(), 1);
     let row = &k.schedule_list().await.unwrap()[0];
     assert_eq!(row.next_run.as_deref(), Some("2026-11-20T10:20:00Z"));
@@ -171,6 +193,7 @@ async fn missed_runs_follow_their_policy_and_never_catch_up_twice() {
             r.key
         );
     }
+    runner.wait_fired(1).await;
     assert_eq!(runner.fired.lock().unwrap().len(), 1);
     let skip = k
         .schedule_list()
@@ -214,6 +237,7 @@ async fn a_run_still_going_is_skipped_not_doubled() {
             .await,
         Err(KernelError::Conflict(_))
     ));
+    runner.wait_fired(1).await;
     assert_eq!(runner.fired.lock().unwrap().len(), 1);
     gate.add_permits(1);
 }
