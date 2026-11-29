@@ -478,6 +478,9 @@ async fn pick_attachments(
 // is what the capability grants, and the stand-in answers under the same name.
 #[cfg(feature = "test-hooks")]
 use tauri_plugin_dialog as _;
+// Test builds report links instead of opening them (`open_external`).
+#[cfg(feature = "test-hooks")]
+use tauri_plugin_opener as _;
 
 /// The `dialog` plugin of test builds: `open` returns the next queued path.
 #[cfg(feature = "test-hooks")]
@@ -490,6 +493,40 @@ fn test_dialog() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("dialog")
         .invoke_handler(tauri::generate_handler![open])
         .build()
+}
+
+/// Opens a plugin's link in the system browser (`ctx.ui.openExternal`, ADR 0039). The UI
+/// kernel asked the user; this checks the link again. Test builds report it on stdout
+/// instead of starting a browser.
+#[tauri::command]
+async fn open_external(url: String) -> Result<(), CommandError> {
+    let url = kumikit_shell::external::check(&url).map_err(|e| CommandError {
+        code: "invalid",
+        message: e.to_string(),
+    })?;
+    #[cfg(feature = "test-hooks")]
+    {
+        #[allow(clippy::print_stdout)]
+        {
+            println!("report open_external {url}");
+        }
+        Ok(())
+    }
+    #[cfg(not(feature = "test-hooks"))]
+    {
+        // The opener starts the platform's handler (xdg-open, open, ShellExecute) and may
+        // wait on it: keep it off the async workers.
+        tokio::task::spawn_blocking(move || tauri_plugin_opener::open_url(url, None::<&str>))
+            .await
+            .map_err(|e| CommandError {
+                code: "internal",
+                message: e.to_string(),
+            })?
+            .map_err(|e| CommandError {
+                code: "internal",
+                message: e.to_string(),
+            })
+    }
 }
 
 /// Test hook: the page reports a line on the shell's stdout.
@@ -568,6 +605,7 @@ fn main() {
         app_update_apply,
         window_chrome,
         pick_attachments,
+        open_external,
         test_report
     ]);
     #[cfg(not(feature = "test-hooks"))]
@@ -598,6 +636,7 @@ fn main() {
         app_update_download,
         app_update_apply,
         window_chrome,
+        open_external,
         pick_attachments
     ]);
     let result = builder

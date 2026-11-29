@@ -207,3 +207,66 @@ test('panel buttons open a frame of the panel in a dialog and in a composer popo
   expect(refused).toEqual([]);
 });
 
+test('a panel opens an external link after confirming the host once', async ({ page, kk }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => {
+    const calls: Array<[string, string | undefined, string | undefined]> = [];
+    (window as unknown as { __opened: typeof calls }).__opened = calls;
+    window.open = ((url?: string | URL, target?: string, features?: string) => {
+      calls.push([String(url ?? ''), target, features]);
+      return null;
+    }) as typeof window.open;
+  });
+  await open(page, kk);
+  await kk.pick(writeKkp(join(kk.work, 'panel.kkp'), files(PANEL)));
+  await command(page, 'Manage plugins');
+  const client = page.getByRole('region', { name: 'On this client' });
+  await client.getByRole('button', { name: 'Install from file…' }).click();
+  await expect(client.getByRole('listitem').filter({ hasText: 'test.ui-panel' })).toContainText('Enabled');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+
+  const statusButton = page.getByRole('contentinfo').getByRole('button', { name: 'Probe (Panel status)' });
+  const panelFrame = page.frameLocator('.kk-overlay iframe');
+  const openLink = panelFrame.getByRole('button', { name: 'Open link' });
+
+  // First time for this plugin and host: shows the full URL and asks. Check axe in both themes.
+  for (const theme of ['Theme: Kumikit Light', 'Theme: Kumikit Dark']) {
+    await command(page, theme);
+    await statusButton.click();
+    await expect(panelFrame.locator('#out[data-ready="1"]')).toBeVisible({ timeout: 15_000 });
+    await openLink.click();
+    const confirm = page.getByRole('alertdialog', { name: 'Open a link to example.com?' });
+    await expect(confirm).toBeVisible();
+    await expect(confirm).toContainText('https://example.com/pull/42');
+    await axe(page, `${theme}, openExternal confirm`);
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect(confirm).toHaveCount(0);
+    await expect.poll(async () =>
+      (JSON.parse((await panelFrame.locator('#out').textContent())!) as { external?: boolean[] }).external,
+    ).toEqual([false]);
+    await panelFrame.getByRole('button', { name: 'Done' }).click();
+    await expect(page.getByRole('dialog', { name: 'Panel status' })).toHaveCount(0);
+  }
+  expect(await page.evaluate(() => (window as unknown as { __opened: unknown[] }).__opened)).toEqual([]);
+
+  // Confirming opens the link and remembers the host.
+  await statusButton.click();
+  await expect(panelFrame.locator('#out[data-ready="1"]')).toBeVisible({ timeout: 15_000 });
+  const externalResults = async () =>
+    (JSON.parse((await panelFrame.locator('#out').textContent())!) as { external?: boolean[] }).external;
+  await openLink.click();
+  const confirm = page.getByRole('alertdialog', { name: 'Open a link to example.com?' });
+  await confirm.getByRole('button', { name: 'Open' }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect.poll(externalResults).toEqual([true]);
+
+  // Second time to the same host: opens directly without asking.
+  await openLink.click();
+  await expect(page.getByRole('alertdialog', { name: 'Open a link to example.com?' })).toHaveCount(0);
+  await expect.poll(externalResults).toEqual([true, true]);
+  expect(await page.evaluate(() => (window as unknown as { __opened: unknown[] }).__opened)).toEqual([
+    ['https://example.com/pull/42', '_blank', 'noopener,noreferrer'],
+    ['https://example.com/pull/42', '_blank', 'noopener,noreferrer'],
+  ]);
+});
+

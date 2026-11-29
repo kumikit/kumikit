@@ -72,6 +72,15 @@ if (ctx.slot === 'popover' || ctx.slot === 'dialog') {
     insert.addEventListener('click', () => void ctx.composer!.insert('hello from the panel').then(() => ctx.ui.close()));
     document.body.append(insert);
   }
+  const link = document.createElement('button');
+  link.textContent = 'Open link';
+  link.addEventListener('click', () => {
+    void ctx.ui.openExternal('https://example.com/pull/42').then((ok) => {
+      results.external = [...((results.external as boolean[] | undefined) ?? []), ok];
+      show();
+    });
+  });
+  document.body.append(link);
   const close = document.createElement('button');
   close.textContent = 'Done';
   close.addEventListener('click', () => void ctx.ui.close());

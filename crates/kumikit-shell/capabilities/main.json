@@ -31,6 +31,7 @@
     "allow-app-update-apply",
     "allow-window-chrome",
     "allow-pick-attachments",
+    "allow-open-external",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",

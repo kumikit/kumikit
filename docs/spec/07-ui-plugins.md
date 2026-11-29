@@ -274,7 +274,9 @@ export default {
   user name or password in the URL; anything else is refused without asking. The first
   link a plugin opens to a host shows the whole URL and asks; after **Open**, links from
   that plugin to that host open without asking (saved per client, `externalHosts`). In
-  the browser client the link opens in a new tab with no opener. A panel has the same call
+  the desktop app the link opens in the system browser through the shell (`open_external`,
+  [06](06-client.md#shell-rust-kumikit-shell)), which checks the URL again; in the browser
+  client it opens in a new tab with no opener. A panel has the same call
   on its bridge (`ui.openExternal`), since its frame cannot open popups (since 0.1.9)
 - `sidebar.section` mounts get `WorkspaceProps` (`connection`, and `workspace` when the
   active tab has one, with or without an open thread); `inspector.tab` mounts get

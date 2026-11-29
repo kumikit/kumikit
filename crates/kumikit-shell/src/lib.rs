@@ -9,6 +9,7 @@ pub mod bridge;
 pub mod chrome;
 pub mod client_registry;
 pub mod connections;
+pub mod external;
 pub mod local;
 pub mod profiles;
 pub mod remote;

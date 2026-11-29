@@ -112,6 +112,11 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   Linux, and wherever `KUMIKIT_CLIENT_SECRETS=file` is set, `<client data>/secrets.json`
   with mode 0600. No command returns a token; the shell attaches it when connecting.
 - **File picker:** the native open dialog, used to pick packages and workspace folders.
+- **External links:** `open_external(url)` opens a plugin's link in the system browser
+  (`ctx.ui.openExternal`, [07](07-ui-plugins.md#ui-sdk)) via `tauri-plugin-opener` without
+  exposing its JavaScript API. The shell checks the URL again (`https`, or `http` on
+  `localhost`, `127.0.0.1` or `[::1]`, never with credentials, at most 8192 bytes) before
+  handing it to the OS handler.
 - No other native commands. Features belong in the core or in plugins.
 
 The shell holds the client data directory ([01](01-architecture.md#data-directories)) and

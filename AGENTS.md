@@ -141,8 +141,9 @@ From M2 (npm commands run at the repository root, an npm workspace):
 - No `unwrap`/`expect` outside tests and provably infallible spots (comment why). Errors:
   `thiserror` in libraries, `anyhow` only in binaries.
 - No blocking calls on async tasks; use `spawn_blocking` for SQLite and file I/O.
-- External programs run only through the kernel's process supervisor. One exception: the
-  desktop shell starts its own bundled core binary ([ADR 0013](docs/decisions/0013-desktop-shell.md)).
+- External programs run only through the kernel's process supervisor. Exceptions: the
+  desktop shell starts its own bundled core binary and opens user-confirmed links in the
+  system browser ([ADR 0013](docs/decisions/0013-desktop-shell.md)).
 - Every public item in `kumikit-protocol` and `sdk/rust` has a doc comment.
 
 ## TypeScript and Svelte

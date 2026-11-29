@@ -44,9 +44,9 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
 - [x] **A.6 — Panel buttons.** Declarative `composer.button` and `statusbar.button` for
   iframe plugins, opening one of their panels in a popover, dialog or tab. Panel frames
   inside popovers and dialogs get their own bridge.
-- [ ] **A.7 — `ctx.ui.openExternal`.** System browser in the desktop app through the
-  existing opener, a new tab in the browser client; first use per plugin and host shows
-  the URL.
+- [x] **A.7 — `ctx.ui.openExternal`.** System browser in the desktop app through
+  `tauri-plugin-opener` (`open_external` in the shell), a new tab in the browser client;
+  first use per plugin and host shows the URL.
 - [ ] **A.8 — UI SDK release.** New `web/sdk/api/<version>/` snapshot (slots, tokens),
   `PUBLISHED`, `UI_SDK_VERSION`, templates and `07-ui-plugins.md`/`06-client.md`.
 - [ ] **A.9 — Verify.** `npm run check`, `npm test`, bundle budget, Playwright Chromium,
@@ -142,8 +142,8 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
   (an inline plugin has no panel document to open) and the shell's store now accepts the
   two slots for panels and checks that an `icon` is an `.svg` in the package. The new
   slots made the `web/sdk/api/0.1.9/` snapshot necessary here rather than in A.8.
-- **A.7 (in progress):** the shell has no URL opener (links are only copied), so the
-  plan's "existing opener" does not exist. The kernel side, the browser client and the
-  bridge are done; the desktop opener waits for a decision (a new dependency or own code,
-  and an exception to ADR 0013 and the process-supervisor rule either way).
+- **A.7 findings:** the shell had no URL opener (links were only copied), so the plan's
+  "existing opener" did not exist. Desktop uses `tauri-plugin-opener`'s Rust `open_url`
+  behind `open_external` (plugin not registered, no JS API exposed, URL re-checked in
+  Rust; exceptions recorded in ADR 0013 and AGENTS.md).
 
