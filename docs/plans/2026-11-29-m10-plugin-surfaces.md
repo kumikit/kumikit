@@ -8,7 +8,7 @@
   [ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md),
   [ADR 0041](../decisions/0041-kernel-owned-pty-sessions.md),
   [ADR 0042](../decisions/0042-native-browser-webview-and-local-port-proxy.md)).
-- **Status:** active (phase A)
+- **Status:** active (phase A verified; phase B next)
 
 ## What each future plugin needs
 
@@ -49,7 +49,7 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
   first use per plugin and host shows the URL.
 - [x] **A.8 — UI SDK release.** New `web/sdk/api/<version>/` snapshot (slots, tokens),
   `PUBLISHED`, `UI_SDK_VERSION`, templates and `07-ui-plugins.md`/`06-client.md`.
-- [ ] **A.9 — Verify.** `npm run check`, `npm test`, bundle budget, Playwright Chromium,
+- [x] **A.9 — Verify.** `npm run check`, `npm test`, bundle budget, Playwright Chromium,
   Linux desktop e2e, `check-templates.sh`, docs checks.
 
 ### Phase B — Core capabilities for UI-facing plugins (ADR 0040)
@@ -146,4 +146,3 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
   "existing opener" did not exist. Desktop uses `tauri-plugin-opener`'s Rust `open_url`
   behind `open_external` (plugin not registered, no JS API exposed, URL re-checked in
   Rust; exceptions recorded in ADR 0013 and AGENTS.md).
-

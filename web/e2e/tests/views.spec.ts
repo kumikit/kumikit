@@ -269,4 +269,3 @@ test('a panel opens an external link after confirming the host once', async ({ p
     ['https://example.com/pull/42', '_blank', 'noopener,noreferrer'],
   ]);
 });
-
