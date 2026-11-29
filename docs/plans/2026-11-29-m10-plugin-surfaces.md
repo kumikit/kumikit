@@ -93,15 +93,15 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
 
 ### Phase D — Browser (ADR 0042)
 
-- [ ] **D.1 — Shell webviews.** `webview.*` commands in `kumikit-shell` (child webviews
+- [x] **D.1 — Shell webviews.** `webview.*` commands in `kumikit-shell` (child webviews
   per plugin, bounds following the slot, no IPC, own data store), AGENTS.md shell rule
   exception.
-- [ ] **D.2 — UI SDK.** `webview = true` manifest grant, `ctx.ui.webview(el, options)`,
+- [x] **D.2 — UI SDK.** `webview = true` manifest grant, `ctx.ui.webview(el, options)`,
   hidden under popovers, dialogs, menus and the palette.
-- [ ] **D.3 — Local port proxy.** `proxy.open`/`proxy.close` in the protocol, HTTP and
+- [x] **D.3 — Local port proxy.** `proxy.open`/`proxy.close` in the protocol, HTTP and
   WebSocket tunnel over the connection, loopback only, `ports` grant off for remote cores
   by default. README privacy section.
-- [ ] **D.4 — Tests.** Desktop e2e webview suite (navigation, no IPC from the page, bounds
+- [x] **D.4 — Tests.** Desktop e2e webview suite (navigation, no IPC from the page, bounds
   while resizing a split), proxy tests through a remote test core.
 - [ ] **D.5 — Verify.** As B.8, plus the desktop e2e on Linux and Windows.
 
@@ -174,3 +174,23 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
   - `ViewHandle.setCaptureKeys(true)` (UI SDK `0.1.11`) bypasses global Kumikit shortcuts
     while focus is inside the view tab; `Ctrl+Shift+Escape` (including inside a sandboxed
     panel iframe via `view.escape`) releases capture and opens the command palette.
+- **Phase D findings** (recorded in ADR 0042 and specs `02`, `06`, `07`, `11` and the
+  README privacy section):
+  - Child webviews need Tauri's `unstable` feature. The main capability now names the
+    main *webview*, not the window: Tauri grants a window's capability to every webview
+    in it, so plugin pages would otherwise get every app command.
+  - On Linux, Tauri packs child webviews into the window's `gtk::Box`, where `set_bounds`
+    has no effect. The shell moves them into a `gtk::Overlay` around the app's webview
+    (`gtk`, `webkit2gtk`, already in the tree via Tauri).
+  - Covered pages show their title in place of a screenshot, since no cross-platform
+    webview screenshot API exists.
+  - The port tunnel is one `/proxy` WebSocket per TCP connection (`proxy.attach` with the
+    device token and a 256-bit ticket, then raw binary frames), `ssh -W` for SSH cores,
+    and the port itself for the local core. Protocol `0.17`.
+  - UI grants `[ui] webview` and `[ui] ports` (UI SDK `0.1.12`), copied into the registry
+    index; an update adding either asks again. Per-core **Allow port forwarding over
+    remote access** (`allowRemotePorts`).
+  - A split rebuilds the pane tree and remounts its views (phase A behavior), so the
+    desktop suite checks webview bounds by toggling the sidebar instead.
+  - `ctx.ui.webview` is for inline plugins only in this version: it needs an element of
+    the plugin's DOM. Sandboxed panels keep `openExternal`.

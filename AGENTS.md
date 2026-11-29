@@ -113,7 +113,8 @@ From M2 (npm commands run at the repository root, an npm workspace):
   depend on `kumikit-kernel`. Respect the dependency rules in
   [01-architecture](docs/spec/01-architecture.md#dependency-rules).
 - **The shell has no feature commands.** Features go in the core or in plugins. Its
-  commands are the connection bridge and the client plugin store ([ADR 0013](docs/decisions/0013-desktop-shell.md)).
+  commands are the connection bridge and the client plugin store ([ADR 0013](docs/decisions/0013-desktop-shell.md)),
+  plus plugins' child webviews and port proxy ends ([ADR 0042](docs/decisions/0042-native-browser-webview-and-local-port-proxy.md)).
 - **Core plugins contribute declarative UI only**; UI code comes from client-installed UI
   plugins. ([ADR 0007](docs/decisions/0007-core-plugins-declarative-ui.md))
 - **Default deny.** Every host import checks the plugin's granted permissions. Never add

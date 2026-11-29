@@ -43,7 +43,7 @@ it is in, whose `placement` says which (since 0.1.9).
 
 ## Versions
 
-The UI SDK is at **0.1.11** (0.1.0 plus sandboxed panels in 0.1.1, `CommandResult`
+The UI SDK is at **0.1.12** (0.1.0 plus sandboxed panels in 0.1.1, `CommandResult`
 and `x-secret` secret names in 0.1.2, the thread queue in `ThreadView` in 0.1.3,
 steering transcript items plus `ThreadView.notSteered` in 0.1.4, per-turn attribution,
 `ThreadView.switches` plus `handoff` transcript items in 0.1.5, `ctx.ui.pickModel`
@@ -52,7 +52,9 @@ in 0.1.6, theme preview/import/remove helpers in 0.1.7, `Connection.protocol`,
 workspace context without a thread, `ctx.ui.popover` and `ctx.ui.dialog`, `placements`
 with Move to…, declarative `composer.button`/`statusbar.button` for panels, and
 `ctx.ui.openExternal` in 0.1.9, `PanelButton.topic` live text updates in 0.1.10, and
-`ViewHandle.setCaptureKeys` with `Ctrl+Shift+Escape` release in 0.1.11) and freezes at 1.0 after M5,
+`ViewHandle.setCaptureKeys` with `Ctrl+Shift+Escape` release in 0.1.11, and
+`ctx.ui.webview` and `ctx.ui.openPort` with the `[ui] webview` and `ports` grants in
+0.1.12) and freezes at 1.0 after M5,
 before the official registry opens to third parties
 ([ADR 0014](../decisions/0014-ui-sdk-versioning.md),
 [ADR 0020](../decisions/0020-interface-freeze-after-m5.md)). A UI plugin's `api` is a
@@ -60,7 +62,7 @@ range over the UI SDK version (`api = "^0.1"`), separate from the kernel plugin 
 core plugins. The slot list and the token set of each published SDK version are files in
 `web/sdk/api/<version>/` (`slots.json`, `tokens.json`); `web/sdk/api/PUBLISHED` records
 their hashes, and a test fails if a published version changes. A version that changes neither list
-(0.1.1 through 0.1.8, 0.1.10 and 0.1.11) adds no directory; its lists are those of the preceding
+(0.1.1 through 0.1.8, 0.1.10, 0.1.11 and 0.1.12) adds no directory; its lists are those of the preceding
 published snapshot. Version 0.1.9 adds
 `composer.button` and `statusbar.button` in `web/sdk/api/0.1.9/`.
 
@@ -76,7 +78,7 @@ plugins ([08](08-themes.md), [ADR 0037](../decisions/0037-themes-as-resource-fil
 | `kind` | provider, tool, bot, integration | `["ui"]` |
 | `api` | kernel plugin API (`^0.2`) | UI SDK (`^0.1`) |
 | Code | `[runtime]` (WASM) | `[ui] entry`, `isolation` |
-| Permissions | `[permissions]` | none; `[requires] core`, `[ui] network` for panels, and trust for third-party inline code |
+| Permissions | `[permissions]` | none; `[requires] core`, `[ui] network` for panels, `[ui] webview` and `ports`, and trust for third-party inline code |
 | Contributes | providers, commands, settings, … | `slots`, `commands`, `settings` |
 | Installed by | the core (`plugin.install`) | the shell's client plugin store |
 
@@ -290,6 +292,29 @@ export default {
   [06](06-client.md#shell-rust-kumikit-shell)), which checks the URL again; in the browser
   client it opens in a new tab with no opener. A panel has the same call
   on its bridge (`ui.openExternal`), since its frame cannot open popups (since 0.1.9)
+- `ctx.ui.webview(el, { url })` — shows a web page over `el` in a native child webview
+  ([06](06-client.md#shell-rust-kumikit-shell),
+  [ADR 0042](../decisions/0042-native-browser-webview-and-local-port-proxy.md)). Only for
+  plugins whose manifest has `[ui] webview = true` (shown at install as "can show web
+  pages"), and only in the desktop app: elsewhere, or without the grant, it returns
+  `undefined` and the plugin falls back to `openExternal`. Only `http`/`https` pages with
+  a host and `about:blank` load. The handle has `url`, `title`, `loading`, `navigate`,
+  `back`, `forward`, `reload`, `onEvent` (`loading`, `loaded`, `title`, `new_window`,
+  `blocked`) and `close`. The UI kernel keeps the page over the element as the layout
+  changes, hides it while the element is hidden, and hides it while an element with role
+  `dialog`, `alertdialog`, `menu` or `listbox` (or `data-kk-occludes`) overlaps it, that
+  is a popover, dialog, menu or the palette. While covered, the element gets
+  `data-kk-webview="covered"` and shows the page's title on a plain surface in its place.
+  A plugin's pages close when it is disabled (since 0.1.12)
+- `ctx.ui.openPort(port, { connection? })` — makes a port on the core machine's loopback
+  interface reachable from this client and resolves with `{ url, close }`, or `undefined`
+  where nothing can listen (the browser client). Only for plugins whose manifest has
+  `[ui] ports = true` ("can open web servers running on a core's machine"). It calls
+  `proxy.open` ([02](02-protocol.md#additions-in-017)) on the active tab's core (or
+  `connection`), and the desktop shell serves it: the port itself for the local core, a
+  tunnel for a core over TLS or SSH. A remote core refuses until the user turns on **Allow
+  port forwarding over remote access** for it; the rejection is passed on. Proxies close
+  with the plugin (since 0.1.12)
 - `sidebar.section` mounts get `WorkspaceProps` (`connection`, and `workspace` when the
   active tab has one, with or without an open thread); `inspector.tab` mounts get
   `InspectorProps`, the same plus `address` when a thread is open. They are mounted again

@@ -52,6 +52,10 @@ with no feature commands. Building it raised four questions the spec did not set
   `localhost`, `127.0.0.1` or `[::1]`, never with credentials, at most 8192 bytes). This
   is a second exception to the shell command rule and to the process-supervisor rule
   (the OS opener starts the user's browser directly).
+- [ADR 0042](0042-native-browser-webview-and-local-port-proxy.md) adds a third exception
+  to the shell command rule: `webview_*` commands for plugins' child webviews and
+  `proxy_listen`/`proxy_close` for port proxies. For an SSH core, a port proxy runs the
+  system `ssh -W`, as the SSH bridge already runs `ssh`.
 - The only Tauri plugin registered with the webview is the file dialog, with only
   `dialog:allow-open` granted.
 
