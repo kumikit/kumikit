@@ -53,6 +53,26 @@ export function fromLocalInput(value: string): Date | undefined {
   return Number.isNaN(d.getTime()) ? undefined : d;
 }
 
+/** Whether a core's negotiated protocol version supports repeating deferred messages (0.14+). */
+export function supportsRepeat(protocol: string | undefined): boolean {
+  if (!protocol) return true;
+  const m = protocol.match(/^(\d+)\.(\d+)/);
+  if (!m) return true;
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  return major > 0 || minor >= 14;
+}
+
+/** Adjusts the first run date so `weekdays` never lands on a Saturday or Sunday. */
+export function firstRunForRepeat(choice: RepeatChoice, first: Date): Date {
+  if (choice !== 'weekdays') return first;
+  const day = first.getDay();
+  if (day !== 0 && day !== 6) return first;
+  const adjusted = new Date(first);
+  adjusted.setDate(adjusted.getDate() + (day === 6 ? 2 : 1));
+  return adjusted;
+}
+
 /** The repeat rule for `choice`, from the first run's local time, in `timeZone`. */
 export function repeatRule(choice: RepeatChoice, first: Date, timeZone: string | undefined): QueueRepeat | undefined {
   const m = first.getMinutes();

@@ -28,19 +28,49 @@
     }
   }
 
-  function md(el: HTMLElement, t: string) {
-    ctx.ui.markdown(el, t);
-    attachCopyButtons(el);
+  const STREAM_THROTTLE_MS = 80;
+
+  function md(el: HTMLElement, params: { text: string; done: boolean }) {
+    let rendered = '';
+    let pending = params.text;
+    let lastAt = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const flush = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      if (pending === rendered && lastAt !== 0) return;
+      rendered = pending;
+      lastAt = Date.now();
+      ctx.ui.markdown(el, rendered);
+      attachCopyButtons(el);
+    };
+
+    flush();
     return {
-      update: (next: string) => {
-        ctx.ui.markdown(el, next);
-        attachCopyButtons(el);
+      update(next: { text: string; done: boolean }) {
+        pending = next.text;
+        if (pending === rendered) return;
+        const elapsed = Date.now() - lastAt;
+        if (next.done || elapsed >= STREAM_THROTTLE_MS) {
+          flush();
+        } else if (timer === undefined) {
+          timer = setTimeout(flush, STREAM_THROTTLE_MS - elapsed);
+        }
+      },
+      destroy() {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
       },
     };
   }
 </script>
 
-<div class="kk-msg" aria-busy={!done} use:md={text}></div>
+<div class="kk-msg" aria-busy={!done} use:md={{ text, done }}></div>
 
 <style>
   .kk-msg {

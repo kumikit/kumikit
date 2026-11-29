@@ -51,16 +51,6 @@
     >
       <Icon name="sidebar-left" />
     </button>
-    <button
-      type="button"
-      class="kk-icon-btn"
-      aria-label="New chat"
-      title={`New chat (${modKey}Shift+N)`}
-      disabled={!kernel.connection.ready}
-      onclick={() => void kernel.startNewChat()}
-    >
-      <Icon name="message-plus" />
-    </button>
   </div>
 
   <div class="center">

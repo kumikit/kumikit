@@ -5,16 +5,31 @@
   import type { QueueTrigger } from '@kumikit/protocol';
   import { isComposing } from '@kumikit/ui-sdk';
   import { onMount, untrack } from 'svelte';
-  import { fromLocalInput, localTimeZone, presets, REPEAT_CHOICES, repeatRule, toLocalInput, type RepeatChoice } from './schedule';
+  import {
+    firstRunForRepeat,
+    fromLocalInput,
+    localTimeZone,
+    presets,
+    REPEAT_CHOICES,
+    repeatRule,
+    toLocalInput,
+    type RepeatChoice,
+  } from './schedule';
 
   let {
     draft,
+    attachmentCount = 0,
+    canRepeat = true,
     onschedule,
     onclose,
     now = () => new Date(),
   }: {
     /** The composer's draft; scheduling it clears the composer. */
     draft: string;
+    /** Number of pending attachments in the composer (allows empty text when > 0). */
+    attachmentCount?: number;
+    /** Whether the connected core supports repeating deferred messages (protocol 0.14+). */
+    canRepeat?: boolean;
     onschedule: (text: string, trigger: QueueTrigger) => void;
     onclose: () => void;
     /** The clock, for tests. */
@@ -22,7 +37,7 @@
   } = $props();
 
   // The draft and quick-time presets are captured once when the popover opens.
-  let message = $state(untrack(() => draft.trim() || 'Continue where you left off.'));
+  let message = $state(untrack(() => draft.trim() || (attachmentCount > 0 ? '' : 'Continue where you left off.')));
   const quick = untrack(() => presets(now()));
   let at = $state(toLocalInput(quick[1]!.at));
   let repeat = $state<RepeatChoice>('once');
@@ -34,22 +49,42 @@
 
   onMount(() => box?.focus());
 
+  function snapForRepeat(choice: RepeatChoice, value: string): string {
+    const parsed = fromLocalInput(value);
+    if (!parsed) return value;
+    const snapped = firstRunForRepeat(choice, parsed);
+    return snapped === parsed ? value : toLocalInput(snapped);
+  }
+
+  function pickPreset(target: Date) {
+    const choice = canRepeat ? repeat : 'once';
+    at = toLocalInput(firstRunForRepeat(choice, target));
+    problem = undefined;
+  }
+
+  function onRepeatChange() {
+    if (canRepeat) at = snapForRepeat(repeat, at);
+    problem = undefined;
+  }
+
   function trigger(): QueueTrigger | string {
     if (kind !== 'at') {
       const argv = command.trim().split(/\s+/).filter(Boolean);
       if (argv.length === 0) return 'Enter the command to wait for.';
       return kind === 'after_command' ? { kind, argv, timeoutS: 600 } : { kind, argv, everyS: 30, maxTries: 20 };
     }
-    const when = fromLocalInput(at);
-    if (!when) return 'Enter a date and time.';
+    const parsed = fromLocalInput(at);
+    if (!parsed) return 'Enter a date and time.';
+    const choice = canRepeat ? repeat : 'once';
+    const when = firstRunForRepeat(choice, parsed);
     if (when.getTime() <= now().getTime()) return 'Choose a time in the future.';
-    const rule = repeatRule(repeat, when, localTimeZone());
+    const rule = repeatRule(choice, when, localTimeZone());
     return rule ? { kind: 'at', time: when.toISOString(), repeat: rule } : { kind: 'at', time: when.toISOString() };
   }
 
   function submit() {
     const text = message.trim();
-    if (!text) {
+    if (!text && attachmentCount === 0) {
       problem = 'Write the message to send.';
       return;
     }
@@ -93,22 +128,29 @@
 
   <label class="field">
     <span class="label">Message</span>
-    <textarea bind:this={box} class="kk-input" rows="3" bind:value={message} oninput={() => (problem = undefined)}></textarea>
+    <textarea
+      bind:this={box}
+      class="kk-input"
+      rows="3"
+      placeholder={attachmentCount > 0 ? 'Add a note (optional with attachments)…' : undefined}
+      bind:value={message}
+      oninput={() => (problem = undefined)}
+    ></textarea>
   </label>
+  {#if attachmentCount > 0}
+    <p class="note">Includes {attachmentCount} {attachmentCount === 1 ? 'attachment' : 'attachments'} from the composer.</p>
+  {/if}
 
   {#if kind === 'at'}
     <div class="presets" role="group" aria-label="Quick times">
       {#each quick as p (p.label)}
-        {@const value = toLocalInput(p.at)}
+        {@const value = toLocalInput(firstRunForRepeat(canRepeat ? repeat : 'once', p.at))}
         <button
           type="button"
           class="chip"
           class:selected={at === value}
           aria-pressed={at === value}
-          onclick={() => {
-            at = value;
-            problem = undefined;
-          }}
+          onclick={() => pickPreset(p.at)}
         >
           {p.label}
         </button>
@@ -117,14 +159,24 @@
     <div class="row">
       <label class="field grow">
         <span class="label">At</span>
-        <input class="kk-input" type="datetime-local" bind:value={at} oninput={() => (problem = undefined)} />
+        <input
+          class="kk-input"
+          type="datetime-local"
+          bind:value={at}
+          oninput={() => (problem = undefined)}
+          onchange={() => {
+            if (canRepeat) at = snapForRepeat(repeat, at);
+          }}
+        />
       </label>
-      <label class="field">
-        <span class="label">Repeat</span>
-        <select class="kk-input" bind:value={repeat}>
-          {#each REPEAT_CHOICES as r (r.id)}<option value={r.id}>{r.label}</option>{/each}
-        </select>
-      </label>
+      {#if canRepeat}
+        <label class="field">
+          <span class="label">Repeat</span>
+          <select class="kk-input" bind:value={repeat} onchange={onRepeatChange}>
+            {#each REPEAT_CHOICES as r (r.id)}<option value={r.id}>{r.label}</option>{/each}
+          </select>
+        </label>
+      {/if}
     </div>
   {/if}
 
@@ -227,6 +279,10 @@
   .problem {
     margin: 0;
     color: var(--kk-state-danger, CanvasText);
+  }
+  .note {
+    margin: 0;
+    color: var(--kk-text-muted, GrayText);
   }
   .actions {
     display: flex;

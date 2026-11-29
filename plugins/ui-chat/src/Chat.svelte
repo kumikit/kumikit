@@ -28,6 +28,7 @@
   import PermissionModePicker from './PermissionModePicker.svelte';
   import QueuePanel from './QueuePanel.svelte';
   import SchedulePopover from './SchedulePopover.svelte';
+  import { supportsRepeat } from './schedule';
   import ChangesDialog from './ChangesDialog.svelte';
   import {
     activityLabel,
@@ -198,10 +199,11 @@
     });
   });
 
-  // Tick elapsed timer once per second only while a turn is running.
+  // Tick elapsed timer once per second only while a turn is running. Deriving the boolean
+  // separately keeps streaming `view` deltas from tearing down and restarting the interval.
+  const hasOpenTurn = $derived((view?.turns ?? []).some((t) => !t.ended));
   $effect(() => {
-    const hasOpen = (view?.turns ?? []).some((t) => !t.ended);
-    if (!hasOpen) return;
+    if (!hasOpenTurn) return;
     nowMs = Date.now();
     const id = setInterval(() => {
       nowMs = Date.now();
@@ -355,14 +357,42 @@
     };
   });
 
-  // Keep the newest output in sight while the reader is at the bottom.
+  // Keep the newest output in sight while the reader is at the bottom, coalesced to one
+  // animation frame per event seq so streaming never forces redundant layouts.
   $effect(() => {
-    void view;
-    if (!stuck || !log) return;
+    const seq = view?.seq;
+    if (seq === undefined || !stuck || !log) return;
+    if (typeof requestAnimationFrame === 'function') {
+      const raf = requestAnimationFrame(() => {
+        if (stuck && log) log.scrollTop = log.scrollHeight;
+      });
+      return () => cancelAnimationFrame(raf);
+    }
     void tick().then(() => {
-      if (log) log.scrollTop = log.scrollHeight;
+      if (stuck && log) log.scrollTop = log.scrollHeight;
     });
   });
+
+  const finishedPartsCache = new WeakMap<readonly import('@kumikit/ui-sdk').TranscriptItem[], ReturnType<typeof splitFinishedTurn>>();
+  const turnFilesCache = new WeakMap<readonly import('@kumikit/ui-sdk').TranscriptItem[], ReturnType<typeof collectTurnFiles>>();
+  function cachedFinishedParts(items: readonly import('@kumikit/ui-sdk').TranscriptItem[]) {
+    let hit = finishedPartsCache.get(items);
+    if (!hit) {
+      hit = splitFinishedTurn(items);
+      finishedPartsCache.set(items, hit);
+    }
+    return hit;
+  }
+  function cachedTurnFiles(items: readonly import('@kumikit/ui-sdk').TranscriptItem[]) {
+    let hit = turnFilesCache.get(items);
+    if (!hit) {
+      hit = collectTurnFiles(items);
+      turnFilesCache.set(items, hit);
+    }
+    return hit;
+  }
+
+  const canRepeatSchedule = $derived(supportsRepeat(activeConn?.protocol));
 
   const run = (command: string, args?: unknown) => ctx.commands.run(command, args);
   const busy = $derived(view?.status === 'running' || view?.status === 'awaiting_approval');
@@ -432,6 +462,7 @@
       update(next: RendererProps) {
         if (next.item === props.item) return;
         props = next;
+        if (ctx.ui.updateItem?.(el, next)) return;
         if (typeof unmount === 'function') unmount();
         el.replaceChildren();
         unmount = ctx.ui.renderItem(el, next);
@@ -533,11 +564,13 @@
     return null;
   }
 
-  /** Schedules a message from the popover. Scheduling the draft clears the composer and
-   * takes its attachments along; another message leaves the draft alone. */
+  /** Schedules a message from the popover. Scheduling the draft (or an attachment-only
+   * composer draft) clears the composer and takes its attachments along; another message
+   * leaves a non-empty text draft alone. */
   function scheduleLater(message: string, trigger: QueueTrigger) {
     if (archived) return;
-    const usesDraft = message === text.trim();
+    const trimmedDraft = text.trim();
+    const usesDraft = message === trimmedDraft || (trimmedDraft === '' && attachments.length > 0);
     const pending = usesDraft ? attachments : [];
     if (usesDraft) {
       text = '';
@@ -1013,10 +1046,8 @@
             </div>
           </details>
         {:else}
-          {@const elapsed = formatElapsed(turn.started, turn.ended, nowMs)}
-          {@const displayEntries = groupTurnItems(withoutReasoning(turn.items))}
-          {@const thinking = turnThinking(turn.items)}
-          {@const changedFiles = collectTurnFiles(turn.items)}
+          {@const elapsed = formatElapsed(turn.started, turn.ended, turn.ended ? 0 : nowMs)}
+          {@const changedFiles = cachedTurnFiles(turn.items)}
           {@const isMatch = findMatches.includes(turn.id)}
           <article class="turn" class:find-hit={isMatch} data-turn-id={turn.id} aria-label="Turn">
             <div class="you">
@@ -1086,7 +1117,7 @@
                 </div>
               {/if}
               {#if turn.ended}
-                {@const parts = splitFinishedTurn(turn.items)}
+                {@const parts = cachedFinishedParts(turn.items)}
                 {#if parts.activity.length > 0 || parts.thinking}
                   <details class="activity">
                     <summary>
@@ -1130,6 +1161,8 @@
                   {/if}
                 {/if}
               {:else}
+                {@const displayEntries = groupTurnItems(withoutReasoning(turn.items))}
+                {@const thinking = turnThinking(turn.items)}
                 {#each displayEntries as entry (entry.kind === 'item' ? `i-${entry.index}` : `g-${entry.startIndex}`)}
                   {#if entry.kind === 'tool-group'}
                     <details class="tool-group">
@@ -1546,7 +1579,13 @@
               </svg>
             </button>
             {#if showLater}
-              <SchedulePopover draft={text} onschedule={scheduleLater} onclose={closeLater} />
+              <SchedulePopover
+                draft={text}
+                attachmentCount={attachments.length}
+                canRepeat={canRepeatSchedule}
+                onschedule={scheduleLater}
+                onclose={closeLater}
+              />
             {/if}
           </span>
           {#if busy}

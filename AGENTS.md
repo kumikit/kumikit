@@ -28,7 +28,7 @@ from the composer (`v0.1.0-m9.2`, protocol 0.14). Done so far:
 `kumikit:usage@0.1.0` and `kumikit:session@0.1.0`) with permissions, secrets, settings, plugin methods, core
 commands, outgoing HTTP, client interface, schedules and MCP tool gateway, bundled
 `provider-acp` and `threads` core plugins, `kumikit plugin`, the desktop app (Tauri shell,
-Svelte UI kernel, UI SDK 0.1.7, ui-chat, ui-settings, ui-usage, bundled JSON themes), remote cores over TLS
+Svelte UI kernel, UI SDK 0.1.8, ui-chat, ui-settings, ui-usage, bundled JSON themes), remote cores over TLS
 with pairing and device tokens or through SSH, the browser client served by a core, signed
 packages, plugin registries with installs by id, updates and lockfiles, sandboxed UI panels,
 `kumikit theme check`, plugin templates, and the external first-party plugin repositories

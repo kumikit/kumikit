@@ -114,11 +114,14 @@ Decided in [ADR 0027](../decisions/0027-durable-queue-and-deferred-messages.md).
   stays in the queue, skipped, until the trigger fires; then it gets a one-line trailer
   saying why it woke and runs (or waits its turn if the thread is busy).
 - An `at` trigger may **repeat** (`repeat { cron, timeZone? }`, since 0.14). When it
-  fires, the kernel queues the same message again at the rule's next time after both
-  the time it was due and now, so a core that was down does not replay the runs it
-  missed. Removing the queued entry ends the series; so does archiving or deleting the
-  thread. Only clients set a repeat: plugins repeat work through schedules, which their
-  grant gates.
+  fires (or is run early with `thread.queue.sendNow`), the kernel queues the same message
+  again at the rule's next time after both the time it was due and now, so a core that was
+  down does not replay the runs it missed. If an earlier fired copy from the same series
+  is still waiting in the queue (for example while the thread is busy), the repeating
+  entry advances to its next occurrence in place rather than piling up duplicates.
+  Removing the queued entry ends the series; so does archiving or deleting the thread
+  (archived threads never fire deferred entries). Only clients set a repeat: plugins
+  repeat work through schedules, which their grant gates.
 
 `plugin.event` lets a plugin add its own event kinds without a protocol change. Clients
 that do not understand one skip it; a UI plugin can register a renderer for it.
@@ -153,9 +156,9 @@ Decided in [ADR 0035](../decisions/0035-usage-statistics-and-plan-limits.md).
   and run at startup; the schema version lives in `PRAGMA user_version`. The core refuses
   to open a database with a newer version than it knows.
 - One writer thread owns the only write connection. It assigns `seq`, and it commits
-  queued appends together in one transaction (group commit). `synchronous=FULL`: an event
-  is on disk before any client sees it, so a power loss can never take back a `seq` a
-  client has already read. Reads use separate read-only connections.
+  queued appends together in one transaction (group commit) with `synchronous=NORMAL` in
+  WAL mode (crash-safe against corruption, syncing on WAL checkpoints rather than
+  `fsync`-ing every streaming delta). Reads use separate read-only connections.
 - Derived columns (thread `status`, `updated`, turn `ended`/`outcome`, approval `status`)
   are written in the same transaction as the event that changes them, so they cannot
   disagree with the log.

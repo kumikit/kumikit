@@ -1048,13 +1048,13 @@ pub fn pause_command_triggers(conn: &Connection) -> KernelResult<()> {
     Ok(())
 }
 
-/// Earliest `next_at` among active (unheld) deferred entries.
+/// Earliest `next_at` among active (unheld, unarchived) deferred entries.
 pub fn defer_earliest_at(conn: &Connection) -> KernelResult<Option<String>> {
     Ok(conn
         .query_row(
             "SELECT min(q.next_at) FROM queued_messages q
              JOIN threads t ON t.id = q.thread
-             WHERE q.next_at IS NOT NULL AND t.queue_hold IS NULL",
+             WHERE q.next_at IS NOT NULL AND t.queue_hold IS NULL AND t.archived = 0",
             [],
             |r| r.get(0),
         )
@@ -1093,20 +1093,21 @@ fn read_deferred_rows(
     Ok(out)
 }
 
-/// Deferred entries whose `next_at <= now` on unheld threads.
+/// Deferred entries whose `next_at <= now` on unheld, unarchived threads.
 pub fn defer_due(conn: &Connection, now: &str) -> KernelResult<Vec<DeferredRow>> {
     let mut stmt = conn.prepare(
         "SELECT q.thread, q.id, q.turn, q.input, q.sender, q.deferred_entry,
                 q.trigger_json, q.next_at, q.attempts
          FROM queued_messages q
          JOIN threads t ON t.id = q.thread
-         WHERE q.next_at IS NOT NULL AND q.next_at <= ?1 AND t.queue_hold IS NULL
+         WHERE q.next_at IS NOT NULL AND q.next_at <= ?1
+           AND t.queue_hold IS NULL AND t.archived = 0
          ORDER BY q.next_at, q.id",
     )?;
     read_deferred_rows(&mut stmt, [now])
 }
 
-/// Deferred entries waiting for `target`'s turn to end.
+/// Deferred entries waiting for `target`'s turn to end on unarchived threads.
 pub fn defer_waiting_on_turn(
     conn: &Connection,
     target: &ThreadId,
@@ -1115,7 +1116,8 @@ pub fn defer_waiting_on_turn(
         "SELECT q.thread, q.id, q.turn, q.input, q.sender, q.deferred_entry,
                 q.trigger_json, q.next_at, q.attempts
          FROM queued_messages q
-         WHERE q.wait_thread = ?1
+         JOIN threads t ON t.id = q.thread
+         WHERE q.wait_thread = ?1 AND t.archived = 0
          ORDER BY q.created, q.id",
     )?;
     read_deferred_rows(&mut stmt, [target.as_str()])

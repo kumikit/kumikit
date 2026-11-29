@@ -718,6 +718,9 @@ export class Kernel {
       get ready() {
         return c.ready;
       },
+      get protocol() {
+        return c.hello?.protocol;
+      },
       call: (method, params) => c.call(method, params),
       subscribe: (topic, after, fn) => c.subscribe(topic, after, fn),
       models: (provider) => c.models(provider),

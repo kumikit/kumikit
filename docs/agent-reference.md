@@ -46,8 +46,8 @@ is about the code.
 
 - **One writer.** `store::Store` sends write closures to a single writer thread, which
   runs everything queued in one transaction, each closure in its own savepoint. Closures
-  must not commit or begin transactions themselves. A write returns only after the commit
-  (`synchronous=FULL`).
+  must not commit or begin transactions themselves. A write returns after the WAL commit
+  (`synchronous=NORMAL`, syncing on checkpoints instead of every streaming delta).
 - **`seq` is assigned in `repo::append_event`**, from `threads.head`, inside the writer.
   Derived columns (thread status, turn end, approval status) are updated in the same
   call; `fold::next_status` is shared with `thread.get`'s fold so both agree, and

@@ -7,7 +7,15 @@ import { describe, expect, it } from 'vitest';
 import Chat from '../src/Chat.svelte';
 import QueuePanel from '../src/QueuePanel.svelte';
 import SchedulePopover from '../src/SchedulePopover.svelte';
-import { fromLocalInput, presets, repeatLabel, repeatRule, toLocalInput } from '../src/schedule';
+import {
+  firstRunForRepeat,
+  fromLocalInput,
+  presets,
+  repeatLabel,
+  repeatRule,
+  supportsRepeat,
+  toLocalInput,
+} from '../src/schedule';
 
 const address = { connection: 'local', workspace: 'w', thread: 't' };
 const base: ThreadView = { address, status: 'idle', seq: 0, turns: [], pendingApprovals: [], queued: [], queue: [], live: true };
@@ -63,6 +71,25 @@ describe('schedule helpers', () => {
     expect(formatted).toBe('2026-11-28T14:20');
     expect(fromLocalInput(formatted)?.getTime()).toBe(afternoon.getTime());
     expect(fromLocalInput('not-a-date')).toBeUndefined();
+  });
+
+  it('checks protocol support for repeating deferred messages and snaps Weekdays off weekends', () => {
+    expect(supportsRepeat(undefined)).toBe(true);
+    expect(supportsRepeat('0.13')).toBe(false);
+    expect(supportsRepeat('0.14')).toBe(true);
+    expect(supportsRepeat('0.15')).toBe(true);
+    expect(supportsRepeat('1.0')).toBe(true);
+
+    // Saturday 2026-11-28 09:00 -> Monday 2026-11-30 09:00.
+    const sat = new Date(2026, 10, 28, 9, 0, 0);
+    expect(toLocalInput(firstRunForRepeat('weekdays', sat))).toBe('2026-11-30T09:00');
+    expect(toLocalInput(firstRunForRepeat('daily', sat))).toBe('2026-11-28T09:00');
+    // Sunday 2026-11-29 09:00 -> Monday 2026-11-30 09:00.
+    const sun = new Date(2026, 10, 29, 9, 0, 0);
+    expect(toLocalInput(firstRunForRepeat('weekdays', sun))).toBe('2026-11-30T09:00');
+    // Monday stays Monday.
+    const mon = new Date(2026, 10, 30, 9, 0, 0);
+    expect(toLocalInput(firstRunForRepeat('weekdays', mon))).toBe('2026-11-30T09:00');
   });
 });
 
@@ -251,5 +278,111 @@ describe('Chat scheduling and QueuePanel repeat display', () => {
     const chip = target.querySelector('.trigger-chip');
     expect(chip?.textContent?.trim()).toContain('every weekday at 09:00');
     unmount(c);
+  });
+
+  it('snaps Tomorrow 09:00 on a Friday to Monday when Repeat is Weekdays', () => {
+    // Friday 2026-11-27 10:00 local time.
+    const friday = () => new Date(2026, 10, 27, 10, 0, 0);
+    const scheduled: [string, QueueTrigger][] = [];
+    const target = document.createElement('div');
+    const c = mount(SchedulePopover, {
+      target,
+      props: {
+        draft: 'standup',
+        now: friday,
+        onschedule: (text, trigger) => scheduled.push([text, trigger]),
+        onclose: () => {},
+      },
+    });
+    flushSync();
+
+    // Pick Tomorrow 09:00 (Saturday 2026-11-28), then choose Weekdays -> snaps to Monday 2026-11-30.
+    const tomorrowBtn = [...target.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Tomorrow 09:00')!;
+    tomorrowBtn.click();
+    flushSync();
+    const dtInput = target.querySelector<HTMLInputElement>('input[type="datetime-local"]')!;
+    expect(dtInput.value).toBe('2026-11-28T09:00');
+
+    const repeatSel = target.querySelector<HTMLSelectElement>('select')!;
+    repeatSel.value = 'weekdays';
+    repeatSel.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+    expect(dtInput.value).toBe('2026-11-30T09:00');
+
+    const submitBtn = [...target.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Schedule')!;
+    submitBtn.click();
+    flushSync();
+
+    expect(scheduled).toHaveLength(1);
+    const trigger = scheduled[0]![1];
+    expect(trigger.kind).toBe('at');
+    if (trigger.kind === 'at') {
+      expect(new Date(trigger.time).getDay()).toBe(1);
+      expect(trigger.repeat?.cron).toBe('0 9 * * 1-5');
+    }
+    unmount(c);
+  });
+
+  it('hides Repeat when the connected core speaks protocol < 0.14', () => {
+    const { ctx } = fakeCtx(base);
+    const oldConn = {
+      id: 'old',
+      ready: true,
+      protocol: '0.13',
+      call: async () => ({}),
+      subscribe: () => () => {},
+      models: async () => [],
+    } as unknown as import('@kumikit/ui-sdk').Connection;
+    const target = document.createElement('div');
+    const c = mount(Chat, { target, props: { ctx, address, connection: oldConn } });
+    flushSync();
+
+    target.querySelector<HTMLButtonElement>('button[aria-label="Schedule"]')!.click();
+    flushSync();
+    const dialog = target.querySelector<HTMLElement>('[role="dialog"][aria-label="Schedule a message"]')!;
+    expect(dialog.querySelector('select')).toBeNull();
+    unmount(c);
+  });
+
+  it('schedules an attachment-only draft with its attachments and clears the composer', async () => {
+    const { ctx, ran } = fakeCtx(base);
+    const origRun = ctx.commands.run;
+    ctx.commands.run = async (cmd: string, args?: unknown) => {
+      if (cmd === 'attachment.pick') {
+        return [{ name: 'notes.txt', mimeType: 'text/plain', data: 'aGVsbG8=', size: 5 }];
+      }
+      return origRun(cmd, args);
+    };
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const c = mount(Chat, { target, props: { ctx, address } });
+    flushSync();
+
+    // Attach a file with empty composer text.
+    target.querySelector<HTMLButtonElement>('button[aria-label="Attach file"]')!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    flushSync();
+    expect(target.querySelector('.att-card')?.textContent).toContain('notes.txt');
+
+    // Open Schedule popover: message defaults to empty (not "Continue where you left off.") and notes attachment.
+    target.querySelector<HTMLButtonElement>('button[aria-label="Schedule"]')!.click();
+    flushSync();
+    const dialog = target.querySelector<HTMLElement>('[role="dialog"][aria-label="Schedule a message"]')!;
+    expect(dialog.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('');
+    expect(dialog.textContent).toContain('Includes 1 attachment from the composer.');
+
+    const scheduleBtn = [...dialog.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Schedule')!;
+    scheduleBtn.click();
+    flushSync();
+
+    expect(target.querySelector('.att-card')).toBeNull();
+    expect(ran).toHaveLength(1);
+    expect(ran[0]![0]).toBe('thread.defer');
+    const args = ran[0]![1] as { text: string; attachments?: { name: string }[] };
+    expect(args.text).toBe('');
+    expect(args.attachments?.map((a) => a.name)).toEqual(['notes.txt']);
+
+    unmount(c);
+    target.remove();
   });
 });

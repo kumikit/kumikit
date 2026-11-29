@@ -837,29 +837,31 @@ impl Kernel {
             .await
     }
 
-    /// Archives a thread. Fails with `conflict` while a turn runs or waits.
+    /// Archives a thread. Fails with `conflict` while a turn runs or waits. Ends any
+    /// repeating deferred series and cancels pending deferred command tasks.
     pub async fn thread_archive(&self, id: &ThreadId) -> KernelResult<()> {
+        let _dispatch = self.inner.dispatch.lock().await;
         if self.has_run(id) {
             return Err(KernelError::Conflict(format!(
                 "thread {id} has a running turn"
             )));
         }
+        let row = self.thread_row(id).await?;
+        if matches!(
+            row.thread.status,
+            ThreadStatus::Running | ThreadStatus::AwaitingApproval
+        ) {
+            return Err(KernelError::Conflict(format!(
+                "thread {id} has a running turn"
+            )));
+        }
+        if !row.archived {
+            self.end_repeats_on_archive(id).await?;
+        }
         let thread = id.clone();
         self.inner
             .store
-            .write(move |c| {
-                let id = thread;
-                let row = repo::thread_require(c, &id)?;
-                if matches!(
-                    row.thread.status,
-                    ThreadStatus::Running | ThreadStatus::AwaitingApproval
-                ) {
-                    return Err(KernelError::Conflict(format!(
-                        "thread {id} has a running turn"
-                    )));
-                }
-                repo::thread_set_archived(c, &id)
-            })
+            .write(move |c| repo::thread_set_archived(c, &thread))
             .await?;
         self.announce_row(id, WorkspaceEvent::ThreadArchived).await;
         Ok(())

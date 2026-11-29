@@ -54,6 +54,8 @@ export type Unmount = Dispose | void;
 export interface Mountable<P> {
   /** Draws into `el`. Must not touch anything outside it. */
   mount(el: HTMLElement, props: P): Unmount;
+  /** Optional in-place update for streaming items, avoiding unmount and remount (since 0.1.8). */
+  update?(el: HTMLElement, props: P): void;
 }
 
 /** Where a thread lives: `<connection>/<workspace>/<thread>` (06-client, Addressing). */
@@ -287,6 +289,8 @@ export interface Connection {
   readonly id: string;
   /** Whether it is connected now. */
   readonly ready: boolean;
+  /** The protocol version negotiated with this core (for example `"0.14"`), when known (since 0.1.8). */
+  readonly protocol?: string | undefined;
   call<M extends keyof Methods>(
     method: M,
     params: Methods[M]['params'],
@@ -347,6 +351,9 @@ export interface PluginContext {
     /** Mounts the registered `transcript.renderer` for an item (from any plugin), or a
      * plain fallback, into `el`. */
     renderItem(el: HTMLElement, props: RendererProps): Unmount;
+    /** Updates an item mounted by `renderItem` in place when its renderer supports `update`,
+     * returning `true`; returns `false` when the caller should unmount and re-render (since 0.1.8). */
+    updateItem?(el: HTMLElement, props: RendererProps): boolean;
     /** Mounts every registered `composer.accessory` contribution into `el` (since 0.1.5). */
     renderAccessories?(el: HTMLElement, props: ComposerProps): Unmount;
     /** Opens the UI kernel's model picker next to `anchor`: search, recent models, the
