@@ -15,7 +15,7 @@ export const coreCommandId = (c: Pick<CommandInfo, 'plugin' | 'id'>) => `core:${
 
 /** The `when` clause a core command gets: its own, and an open tab for `workspace` ones. */
 export function coreWhen(c: CommandInfo): string {
-  return [c.scope === 'workspace' ? 'tab.open' : '', c.when ?? ''].filter(Boolean).join(' && ');
+  return [c.scope === 'workspace' ? 'workspace.open' : '', c.when ?? ''].filter(Boolean).join(' && ');
 }
 
 /** A core command's view, opened in the main area. */
@@ -64,7 +64,7 @@ export class CoreCommands {
     for (const info of list) {
       k.commands.register(
         { id: coreCommandId(info), title: info.title, when: coreWhen(info) || undefined },
-        (args) => this.run(c, info.plugin, info.id, args, info.scope === 'workspace' ? k.activeTab?.workspace : undefined, info.title),
+        (args) => this.run(c, info.plugin, info.id, args, info.scope === 'workspace' ? k.activeWorkspace?.workspace : undefined, info.title),
         'core',
       );
     }

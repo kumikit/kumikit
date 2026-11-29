@@ -86,6 +86,10 @@ export function relayPlatform(): Platform {
     pickFile: async () => (await json<{ path: string | null }>('/test/pick')).path,
     pickFolder: async () => (await json<{ path: string | null }>('/test/pick')).path,
     pluginUrl: (id, path) => `/plugins/${id}/${path.replace(/^\/+/, '')}`,
+    openExternal: async (url) => {
+      // A new tab with no way back to this page (`noopener`, so nothing is returned).
+      window.open(url, '_blank', 'noopener,noreferrer');
+    },
     clientPlugins: {
       list: () => json<ClientPluginEntry[]>('/client-plugins'),
       install: (path) =>

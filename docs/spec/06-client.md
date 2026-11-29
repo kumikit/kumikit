@@ -112,6 +112,11 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   Linux, and wherever `KUMIKIT_CLIENT_SECRETS=file` is set, `<client data>/secrets.json`
   with mode 0600. No command returns a token; the shell attaches it when connecting.
 - **File picker:** the native open dialog, used to pick packages and workspace folders.
+- **External links:** `open_external(url)` opens a plugin's link in the system browser
+  (`ctx.ui.openExternal`, [07](07-ui-plugins.md#ui-sdk)) via `tauri-plugin-opener` without
+  exposing its JavaScript API. The shell checks the URL again (`https`, or `http` on
+  `localhost`, `127.0.0.1` or `[::1]`, never with credentials, at most 8192 bytes) before
+  handing it to the OS handler.
 - No other native commands. Features belong in the core or in plugins.
 
 The shell holds the client data directory ([01](01-architecture.md#data-directories)) and
@@ -138,9 +143,9 @@ Svelte 5 with runes, TypeScript strict, Vite
 | Part | Does |
 |---|---|
 | Connection manager | One connection per profile (local, paired remotes, SSH), each connecting on its own; reconnect with backoff (0.5 s doubling to 30 s) and a "Reconnect now" action; per-connection status (`connecting`, `ready`, `reconnecting`, `mismatch`, and `unauthorized` and `certificate_changed`, which stop retrying); after a reconnect it repeats `core.hello` and resubscribes every topic with its last `seq` |
-| Layout and splits | Resizable, collapsible left sidebar and right inspector dock, thin top toolbar (sidebar toggles, open folder, new thread, split controls) and bottom status bar (plugins, settings, theme, command palette on the left; status items and core connection state on the right), and a recursive horizontal/vertical split tree of workspace panes (right-clicking a pane offers Split horizontally and Split vertically); splitting opens a fresh draft thread in the same workspace, where a unified model picker button (opening the UI kernel's searchable picker with Recent picks, providers with manifest icons or letter badges, their models, and per-model setting rows such as Effort and Speed, shared with `ui-chat` via `ctx.ui.pickModel`) and permission-mode controls (initialized from Settings → General's default permission mode, defaulting to `standard`, with a padlock menu to pick `standard`, `accept_edits`, `plan`, or `full_access`) live on the left under the composer and an active Git branch/worktree picker (distinct worktree icon when opened in a linked worktree vs branch icon in the root project folder; Switch to default branch, Other branch…, New thread in a worktree… keeping the thread under the parent workspace, Copy project path) lives on the right under both the draft and active chat composers (with a paperclip file picker defaulting to the project or worktree folder on desktop, drag-and-drop, and clipboard image/file paste) |
+| Layout and splits | Resizable, collapsible left sidebar and right inspector dock, thin top toolbar (sidebar toggles, open folder, new thread, split controls) and bottom status bar (plugins, settings, theme, command palette on the left; status items and core connection state on the right), and a recursive horizontal/vertical split tree of panes holding workspace tabs and [view tabs](#view-tabs) (right-clicking a pane offers Split horizontally and Split vertically; right-clicking a tab offers Close tab, Close other tabs, and Move to a new split on the right or below; a middle click closes a tab); splitting opens a fresh draft thread in the same workspace (from a view tab, its workspace's draft, or an empty pane when it has none), where a unified model picker button (opening the UI kernel's searchable picker with Recent picks, providers with manifest icons or letter badges, their models, and per-model setting rows such as Effort and Speed, shared with `ui-chat` via `ctx.ui.pickModel`) and permission-mode controls (initialized from Settings → General's default permission mode, defaulting to `standard`, with a padlock menu to pick `standard`, `accept_edits`, `plan`, or `full_access`) live on the left under the composer and an active Git branch/worktree picker (distinct worktree icon when opened in a linked worktree vs branch icon in the root project folder; Switch to default branch, Other branch…, New thread in a worktree… keeping the thread under the parent workspace, Copy project path) lives on the right under both the draft and active chat composers (with a paperclip file picker defaulting to the project or worktree folder on desktop, drag-and-drop, and clipboard image/file paste) |
 | Thread queue | `ui-chat` shows the thread's queue above the composer: each queued message with Send now, Edit (Enter saves, Escape cancels) and Remove, reordering by drag or Alt+Up/Down, and, while the queue is held, why and a Resume button. The list follows the log (`ThreadView.queue`, UI SDK 0.1.3); every change goes through the `thread.queue.*` commands to the core. |
-| Scheduled messages | The composer's clock button opens a popover anchored above it to defer a message (`thread.defer`): the current draft (or "Continue where you left off." when empty), quick time presets (in 15 min, in 1 h, tonight 21:00, tomorrow 09:00), a local date and time, **Repeat** (once, every hour, every day, weekdays, every week), and **More options…** for command triggers (`after_command`, `poll_command`). Escape (returning focus to the clock button) or clicking outside closes it. Repeating entries show their rule (for example "every weekday at 09:00") in the queue panel. |
+| Scheduled messages | The composer's clock button opens a popover (the UI kernel's, through `ctx.ui.popover`) anchored above it to defer a message (`thread.defer`): the current draft (or "Continue where you left off." when empty), quick time presets (in 15 min, in 1 h, tonight 21:00, tomorrow 09:00), a local date and time, **Repeat** (once, every hour, every day, weekdays, every week), and **More options…** for command triggers (`after_command`, `poll_command`). Escape (returning focus to the clock button) or clicking outside closes it. Repeating entries show their rule (for example "every weekday at 09:00") in the queue panel. |
 | Turn cards | While a turn runs, `ui-chat` shows its items as they stream, folding five or more consecutive tool calls into a group. The turn's reasoning is not listed among its items: it is one **Thinking...** box placed beneath the tool calls, collapsed by default, which expands to a limited-height scrolling text (the newest text stays in view while it streams). A finished turn becomes a summary card: one collapsed header ("Used 3 tools", "2 steps" without tools, "Thinking" with only reasoning, plus any failures) that expands to every tool call, intermediate message and, last, the collapsed **Thinking...** box; approvals and steers stay visible; the final reply alone shows below, without thinking, clamped with **Read more** / **Show less** when long. A footer button ("2 changed files +89 −48" with a five-cell change bar) opens a modal dialog listing only that turn's `file.changed` items, with each file's diff in a Unified or Split view and an optional Wrap toggle; Escape, the close button or a click on the backdrop closes it. |
 | Composer send and stop | While a turn is active (`running` or `awaiting_approval`), a **Stop** button (`thread.cancel`) takes the place of **Send**; Send comes back when the turn ends. Enter still queues the draft while a turn runs, and Escape twice also stops it. |
 | Thread store | Owns every wire subscription (one per topic per connection), folds thread events into view state, and shares it with plugins (`ctx.threads`) |
@@ -193,6 +198,39 @@ still load.
   plugin in code. If the fallback theme is missing, the base styles fall back to system
   colors.
 
+### Placements
+
+A UI plugin's contribution that lists several placements can be moved by the user between
+the left sidebar, the right sidebar and a main tab ([07](07-ui-plugins.md#slots)). The
+choice is a client setting (`placements`, keyed `<plugin>/<id>`); moving back to the
+default removes it.
+
+### View tabs
+
+A plugin's `view` contribution opens as a tab, like a workspace ([ADR 0039](../decisions/0039-plugin-placements-and-view-tabs.md)).
+A pane holds workspace tabs (one per workspace, showing its thread or draft) and view tabs
+side by side. A view can be open several times, in one pane or in several; each instance
+has a key (`view-1`, `view-2`, …), the core and workspace it was opened for, and its own
+`args`.
+
+- **Restore.** Open view tabs are saved with the layout (key, plugin, view, core,
+  workspace, `args` and the last title) and restored at start. Until the plugin registers
+  the view, the tab shows "Loading…"; if it is still missing once the UI plugins have
+  loaded (disabled, uninstalled, or its `requires.core` not met on that core), it says so
+  with **Close the tab**, and is kept until the user closes it.
+- **Mounting.** A view tab mounts the first time it is shown, not at restore, and stays
+  mounted while another tab of its pane is in front. Closing the tab, moving it to another
+  pane, or a layout change that rebuilds its pane mounts it again, so a view keeps what
+  must survive in its `args` or on the core.
+- **Handle.** A mounted view gets a handle to set its tab's title (saved), a status light
+  (`idle`, `running`, `attention`, drawn like thread status lights), a dirty flag, and its
+  saved `args`; and to close its tab. None of these remounts it. Closing a dirty view asks
+  first; **Close other tabs** leaves dirty views open.
+- **Scope.** A view acts for the core and workspace it was opened for, not the active tab.
+  The top bar shows the workspace's name and the view's title. A view tab without a
+  workspace does not enable workspace commands (`workspace.open` in `when` clauses);
+  `tab.open` is true for any tab.
+
 ### Agents
 
 An **agent** is a core plugin whose manifest declares a provider
@@ -240,7 +278,7 @@ the core has no agent.
 ### Client settings
 
 The theme and appearance, default permission mode for new threads (default `standard`),
-recent model picks per connection (`recentModels`), open tabs and split layout, sidebar widths and open/collapsed state, which UI plugins are
+recent model picks per connection (`recentModels`), open tabs (workspace and view tabs) and split layout, where contributions were moved (`placements`), sidebar widths and open/collapsed state, which UI plugins are
 enabled and trusted, each plugin's `ctx.storage`, opt-in automatic updates (`autoUpdate`,
 default `false`), opt-in SSH remote core auto-sync (`autoSyncSsh`, default `false`), and
 borderless window button visibility (`windowButtons`: `auto` | `show` | `hide`, default

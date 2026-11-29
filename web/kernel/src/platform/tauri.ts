@@ -59,6 +59,8 @@ export function tauriPlatform(): Platform {
     pickBytes: (accept) => pickWithInput(accept),
     pickAttachments: (title, defaultPath) =>
       call<PickedAttachment[]>('pick_attachments', defaultPath ? { title, defaultPath } : { title }),
+    // The system browser, through the shell, which checks the link again (ADR 0039).
+    openExternal: (url) => call<void>('open_external', { url }),
     async pickFile(title, extensions) {
       const path = await open({ title, multiple: false, directory: false, filters: [{ name: title, extensions }] });
       return typeof path === 'string' ? path : null;

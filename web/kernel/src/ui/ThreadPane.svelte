@@ -2,7 +2,7 @@
      the first `thread.view` contribution that applies on that core. -->
 <script lang="ts">
   import type { Kernel } from '../app.svelte';
-  import { clampTabIndex, type LayoutLeaf } from '../layout/layout';
+  import { clampTabIndex, isThreadTab, type LayoutLeaf } from '../layout/layout';
   import Icon from './Icon.svelte';
   import NewThreadComposer from './NewThreadComposer.svelte';
   import SlotHost from './SlotHost.svelte';
@@ -11,7 +11,11 @@
 
   const target = $derived(pane ?? kernel.activePane);
   const tabIndex = $derived(clampTabIndex(target.tabs, target.activeTab));
-  const tab = $derived(target.tabs[tabIndex]);
+  // View tabs have their own pane (ViewPane); this one shows workspace tabs only.
+  const tab = $derived.by(() => {
+    const t = target.tabs[tabIndex];
+    return isThreadTab(t) ? t : undefined;
+  });
   const conn = $derived(tab ? kernel.connectionFor(tab.connection) : kernel.connection);
   const address = $derived(
     conn && tab?.thread ? { connection: tab.connection, workspace: tab.workspace, thread: tab.thread } : undefined,

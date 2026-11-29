@@ -264,6 +264,9 @@ export interface Platform {
   pickFolder(title: string): Promise<string | null>;
   /** The URL of a file inside a UI plugin. */
   pluginUrl(id: string, path: string): string;
+  /** Opens a checked `https` (or loopback `http`) link outside the app: the system browser,
+   * or a new browser tab. Absent where links cannot be opened. */
+  openExternal?(url: string): Promise<void>;
   clientPlugins: {
     list(): Promise<ClientPluginEntry[]>;
     install(path: string): Promise<ClientPluginEntry>;

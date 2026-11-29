@@ -6,7 +6,7 @@
  * - Dynamic dimensions are written through a constructed stylesheet (`adoptedStyleSheets`)
  *   so the app never uses inline style attributes (CSP `style-src` without `'unsafe-inline'`).
  */
-import type { TabSpec } from '../settings/settings.svelte';
+import type { TabSpec, ThreadTab, ViewTab } from '../settings/settings.svelte';
 
 export type SplitDirection = 'horizontal' | 'vertical';
 export type LeftSidebarView = 'workspaces' | 'threads';
@@ -109,10 +109,12 @@ export function splitLeaf(
   const active = target.tabs[clampTabIndex(target.tabs, target.activeTab)];
   // Open the same workspace in the new split WITHOUT copying the thread id, so splitting
   // starts a fresh new thread side by side rather than duplicating the same conversation.
+  // A view is not copied either (a second terminal tab would attach to the same session):
+  // its workspace's draft opens instead, or nothing if it has none (ADR 0039).
   const second: LayoutLeaf = {
     kind: 'leaf',
     id: newPaneId,
-    tabs: active ? [{ connection: active.connection, workspace: active.workspace }] : [],
+    tabs: active?.workspace !== undefined ? [{ connection: active.connection, workspace: active.workspace }] : [],
     activeTab: 0,
   };
   const replace = (n: LayoutNode): LayoutNode => {
@@ -152,19 +154,84 @@ export function setSplitRatio(root: LayoutNode, splitId: string, ratio: number):
   return first === root.first && second === root.second ? root : { ...root, first, second };
 }
 
+/** Whether a tab shows a plugin view rather than a workspace's thread. */
+export function isViewTab(tab: TabSpec | undefined): tab is ViewTab {
+  return tab?.kind === 'view';
+}
+
+/** Whether a tab is a workspace (thread) tab. */
+export function isThreadTab(tab: TabSpec | undefined): tab is ThreadTab {
+  return tab !== undefined && tab.kind !== 'view';
+}
+
+/** A key unique among the tabs of one pane (and, for view tabs, the whole layout). */
+export function tabKey(tab: TabSpec): string {
+  return isViewTab(tab) ? tab.key : `${tab.connection}/${tab.workspace}`;
+}
+
+/** Every view tab in the layout, with the pane it is in. */
+export function viewTabs(root: LayoutNode): { pane: string; index: number; tab: ViewTab }[] {
+  return allLeaves(root).flatMap((leaf) =>
+    leaf.tabs.flatMap((tab, index) => (isViewTab(tab) ? [{ pane: leaf.id, index, tab }] : [])),
+  );
+}
+
+/** A fresh view tab key not used in `root`. */
+export function nextViewKey(root: LayoutNode): string {
+  const used = new Set(viewTabs(root).map((v) => v.tab.key));
+  for (let i = 1; ; i++) {
+    const key = `view-${i}`;
+    if (!used.has(key)) return key;
+  }
+}
+
+/** Replaces the view tab `key` wherever it is. */
+export function updateViewTab(root: LayoutNode, key: string, fn: (tab: ViewTab) => ViewTab): LayoutNode {
+  const found = viewTabs(root).find((v) => v.tab.key === key);
+  if (!found) return root;
+  return updateLeaf(root, found.pane, (leaf) => ({
+    ...leaf,
+    tabs: leaf.tabs.map((t, i) => (i === found.index ? fn(found.tab) : t)),
+  }));
+}
+
+/** Keeps the valid tabs of a persisted list: workspace tabs and view tabs. View tabs whose
+ * key repeats one already seen are dropped. */
+export function parseTabs(raw: unknown, seen: Set<string> = new Set()): TabSpec[] {
+  if (!Array.isArray(raw)) return [];
+  const out: TabSpec[] = [];
+  for (const v of raw as unknown[]) {
+    if (typeof v !== 'object' || v === null) continue;
+    const t = v as Record<string, unknown>;
+    if (typeof t.connection !== 'string') continue;
+    if (t.kind === 'view') {
+      if (typeof t.key !== 'string' || !/^view-[0-9]+$/.test(t.key) || seen.has(t.key)) continue;
+      if (typeof t.plugin !== 'string' || typeof t.view !== 'string') continue;
+      seen.add(t.key);
+      const tab: ViewTab = { kind: 'view', key: t.key, plugin: t.plugin, view: t.view, connection: t.connection };
+      if (typeof t.workspace === 'string') tab.workspace = t.workspace;
+      if (t.args !== undefined) tab.args = t.args;
+      if (typeof t.title === 'string') tab.title = t.title;
+      out.push(tab);
+    } else if (t.kind === undefined && typeof t.workspace === 'string') {
+      const tab: ThreadTab = { connection: t.connection, workspace: t.workspace };
+      if (typeof t.thread === 'string') tab.thread = t.thread;
+      if (typeof t.worktreePath === 'string') tab.worktreePath = t.worktreePath;
+      out.push(tab);
+    }
+  }
+  return out;
+}
+
 /** Parses and validates a persisted layout node, falling back to `fallbackTabs`. */
 export function parseLayout(raw: unknown, fallbackTabs: TabSpec[], fallbackActiveTab: number): LayoutNode {
+  const seen = new Set<string>();
   const parseNode = (v: unknown, depth: number): LayoutNode | undefined => {
     if (depth > 16 || typeof v !== 'object' || v === null) return undefined;
     const o = v as Record<string, unknown>;
     if (typeof o.id !== 'string' || !/^[a-z0-9-]+$/i.test(o.id)) return undefined;
     if (o.kind === 'leaf') {
-      const tabs = Array.isArray(o.tabs)
-        ? (o.tabs as unknown[]).filter(
-            (t): t is TabSpec =>
-              typeof t === 'object' && t !== null && typeof (t as TabSpec).connection === 'string' && typeof (t as TabSpec).workspace === 'string',
-          )
-        : [];
+      const tabs = parseTabs(o.tabs, seen);
       const activeTab = typeof o.activeTab === 'number' ? clampTabIndex(tabs, o.activeTab) : 0;
       return { kind: 'leaf', id: o.id, tabs, activeTab };
     }

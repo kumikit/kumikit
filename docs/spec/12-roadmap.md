@@ -244,12 +244,14 @@ existing workspace checks.
 
 ## M9 — Agent orchestration
 
-An open milestone: features that let agents coordinate other agents, added as they come.
+Features that let agents coordinate other agents, plus the client polish that came with
+them. It was an open milestone, closed on 2026-11-29; further work goes to M10.
 
 - Agents start threads with a chosen provider, model, model settings and permission mode
   (`start_thread` and `list_models` in `kumikit.threads`, `kumikit:threads@0.2.0`,
-  [ADR 0034](../decisions/0034-agents-start-threads.md)). A plugin never creates a
-  `full_access` thread, nor one looser than the thread it acts for.
+  [ADR 0034](../decisions/0034-agents-start-threads.md)). A started thread is never
+  looser than the thread it acts for, and only a `full_access` thread's tool call can
+  start a `full_access` one ([ADR 0038](../decisions/0038-spawned-threads-ux-and-defaults.md)).
 - Usage statistics and plan limits: kernel-derived per-turn usage statistics
   (`usage_records`), per-provider plan-limit snapshots (`usage.summary`, `usage.limits`,
   `usage.refresh`, `usage` topic in protocol `0.12`), `kumikit:usage@0.1.0` (`reporter`
@@ -271,14 +273,59 @@ An open milestone: features that let agents coordinate other agents, added as th
   popover schedules one-shot or repeating deferred prompts (`QueueRepeat` on `thread.defer`,
   protocol `0.14`; [06](06-client.md#about)).
 
-Released so far: `v0.1.0-m9.1` (agents start threads, usage and limits) and `v0.1.0-m9.2`
-(side threads, themes, Agents page).
+- Spawned threads nest under the thread that started them in the sidebar; the bundled
+  inter-thread tools are on by default with one toggle in Settings → Agents
+  ([ADR 0038](../decisions/0038-spawned-threads-ux-and-defaults.md)).
 
-**Status:** in progress. Plan:
+Released: `v0.1.0-m9.1` (agents start threads, usage and limits), `v0.1.0-m9.2` (side
+threads, themes, Agents page) and `v0.1.0-m9.3` (About, scheduled prompts). The
+streaming performance fixes and the spawned-thread tree are on `main` for the next
+release.
+
+**Status:** done. Plan:
 [M9 — Agent orchestration](../plans/2026-11-28-m9-agent-orchestration.md).
 
-**Exit:** set when the milestone closes; each feature ships with its tests and passes all
-existing checks.
+**Exit:** every feature above is merged with its tests, CI passed on each merge on all
+three platforms, and the spec and ADRs 0034–0038 match the shipped behavior.
+
+## M10 — Plugin surfaces and capabilities
+
+The surfaces and core capabilities that plugins built outside this repository need for a
+browser, a terminal, a file explorer and a GitHub issue and PR viewer. The plugins
+themselves are not part of this milestone.
+
+- **UI surfaces** ([ADR 0039](../decisions/0039-plugin-placements-and-view-tabs.md)):
+  - plugin views as tabs in any pane and split, with several instances, restore, title and
+    status;
+  - placements the user can change with **Move to…**;
+  - workspace context without an open thread;
+  - popovers and dialogs hosted by the UI kernel;
+  - declarative composer and status bar buttons for sandboxed panels;
+  - `openExternal`.
+- **Core capabilities** ([ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md)):
+  plugin topics that push to clients outside turns, `kumikit:host/files` with watches,
+  confirmations outside a turn, and resources owned by the plugin rather than a turn
+  (`kumikit:host@0.3.0`).
+- **Terminals** ([ADR 0041](../decisions/0041-kernel-owned-pty-sessions.md)): PTY sessions
+  owned by the kernel, opened by a plugin with the `pty` permission, read and written by
+  clients over `pty.*`. Refused over remote access until the user allows it.
+- **Browser** ([ADR 0042](../decisions/0042-native-browser-webview-and-local-port-proxy.md)):
+  native child webviews in the desktop shell, an exception to the shell rule, and a core
+  proxy for the core's loopback ports.
+
+**Status:** next (M9 is closed). Plan:
+[M10 — Plugin surfaces and capabilities](../plans/2026-11-29-m10-plugin-surfaces.md).
+
+**Exit:**
+- Test plugins in this repository drive each capability end to end:
+  - a view tab in a split, and a contribution moved between places;
+  - a popover and a dialog from a panel button;
+  - a file list that updates on change;
+  - a confirmation before a write;
+  - a terminal that survives a reload;
+  - a browser webview showing a page served through the proxy from a remote test core.
+- Every new permission has its denied-path test, and the footprint budgets still pass.
+- Each ADR is accepted and the spec matches.
 
 ## Open questions
 

@@ -3,7 +3,7 @@
  * the client data directory. Nothing secret is stored here.
  */
 import type { PermissionMode } from '@kumikit/protocol';
-import type { TokenName } from '@kumikit/ui-sdk';
+import { PLACEMENTS, type Placement, type TokenName } from '@kumikit/ui-sdk';
 import {
   LEFT_DEFAULT,
   LEFT_MAX,
@@ -16,6 +16,7 @@ import {
   findLeaf,
   firstLeaf,
   parseLayout,
+  parseTabs,
   type LayoutNode,
   type LeftSidebarView,
 } from '../layout/layout';
@@ -29,7 +30,9 @@ export interface CustomTheme {
   tokens: Partial<Record<TokenName, string>>;
 }
 
-export interface TabSpec {
+/** A workspace tab: one per workspace in a pane, showing a thread or a draft. */
+export interface ThreadTab {
+  kind?: undefined;
   connection: string;
   workspace: string;
   /** The thread open in the tab, if any. */
@@ -37,6 +40,26 @@ export interface TabSpec {
   /** Optional linked Git worktree path for a draft thread in this workspace. */
   worktreePath?: string;
 }
+
+/** A plugin view open as a tab (ADR 0039). A view may be open several times; `key` tells
+ * the instances apart. */
+export interface ViewTab {
+  kind: 'view';
+  /** Unique across the layout (`view-<n>`). */
+  key: string;
+  /** The plugin that contributes the view, and the contribution's id. */
+  plugin: string;
+  view: string;
+  /** The core the view acts for, and its workspace if it has one. */
+  connection: string;
+  workspace?: string;
+  /** Saved with the tab and given to the view when it is restored. JSON only. */
+  args?: unknown;
+  /** The last title the view set, shown before its plugin loads. */
+  title?: string;
+}
+
+export type TabSpec = ThreadTab | ViewTab;
 
 export type WindowButtonsMode = 'auto' | 'show' | 'hide';
 
@@ -79,6 +102,10 @@ export interface Settings {
   trustedPlugins: string[];
   /** Per-plugin storage (`ctx.storage`). */
   pluginStorage: Record<string, Record<string, string>>;
+  /** Where the user moved contributions (`<plugin>/<id>` → slot), when not their default. */
+  placements: Record<string, Placement>;
+  /** Hosts each plugin may open links to without asking again (`ctx.ui.openExternal`). */
+  externalHosts: Record<string, string[]>;
   /** The first-run welcome was answered (10-distribution, Starter pack). */
   welcomeDone: boolean;
   /** Opt-in automatic desktop updates, applied only when all agents are idle (default false). */
@@ -106,6 +133,8 @@ export const DEFAULTS: Settings = {
   disabledPlugins: [],
   trustedPlugins: [],
   pluginStorage: {},
+  placements: {},
+  externalHosts: {},
   welcomeDone: false,
   autoUpdate: false,
   autoSyncSsh: false,
@@ -130,12 +159,7 @@ export function parseSettings(text: string | null): Settings {
   }
   const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<Record<keyof Settings, unknown>>;
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
-  const legacyTabs = Array.isArray(r.tabs)
-    ? (r.tabs as unknown[]).filter(
-        (t): t is TabSpec =>
-          typeof t === 'object' && t !== null && typeof (t as TabSpec).connection === 'string' && typeof (t as TabSpec).workspace === 'string',
-      )
-    : [];
+  const legacyTabs = parseTabs(r.tabs);
   const legacyActiveTab = typeof r.activeTab === 'number' ? r.activeTab : 0;
   const layout = parseLayout(r.layout, legacyTabs, legacyActiveTab);
   const candidatePane = typeof r.activePaneId === 'string' ? findLeaf(layout, r.activePaneId) : undefined;
@@ -190,6 +214,22 @@ export function parseSettings(text: string | null): Settings {
     trustedPlugins: strings(r.trustedPlugins),
     pluginStorage:
       typeof r.pluginStorage === 'object' && r.pluginStorage !== null ? (r.pluginStorage as Settings['pluginStorage']) : {},
+    placements:
+      typeof r.placements === 'object' && r.placements !== null
+        ? Object.fromEntries(
+            Object.entries(r.placements as Record<string, unknown>).filter((e): e is [string, Placement] =>
+              (PLACEMENTS as readonly unknown[]).includes(e[1]),
+            ),
+          )
+        : {},
+    externalHosts:
+      typeof r.externalHosts === 'object' && r.externalHosts !== null
+        ? Object.fromEntries(
+            Object.entries(r.externalHosts as Record<string, unknown>).flatMap(([k, v]) =>
+              Array.isArray(v) ? [[k, v.filter((x): x is string => typeof x === 'string')]] : [],
+            ),
+          )
+        : {},
     welcomeDone: r.welcomeDone === true,
     autoUpdate: r.autoUpdate === true,
     autoSyncSsh: r.autoSyncSsh === true,

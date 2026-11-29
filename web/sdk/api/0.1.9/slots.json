@@ -1,0 +1,66 @@
+{
+  "$comment": "The slot list of UI SDK 0.1.9. Published: never edit; add a new version directory (ADR 0014).",
+  "version": "0.1.9",
+  "slots": [
+    {
+      "id": "sidebar.section",
+      "description": "A section in the sidebar, for the active tab's core and workspace",
+      "contribution": "mount"
+    },
+    {
+      "id": "inspector.tab",
+      "description": "A tab in the right-hand inspector, for the active tab's core, workspace and thread",
+      "contribution": "mount"
+    },
+    {
+      "id": "statusbar.item",
+      "description": "A status bar item",
+      "contribution": "mount"
+    },
+    {
+      "id": "composer.accessory",
+      "description": "A control next to the message composer",
+      "contribution": "mount"
+    },
+    {
+      "id": "thread.header",
+      "description": "Controls in a thread's header",
+      "contribution": "mount"
+    },
+    {
+      "id": "thread.view",
+      "description": "The main view of a thread; the UI kernel mounts the first enabled one",
+      "contribution": "mount"
+    },
+    {
+      "id": "transcript.renderer",
+      "description": "A renderer for a transcript item kind, including plugin.event kinds",
+      "contribution": "mount"
+    },
+    {
+      "id": "settings.page",
+      "description": "A page in Settings",
+      "contribution": "mount"
+    },
+    {
+      "id": "view",
+      "description": "A view opened as a tab in any pane, several times, each with its own args",
+      "contribution": "mount"
+    },
+    {
+      "id": "composer.button",
+      "description": "A button in the message composer that opens one of a panel plugin's panels in a popover, a dialog or a tab",
+      "contribution": "declarative"
+    },
+    {
+      "id": "statusbar.button",
+      "description": "A status bar button that opens one of a panel plugin's panels in a popover, a dialog or a tab",
+      "contribution": "declarative"
+    },
+    {
+      "id": "command",
+      "description": "A palette command",
+      "contribution": "declarative"
+    }
+  ]
+}

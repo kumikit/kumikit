@@ -28,13 +28,15 @@
       unmount = untrack(() => contribution.mount(el, p));
     } catch (e) {
       failed = e instanceof Error ? e.message : String(e);
-      slots.fail(plugin, e);
+      // Untracked: `fail` reads the failure counts it writes, which would run this effect
+      // again and count one failure until the plugin is disabled.
+      untrack(() => slots.fail(plugin, e));
     }
     return () => {
       try {
         if (typeof unmount === 'function') unmount();
       } catch (e) {
-        slots.fail(plugin, e);
+        untrack(() => slots.fail(plugin, e));
       }
       el.replaceChildren();
     };

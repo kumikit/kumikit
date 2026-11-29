@@ -4,9 +4,14 @@ id = "test.ui-panel"
 name = "Panel test"
 version = "0.1.0"
 kind = ["ui"]
-api = "^0.1.1"
+api = "^0.1.9"
 [ui]
 entry = "index.html"
 isolation = "iframe"
 [contributes]
-slots = [{ slot = "sidebar.section", id = "probe", title = "Panel test" }]
+slots = [
+  { slot = "sidebar.section", id = "probe", title = "Panel test", placements = ["sidebar.section", "inspector.tab", "view"] },
+  { slot = "view", id = "probe-view", title = "Panel view" },
+  { slot = "statusbar.button", id = "status-probe", title = "Panel status", text = "Probe", icon = "icon.svg", opens = { in = "dialog", size = "small" } },
+  { slot = "composer.button", id = "compose-probe", title = "Insert from panel", icon = "icon.svg", opens = { in = "popover" } },
+]

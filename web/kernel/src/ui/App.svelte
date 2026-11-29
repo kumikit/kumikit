@@ -17,7 +17,6 @@
   import RightSidebar from './RightSidebar.svelte';
   import SettingsView from './SettingsView.svelte';
   import Sidebar from './Sidebar.svelte';
-  import SlotHost from './SlotHost.svelte';
   import SplitHost from './SplitHost.svelte';
   import StatusBar from './StatusBar.svelte';
   import TabBar from './TabBar.svelte';
@@ -29,9 +28,6 @@
   const pairing = $derived(kernel.platform.browser !== undefined && kernel.connections[0]?.status === 'unauthorized');
   const mainView = $derived(kernel.main);
   const isOverlay = $derived(mainView.kind === 'settings' || mainView.kind === 'plugins' || mainView.kind === 'cores');
-  const pluginView = $derived(
-    mainView.kind === 'view' ? kernel.slots.in('view').find((v) => v.contribution.id === mainView.id) : undefined,
-  );
   let resizing = $state(false);
 
   // Keep the CSP-safe constructed layout stylesheet synced with sidebar widths & split ratios.
@@ -172,14 +168,6 @@
             {#key mainView.view}
               <CoreView {kernel} view={mainView.view} />
             {/key}
-          {:else if mainView.kind === 'view' && pluginView}
-            <SlotHost
-              plugin={pluginView.plugin}
-              contribution={pluginView.contribution}
-              props={{ args: mainView.args }}
-              slots={kernel.slots}
-              label={pluginView.contribution.title}
-            />
           {:else}
             <SplitHost {kernel} node={kernel.layoutRoot} />
           {/if}
@@ -250,9 +238,11 @@
     {kernel}
     title={kernel.dialog.title}
     message={kernel.dialog.message}
+    detail={kernel.dialog.detail}
     confirmLabel={kernel.dialog.confirmLabel}
     tone={kernel.dialog.tone ?? 'danger'}
     onConfirm={kernel.dialog.onConfirm}
+    onCancel={kernel.dialog.onCancel}
   />
 {/if}
 <Toasts {kernel} />

@@ -39,12 +39,21 @@ with no feature commands. Building it raised four questions the spec did not set
   bundled plugins next to the installed ones. This is client file management, like serving
   plugin files, not a product feature. Enabled state and trust live in the UI kernel's
   client settings.
-- **The shell starts its own core.** It is the one exception to "external programs run
-  only through the kernel's process supervisor": the shell may start exactly one program,
-  the core binary bundled with it, by absolute path, never from `PATH`. The core starts
-  detached (its own process group on Unix; a new process group without a console on
-  Windows), so it keeps running when the window closes.
-- The only Tauri plugin is the file dialog, with only `dialog:allow-open` granted.
+- **The shell starts its own core.** It is an exception to "external programs run only
+  through the kernel's process supervisor": the shell may start the core binary bundled
+  with it, by absolute path, never from `PATH`. The core starts detached (its own process
+  group on Unix; a new process group without a console on Windows), so it keeps running
+  when the window closes.
+- **Opening external links (added in M10, [ADR 0039](0039-plugin-placements-and-view-tabs.md)).**
+  One command, `open_external(url)`, opens a user-confirmed link in the system browser
+  using `tauri-plugin-opener`'s Rust `open_url` function. The plugin itself is not
+  registered with Tauri, so its JavaScript API and permissions stay unexposed. The shell
+  checks the URL again before handing it to the OS opener (`https`, or `http` on
+  `localhost`, `127.0.0.1` or `[::1]`, never with credentials, at most 8192 bytes). This
+  is a second exception to the shell command rule and to the process-supervisor rule
+  (the OS opener starts the user's browser directly).
+- The only Tauri plugin registered with the webview is the file dialog, with only
+  `dialog:allow-open` granted.
 
 ## Consequences
 

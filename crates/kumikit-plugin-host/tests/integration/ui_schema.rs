@@ -26,6 +26,7 @@ fn first_party_and_test_manifests_validate() {
         "plugins/ui-settings/plugin.toml",
         "plugins/ui-usage/plugin.toml",
         "test-plugins/panel-smoke/plugins/test.panel-smoke/plugin.toml",
+        "test-plugins/ui-panel/plugin.toml",
     ] {
         let m = manifest(path);
         let errors: Vec<String> = v.iter_errors(&m).map(|e| e.to_string()).collect();
@@ -58,17 +59,41 @@ fn wrong_structures_are_refused() {
     let v = validator();
     let base = manifest("test-plugins/panel-smoke/plugins/test.panel-smoke/plugin.toml");
     type Change = fn(&mut serde_json::Value);
-    let cases: [(&str, Change); 4] = [
+    let cases: [(&str, Change); 6] = [
         ("unknown field", |m| m["surprise"] = true.into()),
         ("core kind", |m| m["kind"] = serde_json::json!(["provider"])),
         ("isolation", |m| m["ui"]["isolation"] = "worker".into()),
         ("permissions", |m| {
             m["permissions"] = serde_json::json!({"spawn": ["sh"]})
         }),
+        ("unknown placement", |m| {
+            m["contributes"]["slots"] = serde_json::json!([
+                {"slot": "inspector.tab", "id": "x", "title": "X", "placements": ["statusbar.item"]}
+            ])
+        }),
+        (
+            "palette not a boolean",
+            |m| {
+                m["contributes"]["slots"] =
+                    serde_json::json!([{"slot": "view", "id": "x", "title": "X", "palette": "no"}])
+            },
+        ),
     ];
     for (name, change) in cases {
         let mut m = base.clone();
         change(&mut m);
         assert!(!v.is_valid(&m), "{name} should be refused");
     }
+}
+
+#[test]
+fn placements_and_palette_validate() {
+    let v = validator();
+    let mut m = manifest("test-plugins/panel-smoke/plugins/test.panel-smoke/plugin.toml");
+    m["contributes"]["slots"] = serde_json::json!([
+        {"slot": "inspector.tab", "id": "x", "title": "X", "placements": ["inspector.tab", "view", "sidebar.section"]},
+        {"slot": "view", "id": "y", "title": "Y", "palette": false}
+    ]);
+    let errors: Vec<String> = v.iter_errors(&m).map(|e| e.to_string()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
 }

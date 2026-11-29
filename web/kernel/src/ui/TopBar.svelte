@@ -3,6 +3,7 @@
      live in the bottom-left of the status bar. -->
 <script lang="ts">
   import type { Kernel } from '../app.svelte';
+  import { isViewTab } from '../layout/layout';
   import Icon from './Icon.svelte';
 
   let { kernel }: { kernel: Kernel } = $props();
@@ -11,9 +12,14 @@
   const inspectorTabs = $derived(kernel.slotsIn('inspector.tab'));
   const inWorkspace = $derived(kernel.main.kind === 'tab');
   const activeWsName = $derived.by(() => {
-    const t = kernel.activeTab;
+    const t = kernel.activeWorkspace;
     if (!t) return undefined;
     return kernel.connectionFor(t.connection)?.workspaces.find((w) => w.id === t.workspace)?.name;
+  });
+  /** The active view tab's title, after its workspace's name. */
+  const activeViewTitle = $derived.by(() => {
+    const t = kernel.activeTab;
+    return isViewTab(t) ? kernel.viewTitle(t) : undefined;
   });
   const viewLabel = $derived.by(() => {
     const m = kernel.main;
@@ -21,7 +27,6 @@
     if (m.kind === 'plugins') return m.starter ? 'Starter pack' : 'Plugins';
     if (m.kind === 'cores') return 'Cores';
     if (m.kind === 'core-view') return m.view.title;
-    if (m.kind === 'view') return kernel.slots.in('view').find((v) => v.contribution.id === m.id)?.contribution.title ?? 'View';
     return undefined;
   });
   function onTopBarMouseDown(e: MouseEvent) {
@@ -69,10 +74,16 @@
         <span class="sep" aria-hidden="true">/</span>
         <span class="crumb">{viewLabel}</span>
       {/if}
-    {:else if activeWsName}
+    {:else if activeWsName || activeViewTitle}
       <span class="brand">Kumikit</span>
-      <span class="sep" aria-hidden="true">/</span>
-      <span class="crumb">{activeWsName}</span>
+      {#if activeWsName}
+        <span class="sep" aria-hidden="true">/</span>
+        <span class="crumb">{activeWsName}</span>
+      {/if}
+      {#if activeViewTitle}
+        <span class="sep" aria-hidden="true">/</span>
+        <span class="crumb">{activeViewTitle}</span>
+      {/if}
     {:else}
       <span class="brand">Kumikit</span>
     {/if}

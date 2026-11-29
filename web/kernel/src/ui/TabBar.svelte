@@ -2,9 +2,11 @@
      pane-level split/close icon controls when split. -->
 <script lang="ts">
   import type { Kernel } from '../app.svelte';
-  import { clampTabIndex, type LayoutLeaf } from '../layout/layout';
+  import { clampTabIndex, isViewTab, tabKey, type LayoutLeaf } from '../layout/layout';
   import type { TabSpec } from '../settings/settings.svelte';
+  import ContextMenu, { type ContextMenuItem } from './ContextMenu.svelte';
   import Icon from './Icon.svelte';
+  import { moveItems } from './placements';
 
   let { kernel, pane }: { kernel: Kernel; pane?: LayoutLeaf } = $props();
 
@@ -21,9 +23,54 @@
     unauthorized: 'needs pairing',
     certificate_changed: 'certificate changed',
   };
-  const name = (tab: TabSpec) => kernel.connectionFor(tab.connection)?.workspaces.find((w) => w.id === tab.workspace)?.name ?? tab.workspace;
+  const name = (tab: TabSpec) =>
+    isViewTab(tab)
+      ? kernel.viewTitle(tab)
+      : (kernel.connectionFor(tab.connection)?.workspaces.find((w) => w.id === tab.workspace)?.name ?? tab.workspace);
+  const viewState = (tab: TabSpec) => (isViewTab(tab) ? kernel.viewState[tab.key] : undefined);
+  const statusText: Record<string, string> = { idle: 'idle', running: 'running', attention: 'needs attention' };
+
+  let tabMenu = $state<{ x: number; y: number; key: string; index: number; contribution?: string } | undefined>();
+  function onTabContextMenu(e: MouseEvent, tab: TabSpec, index: number) {
+    e.preventDefault();
+    tabMenu = {
+      x: e.clientX,
+      y: e.clientY,
+      key: tabKey(tab),
+      index,
+      ...(isViewTab(tab) ? { contribution: `${tab.plugin}/${tab.view}` } : {}),
+    };
+  }
+  const tabMenuItems = $derived.by((): ContextMenuItem[] => {
+    const m = tabMenu;
+    if (!m) return [];
+    return [
+      { id: 'close', label: 'Close tab', icon: 'x', onSelect: () => kernel.closeTab(m.index, target.id) },
+      {
+        id: 'close-others',
+        label: 'Close other tabs',
+        disabled: tabs.length < 2,
+        onSelect: () => kernel.closeOtherTabs(m.key, target.id),
+      },
+      {
+        id: 'split-right',
+        label: 'Move to a new split on the right',
+        icon: 'split-h',
+        disabled: tabs.length < 2,
+        onSelect: () => kernel.moveTabToSplit(m.key, target.id, 'horizontal'),
+      },
+      {
+        id: 'split-down',
+        label: 'Move to a new split below',
+        icon: 'split-v',
+        disabled: tabs.length < 2,
+        onSelect: () => kernel.moveTabToSplit(m.key, target.id, 'vertical'),
+      },
+      ...(m.contribution ? moveItems(kernel, m.contribution) : []),
+    ];
+  });
   /** The tab's core state, when it is not simply connected. */
-  const state = (tab: TabSpec) => {
+  const coreState = (tab: TabSpec) => {
     const c = kernel.connectionFor(tab.connection);
     if (!c) return 'removed';
     return c.status === 'ready' ? undefined : (connText[c.status] ?? c.status);
@@ -44,12 +91,27 @@
 {#if tabs.length > 0 || isSplit}
   <div class="tabbar">
     <nav class="tabs" aria-label={isFocused ? 'Open workspaces' : `Open workspaces (${target.id})`}>
-      {#each tabs as tab, i (`${tab.connection}/${tab.workspace}`)}
+      {#each tabs as tab, i (tabKey(tab))}
         {@const active = i === activeIdx && kernel.main.kind === 'tab' && isFocused}
         {@const selected = i === activeIdx}
-        {@const st = state(tab)}
+        {@const st = coreState(tab)}
         {@const label = core(tab)}
-        <div class="tab" class:active class:selected data-core={tab.connection}>
+        {@const vs = viewState(tab)}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          class="tab"
+          class:active
+          class:selected
+          data-core={tab.connection}
+          data-view-tab={isViewTab(tab) ? tab.key : undefined}
+          oncontextmenu={(e) => onTabContextMenu(e, tab, i)}
+          onauxclick={(e) => {
+            if (e.button === 1) {
+              e.preventDefault();
+              kernel.closeTab(i, target.id);
+            }
+          }}
+        >
           <button
             type="button"
             class="tab-btn"
@@ -57,8 +119,13 @@
             onclick={() => kernel.selectTab(i, target.id)}
             onkeydown={(e) => onKey(e, i)}
           >
+            {#if vs?.status && vs.status !== 'idle'}
+              <span class="kk-status {vs.status}" aria-hidden="true"></span>
+            {/if}
             {#if label}<span class="core">{label} ·</span>{/if}
             {name(tab)}
+            {#if vs?.status && vs.status !== 'idle'}<span class="kk-sr-only">({statusText[vs.status]})</span>{/if}
+            {#if vs?.dirty}<span class="dirty" aria-hidden="true">●</span><span class="kk-sr-only">(unsaved changes)</span>{/if}
             {#if st}<span class="state" data-state={st}>({st})</span>{/if}
           </button>
           <button
@@ -105,6 +172,10 @@
       </div>
     {/if}
   </div>
+{/if}
+
+{#if tabMenu}
+  <ContextMenu x={tabMenu.x} y={tabMenu.y} label="Tab actions" items={tabMenuItems} onClose={() => (tabMenu = undefined)} />
 {/if}
 
 <style>
@@ -170,6 +241,10 @@
   .close:hover {
     background: var(--kk-surface-hover, ButtonFace);
     color: var(--kk-text-primary, CanvasText);
+  }
+  .dirty {
+    color: var(--kk-text-secondary, CanvasText);
+    font-size: var(--kk-font-size-small, small);
   }
   .core,
   .state {

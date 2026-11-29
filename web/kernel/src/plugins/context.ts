@@ -6,6 +6,9 @@ import type { Kernel } from '../app.svelte';
 import { renderMarkdown } from '../declarative/markdown';
 import { variantKey } from '../theme/engine.svelte';
 import { openModelPicker } from '../ui/open-model-picker';
+import { openOverlay } from '../ui/overlay';
+import PluginButton from '../ui/PluginButton.svelte';
+import { mount, unmount } from 'svelte';
 
 function fallbackText(item: TranscriptItem): string {
   return item.kind === 'message' || item.kind === 'reasoning' ? item.text : `${item.kind}\n${JSON.stringify(item, null, 2)}`;
@@ -48,7 +51,13 @@ export function createContext(k: Kernel, id: string, dispose: (() => void)[]): P
   return {
     id,
     slots: {
-      register: (slot, contribution) => keep(k.slots.register(id, slot, contribution)),
+      register: (slot, contribution) => {
+        // Panel buttons open a frame of a panel document, which inline plugins do not have.
+        if (slot === 'composer.button' || slot === 'statusbar.button') {
+          throw new Error(`${slot} is declared in a sandboxed panel plugin's manifest`);
+        }
+        return keep(k.slots.register(id, slot, contribution));
+      },
     },
     commands: {
       register: (spec, handler) => keep(k.commands.register(spec, handler, id)),
@@ -153,6 +162,30 @@ export function createContext(k: Kernel, id: string, dispose: (() => void)[]): P
         }
       },
       pickModel: (anchor, request) => openModelPicker(k, anchor, request),
+      openView: (view, args, options) => {
+        const o: { pane?: 'active' | 'split'; reuse?: boolean } = {};
+        if (options?.pane) o.pane = options.pane;
+        if (options?.reuse) o.reuse = true;
+        return k.openPluginView(id, view, args, o);
+      },
+      openExternal: (url) => k.openExternal(id, url),
+      popover: (anchor, content, options) =>
+        openOverlay(k.slots, {
+          kind: 'popover',
+          plugin: id,
+          content,
+          anchor,
+          label: String(options?.label ?? ''),
+          ...(options?.placement === 'below' ? { placement: 'below' as const } : {}),
+        }, anchor.ownerDocument),
+      dialog: (content, options) =>
+        openOverlay(k.slots, {
+          kind: 'dialog',
+          plugin: id,
+          content,
+          label: String(options?.title ?? ''),
+          ...(options?.size ? { size: options.size } : {}),
+        }),
       renderAccessories(el: HTMLElement, props: ComposerProps): Unmount {
         const cleanups: (() => void)[] = [];
         for (const entry of k.slotsIn('composer.accessory')) {
@@ -169,6 +202,26 @@ export function createContext(k: Kernel, id: string, dispose: (() => void)[]): P
             k.slots.fail(entry.plugin, e);
             wrap.remove();
           }
+        }
+        // Sandboxed plugins' declarative composer buttons, for this composer's thread.
+        for (const entry of k.slotsIn('composer.button', props.address.connection)) {
+          const wrap = el.ownerDocument.createElement('span');
+          wrap.className = 'kk-composer-accessory';
+          el.append(wrap);
+          const c = mount(PluginButton, {
+            target: wrap,
+            props: {
+              kernel: k,
+              plugin: entry.plugin,
+              button: entry.contribution,
+              variant: 'composer',
+              scope: { connection: props.address.connection, workspace: props.address.workspace, insert: (t: string) => props.insert(t) },
+            },
+          });
+          cleanups.push(() => {
+            void unmount(c);
+            wrap.remove();
+          });
         }
         return () => {
           for (const fn of cleanups) fn();

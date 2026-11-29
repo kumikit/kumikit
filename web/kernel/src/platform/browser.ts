@@ -68,6 +68,10 @@ export function browserPlatform(): Platform {
     pickFile: async () => null,
     pickFolder: async () => null,
     pluginUrl: (id, path) => `/ui-plugins/${encodeURIComponent(id)}/${path.replace(/^\/+/, '')}`,
+    openExternal: async (url) => {
+      // A new tab with no way back to this page (`noopener`, so nothing is returned).
+      window.open(url, '_blank', 'noopener,noreferrer');
+    },
     clientPlugins: {
       async list() {
         const r = await fetch('/ui-plugins/index.json', { cache: 'no-store' });

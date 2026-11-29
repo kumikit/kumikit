@@ -1,8 +1,8 @@
 /** Focus handling for dialogs: focus moves in, Tab stays in, and focus returns to where
  * it was when the dialog closes (06-client, keyboard first). */
-const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+export const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-export function trapFocus(node: HTMLElement): { destroy(): void } {
+export function trapFocus(node: HTMLElement, options?: { restore?: boolean }): { destroy(): void } {
   const before = document.activeElement as HTMLElement | null;
   const first = node.querySelector<HTMLElement>('[data-autofocus]') ?? node.querySelector<HTMLElement>(FOCUSABLE);
   first?.focus();
@@ -23,7 +23,7 @@ export function trapFocus(node: HTMLElement): { destroy(): void } {
   return {
     destroy() {
       node.removeEventListener('keydown', onKey);
-      before?.focus?.();
+      if (options?.restore !== false) before?.focus?.();
     },
   };
 }

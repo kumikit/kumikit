@@ -2,12 +2,26 @@
  * Sandboxed panels (07-ui-plugins, Level 2; ADR 0019): the frame, the bridge and what a
  * panel may call. The SDK side is `@kumikit/ui-sdk/panel`.
  */
-import type { Slot } from '@kumikit/ui-sdk';
+import type { Slot, ViewProps } from '@kumikit/ui-sdk';
 
 import type { Kernel } from '../app.svelte';
+import { isThreadTab } from '../layout/layout';
 
 /** Slots a panel may contribute to. */
 export const PANEL_SLOTS: readonly Slot[] = ['sidebar.section', 'inspector.tab', 'view', 'settings.page'];
+
+/** Declarative buttons a panel plugin may contribute; they open a frame of its panel. */
+export const PANEL_BUTTON_SLOTS: readonly Slot[] = ['composer.button', 'statusbar.button'];
+
+/** What a frame in a popover or dialog is mounted with (a panel button opened it). */
+export interface PanelOverlayProps {
+  /** Closes the popover or dialog. */
+  close(): void;
+  /** The core and workspace it acts for, when fixed (a composer's thread). */
+  scope?: { connection: string; workspace?: string };
+  /** Inserts text at the composer's cursor, for frames opened from a composer button. */
+  insert?(text: string): void;
+}
 
 /** Largest bridge message, and most calls in flight per panel. */
 export const MAX_MESSAGE = 1 << 20;
@@ -76,6 +90,19 @@ export interface PanelPlugin {
   requires: string[];
 }
 
+function overlayProps(slot: string, props: unknown): PanelOverlayProps | undefined {
+  if ((slot !== 'popover' && slot !== 'dialog') || typeof props !== 'object' || props === null) return undefined;
+  const p = props as Partial<PanelOverlayProps>;
+  return typeof p.close === 'function' ? (p as PanelOverlayProps) : undefined;
+}
+
+/** The view props of a panel mounted in a view tab, if these are they. */
+function viewProps(slot: string, props: unknown): ViewProps | undefined {
+  if (slot !== 'view' || typeof props !== 'object' || props === null) return undefined;
+  const p = props as Partial<ViewProps>;
+  return p.view && p.connection ? (p as ViewProps) : undefined;
+}
+
 /**
  * Mounts a panel into `el`: a sandboxed frame of the plugin's entry, and the bridge.
  * Returns the unmount.
@@ -86,11 +113,21 @@ export function mountPanel(
   slot: string,
   contribution: { id: string; title: string },
   el: HTMLElement,
+  props?: unknown,
 ): () => void {
   const tab = k.activeTab;
-  // The panel acts for the active tab at the time of each call (a sidebar or view panel
-  // is not tied to one tab).
+  const view = viewProps(slot, props);
+  const overlay = overlayProps(slot, props);
+  // A panel in a view tab acts for that tab's core and workspace, and one opened from a
+  // composer for that thread's. Elsewhere it acts for the active tab at the time of each
+  // call (a sidebar panel is not tied to one tab).
+  const fixed = view
+    ? { connectionId: view.connection.id, workspace: view.workspace }
+    : overlay?.scope
+      ? { connectionId: overlay.scope.connection, workspace: overlay.scope.workspace }
+      : undefined;
   const here = () => {
+    if (fixed) return fixed;
     const t = k.activeTab;
     return { connectionId: t?.connection ?? k.connection.id, workspace: t?.workspace };
   };
@@ -197,6 +234,46 @@ export function mountPanel(
         k.notify(`${plugin.id}: ${String(p.message).slice(0, 300)}`, tone);
         return {};
       }
+      case 'view.setTitle':
+      case 'view.setStatus':
+      case 'view.setDirty':
+      case 'view.setArgs':
+      case 'view.close': {
+        if (!view) throw { code: 'method_not_found', message: `${r.method}: the panel is not in a view tab` };
+        const h = view.view;
+        if (r.method === 'view.setTitle') h.setTitle(String(p.title ?? ''));
+        else if (r.method === 'view.setStatus') h.setStatus(p.status as 'idle');
+        else if (r.method === 'view.setDirty') h.setDirty(p.dirty === true);
+        else if (r.method === 'view.setArgs') h.setArgs(p.args);
+        else h.close();
+        return {};
+      }
+      case 'ui.openView': {
+        // Only the panel's own views, acting for the panel's core and workspace.
+        const opts: { pane: 'active' | 'split'; reuse?: boolean; connection: string; workspace?: string } = {
+          pane: p.pane === 'split' ? 'split' : 'active',
+          connection: connectionId,
+        };
+        if (p.reuse === true) opts.reuse = true;
+        if (workspace !== undefined) opts.workspace = workspace;
+        try {
+          return { key: k.openPluginView(plugin.id, String(p.id), p.args, opts) };
+        } catch (e) {
+          throw { code: 'not_found', message: e instanceof Error ? e.message : String(e) };
+        }
+      }
+      case 'ui.openExternal':
+        return { opened: await k.openExternal(plugin.id, String(p.url ?? '')) };
+      case 'ui.close': {
+        if (!overlay) throw { code: 'method_not_found', message: 'ui.close: the panel is not in a popover or dialog' };
+        overlay.close();
+        return {};
+      }
+      case 'composer.insert': {
+        if (!overlay?.insert) throw { code: 'method_not_found', message: 'composer.insert: the panel was not opened from a composer' };
+        overlay.insert(String(p.text ?? '').slice(0, 100_000));
+        return {};
+      }
       case 'commands.run': {
         const id = String(p.id);
         if (!id.startsWith(`${plugin.id}.`)) throw { code: 'permission_denied', message: 'panels run only their own commands' };
@@ -252,7 +329,13 @@ export function mountPanel(
       hello: {
         slot,
         contribution: contribution.id,
-        address: tab ? { connection: tab.connection, workspace: tab.workspace, thread: tab.thread } : { connection: here().connectionId },
+        address: fixed
+          ? { connection: fixed.connectionId, ...(fixed.workspace !== undefined ? { workspace: fixed.workspace } : {}) }
+          : tab
+            ? { connection: tab.connection, workspace: tab.workspace, ...(isThreadTab(tab) && tab.thread ? { thread: tab.thread } : {}) }
+            : { connection: here().connectionId },
+        ...(view ? { view: { key: view.view.key, ...(view.args !== undefined ? { args: view.args } : {}) } } : {}),
+        ...(overlay?.insert ? { composer: true } : {}),
         theme: { tokens: { ...k.theme.tokens }, appearance: k.theme.appearance },
       },
     });

@@ -7,6 +7,7 @@
   import {
     isComposing,
     type Connection,
+    type OverlayHandle,
     type PermissionMode,
     type PluginContext,
     type RendererProps,
@@ -14,7 +15,7 @@
     type ThreadSwitchView,
     type ThreadView,
   } from '@kumikit/ui-sdk';
-  import { tick, untrack } from 'svelte';
+  import { mount, tick, unmount, untrack } from 'svelte';
   import {
     attachmentImageUrl,
     filesFromClipboard,
@@ -75,6 +76,8 @@
   let handoffMode = $state<HandoffMode>('transcript');
   let switching = $state(false);
   let showLater = $state(false);
+  /** The Schedule popover, hosted by the UI kernel (`ctx.ui.popover`). */
+  let laterPopover: OverlayHandle | undefined;
   let laterButton: HTMLButtonElement | undefined = $state();
   let nowMs = $state(Date.now());
   let slashIndex = $state(0);
@@ -587,16 +590,43 @@
     void run('thread.defer', args);
   }
 
+  /** Closes the Schedule popover; the UI kernel gives focus back to the clock button. */
   function closeLater() {
-    showLater = false;
-    laterButton?.focus();
+    laterPopover?.close();
   }
 
-  function onLaterPointer(e: PointerEvent) {
-    if (!showLater) return;
-    const wrap = laterButton?.parentElement;
-    const node = e.target instanceof Node ? e.target : null;
-    if (wrap && (!node || !wrap.contains(node))) showLater = false;
+  /** Opens the Schedule popover above the clock button, or closes it. The UI kernel hosts
+   * it: focus, Escape, outside clicks and motion are its own. */
+  function toggleLater() {
+    if (laterPopover) {
+      closeLater();
+      return;
+    }
+    if (!laterButton || !ctx.ui.popover) return;
+    const draft = text;
+    const attachmentCount = attachments.length;
+    const canRepeat = canRepeatSchedule;
+    const handle = ctx.ui.popover(
+      laterButton,
+      {
+        mount(el, { close }) {
+          const c = mount(SchedulePopover, {
+            target: el,
+            props: { draft, attachmentCount, canRepeat, onschedule: scheduleLater, onclose: close },
+          });
+          return () => void unmount(c);
+        },
+      },
+      { label: 'Schedule a message' },
+    );
+    laterPopover = handle;
+    showLater = true;
+    void handle.closed.then(() => {
+      if (laterPopover === handle) {
+        laterPopover = undefined;
+        showLater = false;
+      }
+    });
   }
 
   function assistantText(turn: import('@kumikit/ui-sdk').TurnView): string {
@@ -943,7 +973,6 @@
   const outcomeText: Record<string, string> = { done: '', cancelled: 'Cancelled', failed: 'Failed' };
 </script>
 
-<svelte:window onpointerdown={onLaterPointer} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="kk-chat" onkeydown={onPaneKey}>
@@ -1571,22 +1600,13 @@
               aria-haspopup="dialog"
               aria-expanded={showLater}
               title="Schedule a message: later, or on repeat (or use /later)"
-              onclick={() => (showLater = !showLater)}
+              onclick={toggleLater}
             >
               <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="8" cy="8" r="5.5" />
                 <polyline points="8 4.8 8 8 10.4 9.4" />
               </svg>
             </button>
-            {#if showLater}
-              <SchedulePopover
-                draft={text}
-                attachmentCount={attachments.length}
-                canRepeat={canRepeatSchedule}
-                onschedule={scheduleLater}
-                onclose={closeLater}
-              />
-            {/if}
           </span>
           {#if busy}
             <!-- While a turn runs, Stop takes Send's place; Enter still queues the draft. -->

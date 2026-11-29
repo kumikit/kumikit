@@ -53,4 +53,37 @@ ctx.theme.onChange(() => {
 });
 await ctx.storage.set('seen', 'yes');
 results.storage = await ctx.storage.get('seen');
+// In a view tab: count the loads in the saved args (they survive a reload), and name the
+// tab after the instance.
+if (ctx.view) {
+  const loads = Number((ctx.view.args as { loads?: number } | undefined)?.loads ?? 0) + 1;
+  await ctx.view.setArgs({ loads });
+  await ctx.view.setTitle(`Probe ${ctx.view.key} #${loads}`);
+  await ctx.view.setStatus('running');
+  results.view = { key: ctx.view.key, loads, address: ctx.address };
+}
+// In a popover or dialog a panel button opened: report where, and offer to insert into
+// the composer (from a composer button) and to close.
+if (ctx.slot === 'popover' || ctx.slot === 'dialog') {
+  results.opened = { contribution: ctx.contribution, address: ctx.address, composer: Boolean(ctx.composer) };
+  if (ctx.composer) {
+    const insert = document.createElement('button');
+    insert.textContent = 'Insert hello';
+    insert.addEventListener('click', () => void ctx.composer!.insert('hello from the panel').then(() => ctx.ui.close()));
+    document.body.append(insert);
+  }
+  const link = document.createElement('button');
+  link.textContent = 'Open link';
+  link.addEventListener('click', () => {
+    void ctx.ui.openExternal('https://example.com/pull/42').then((ok) => {
+      results.external = [...((results.external as boolean[] | undefined) ?? []), ok];
+      show();
+    });
+  });
+  document.body.append(link);
+  const close = document.createElement('button');
+  close.textContent = 'Done';
+  close.addEventListener('click', () => void ctx.ui.close());
+  document.body.append(close);
+}
 show();

@@ -2,11 +2,14 @@
      (top-bottom) resizable splits with draggable dividers and keyboard resizing. -->
 <script lang="ts">
   import type { Kernel } from '../app.svelte';
-  import { RATIO_MAX, RATIO_MIN, type LayoutNode } from '../layout/layout';
+  import { SvelteSet } from 'svelte/reactivity';
+
+  import { RATIO_MAX, RATIO_MIN, clampTabIndex, isViewTab, tabKey, type LayoutNode } from '../layout/layout';
   import ContextMenu, { type ContextMenuItem } from './ContextMenu.svelte';
   import SplitHost from './SplitHost.svelte';
   import TabBar from './TabBar.svelte';
   import ThreadPane from './ThreadPane.svelte';
+  import ViewPane from './ViewPane.svelte';
 
   let { kernel, node }: { kernel: Kernel; node: LayoutNode } = $props();
 
@@ -14,9 +17,21 @@
   let dragging = $state(false);
   let paneMenu = $state<{ x: number; y: number; paneId: string } | undefined>();
 
+  // A view tab mounts the first time it is shown and stays mounted while another tab of
+  // the pane is in front, so a terminal or a page does not reload on every tab switch.
+  // Restored tabs that are never shown never mount (lazy by default).
+  const shown = new SvelteSet<string>();
+  const leafTabs = $derived(node.kind === 'leaf' ? node.tabs : []);
+  const activeTab = $derived(node.kind === 'leaf' ? node.tabs[clampTabIndex(node.tabs, node.activeTab)] : undefined);
+  const activeViewKey = $derived(isViewTab(activeTab) ? activeTab.key : undefined);
+  $effect(() => {
+    if (activeViewKey !== undefined) shown.add(activeViewKey);
+  });
+
   function onPaneContextMenu(e: MouseEvent, paneId: string) {
     const el = e.target as HTMLElement | null;
-    if (el?.closest('input, textarea, [contenteditable="true"]')) return;
+    // Views own their context menu (a terminal, a page).
+    if (el?.closest('input, textarea, [contenteditable="true"], .view-slot')) return;
     e.preventDefault();
     kernel.focusPane(paneId);
     paneMenu = { x: e.clientX, y: e.clientY, paneId };
@@ -142,7 +157,16 @@
     <TabBar {kernel} pane={node} />
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="leaf-body" oncontextmenu={(e) => onPaneContextMenu(e, node.id)}>
-      <ThreadPane {kernel} pane={node} />
+      {#if activeViewKey === undefined}
+        <ThreadPane {kernel} pane={node} />
+      {/if}
+      {#each leafTabs as tab (tabKey(tab))}
+        {#if isViewTab(tab) && (shown.has(tab.key) || tab.key === activeViewKey)}
+          <div class="view-slot" hidden={tab.key !== activeViewKey}>
+            <ViewPane {kernel} {tab} />
+          </div>
+        {/if}
+      {/each}
     </div>
   </div>
 {/if}
@@ -230,5 +254,14 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+  }
+  .view-slot {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
+  .view-slot[hidden] {
+    display: none;
   }
 </style>

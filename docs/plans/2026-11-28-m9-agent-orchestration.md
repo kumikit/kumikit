@@ -4,7 +4,7 @@
   agents that start threads with a chosen model and settings
   ([ADR 0034](../decisions/0034-agents-start-threads.md),
   [roadmap M9](../spec/12-roadmap.md#m9--agent-orchestration)).
-- **Status:** active (open milestone: features are added as they come)
+- **Status:** done (closed 2026-11-29; the next features go to [M10](2026-11-29-m10-plugin-surfaces.md))
 
 ## Steps
 
@@ -305,6 +305,15 @@ Tracked in its own plan: [spawned threads tree, default inter-thread tools, and 
   `kumikit.provider-antigravity` 0.2.0 in the registry.
 - `v0.1.0-m9.2`: Features 3, 4 and 5; `kumikit.threads` yanked from the registry (it is
   bundled); `kumikit.provider-claude` 0.2.1 with the thinking-box stream fix.
+- `v0.1.0-m9.3`: Feature 6 (protocol 0.14).
+- On `main` but not in a release yet: the streaming performance and schedule review
+  fixes (PR #28) and Feature 7 (PR #29). They ship in the next release.
+
+### Exit
+
+- [x] Features 1–7 are merged to `main`, each with its tests, and CI passed on every
+  merge (Linux, macOS and Windows: Rust, browser and desktop end-to-end, footprint).
+- [x] The spec, the ADRs (0034–0038) and the roadmap match the shipped behavior.
 
 ## Notes
 
@@ -324,7 +333,9 @@ Tracked in its own plan: [spawned threads tree, default inter-thread tools, and 
 - `origin` is used for checks (same workspace, mode bound) and as the `parent` of the
   started thread: started threads are side threads of the calling thread
   ([ADR 0036](../decisions/0036-tool-started-threads-are-side-threads.md), Feature 3).
-- `kumikit.threads` 0.2.0 widens its grant (`threads.create`), so a bundled upgrade waits,
-  disabled, for the user to grant it again.
+- `kumikit.threads` 0.2.0 widened its grant (`threads.create`), so a bundled upgrade
+  waited, disabled, for the user to grant it again. From 0.3.0 (Feature 7) internal-only
+  bundled plugins are enabled on upgrade unless the user disabled them
+  ([ADR 0038](../decisions/0038-spawned-threads-ux-and-defaults.md)).
 - Through `command.run`, a plugin's `invalid-argument` reaches clients as
   `invalid_params`.

@@ -181,16 +181,111 @@ export interface ThreadProps {
   connection: Connection;
 }
 
+/** The places a contribution may be moved between with **Move to…** (since 0.1.9). */
+export type Placement = 'sidebar.section' | 'inspector.tab' | 'view';
+
+/** Every `Placement`, in menu order. */
+export const PLACEMENTS: readonly Placement[] = ['sidebar.section', 'inspector.tab', 'view'];
+
+/** The core and workspace a contribution acts for, with or without an open thread
+ * (since 0.1.9). `workspace` is absent when the active tab has none. */
+export interface WorkspaceProps {
+  connection: Connection;
+  workspace?: string;
+  /** Where the contribution is mounted now. A contribution with `placements` gets the
+   * props of that place: `view` and `args` only in a view tab, `address` only in the
+   * inspector. */
+  placement?: Placement;
+}
+
+/** What a contribution to a placeable slot may add: the places it may go. Its `slot` is
+ * the default and must be among them (since 0.1.9). */
+export interface Placeable {
+  placements?: readonly Placement[];
+}
+
+/** Props of an `inspector.tab` mount: the active tab's workspace, and its thread if one is
+ * open. */
+export interface InspectorProps extends WorkspaceProps {
+  address?: ThreadAddress;
+}
+
 /** Props of a `composer.accessory` mount. */
 export interface ComposerProps extends ThreadProps {
   /** Inserts text at the composer's cursor. */
   insert(text: string): void;
 }
 
+/** A view tab's status light, like a thread's (since 0.1.9). */
+export type ViewStatus = 'idle' | 'running' | 'attention';
+
+/** What a mounted view may change about its own tab (since 0.1.9). */
+export interface ViewHandle {
+  /** The instance's key; stable for as long as the tab is open, across restarts. */
+  readonly key: string;
+  /** The tab's title. Saved, so a restored tab shows it before the view mounts. */
+  setTitle(title: string): void;
+  /** The tab's status light. */
+  setStatus(status: ViewStatus): void;
+  /** While dirty, closing the tab asks the user first. */
+  setDirty(dirty: boolean): void;
+  /** Replaces the saved `args` the view is restored from (JSON only). Does not remount. */
+  setArgs(args: unknown): void;
+  /** Closes the tab, without asking even when dirty. */
+  close(): void;
+}
+
+/** Props of what a popover or dialog mounts (since 0.1.9). */
+export interface OverlayProps {
+  /** Closes the popover or dialog; focus goes back where it was. */
+  close(): void;
+}
+
+/** An open popover or dialog (since 0.1.9). */
+export interface OverlayHandle {
+  close(): void;
+  /** Settles once it is closed, by `close`, Escape, an outside click or the UI kernel. */
+  readonly closed: Promise<void>;
+}
+
+/** Options of `ctx.ui.popover` (since 0.1.9). */
+export interface PopoverOptions {
+  /** The popover's accessible name, for example "Schedule a message". */
+  label: string;
+  /** Above the anchor (the default) or below; it flips when there is no room. */
+  placement?: 'above' | 'below';
+}
+
+/** Options of `ctx.ui.dialog` (since 0.1.9). */
+export interface DialogOptions {
+  /** Shown in the dialog's header, and its accessible name. */
+  title: string;
+  /** About 400, 600 or 900 pixels wide; `medium` by default. */
+  size?: 'small' | 'medium' | 'large';
+}
+
+/** Where `ctx.ui.openView` opens a view (since 0.1.9). */
+export interface OpenViewOptions {
+  /** The active pane (the default), or a new split to its right. */
+  pane?: 'active' | 'split';
+  /** Focus an open instance of the view with the same `args` instead of opening another. */
+  reuse?: boolean;
+}
+
+/** Props of a `view` mount. `connection` and `workspace` are the ones the view was opened
+ * for; they do not follow the active tab (since 0.1.9; 0.1.8 gave only `args`). */
+export interface ViewProps extends WorkspaceProps {
+  args?: unknown;
+  view: ViewHandle;
+}
+
 /** What each slot accepts. */
 export interface SlotContributions {
-  'sidebar.section': { id: string; title: string } & Mountable<{ connection: Connection }>;
-  'inspector.tab': { id: string; title: string } & Mountable<Partial<ThreadProps>>;
+  /** Props follow the active tab's core and workspace (the workspace since 0.1.9). */
+  'sidebar.section': { id: string; title: string } & Placeable & Mountable<WorkspaceProps>;
+  /** Props follow the active tab's core, workspace and thread (`InspectorProps` since
+   * 0.1.9; before, `address` and `connection` only). */
+  'inspector.tab': { id: string; title: string } & Placeable & Mountable<InspectorProps>;
   'statusbar.item': { id: string } & Mountable<Record<string, never>>;
   'composer.accessory': { id: string } & Mountable<ComposerProps>;
   'thread.header': { id: string } & Mountable<ThreadProps>;
@@ -200,8 +295,37 @@ export interface SlotContributions {
   'settings.page': { id: string; title: string; order?: number } & Mountable<
     Record<string, never>
   >;
-  view: { id: string; title: string } & Mountable<{ args?: unknown }>;
+  /** `palette: false` leaves the view out of the palette's "Open …" entries, for a view
+   * that needs `args` to be useful (since 0.1.9). */
+  view: { id: string; title: string; palette?: boolean } & Placeable & Mountable<ViewProps>;
+  /** Declared in a sandboxed panel plugin's manifest only (since 0.1.9). */
+  'composer.button': PanelButton;
+  /** Declared in a sandboxed panel plugin's manifest only (since 0.1.9). */
+  'statusbar.button': PanelButton;
   command: CommandSpec;
+}
+
+/** What a panel button opens: a new frame of the plugin's panel document in a popover
+ * next to the button or in a dialog (its `hello.slot` is `popover` or `dialog`, and
+ * `contribution` the button's id), or one of the plugin's views as a tab (since 0.1.9). */
+export type PanelButtonOpens =
+  | { in: 'popover' }
+  | { in: 'dialog'; size?: 'small' | 'medium' | 'large' }
+  | { in: 'tab'; view: string };
+
+/** A declarative `composer.button` or `statusbar.button` of a sandboxed panel plugin
+ * (since 0.1.9). */
+export interface PanelButton {
+  id: string;
+  /** The button's accessible name, and the popover's or dialog's title. */
+  title: string;
+  /** An SVG in the plugin's package, drawn in the text color. */
+  icon?: string;
+  /** Text next to the icon (status bar buttons). */
+  text?: string;
+  /** Shown on hover; the title when absent. */
+  tooltip?: string;
+  opens: PanelButtonOpens;
 }
 
 /** A palette command. */
@@ -361,6 +485,22 @@ export interface PluginContext {
      * Resolves with the choice when the picker closes, or `undefined` if nothing changed
      * (since 0.1.6). */
     pickModel?(anchor: HTMLElement, request: ModelPickRequest): Promise<ModelPick | undefined>;
+    /** Opens one of this plugin's views as a tab, acting for the active tab's core and
+     * workspace, and returns the instance's key. Throws if the plugin registered no view
+     * with that id (since 0.1.9). */
+    openView?(id: string, args?: unknown, options?: OpenViewOptions): string;
+    /** Shows `content` in a popover next to `anchor`, hosted by the UI kernel: focus moves
+     * in and back to the anchor, Escape and a click outside close it, and opening another
+     * popover closes this one (since 0.1.9). */
+    popover?(anchor: HTMLElement, content: Mountable<OverlayProps>, options: PopoverOptions): OverlayHandle;
+    /** Shows `content` in a modal dialog with a title and a close button, hosted by the UI
+     * kernel: focus stays in it and goes back when it closes; Escape and a click on the
+     * backdrop close it (since 0.1.9). */
+    dialog?(content: Mountable<OverlayProps>, options: DialogOptions): OverlayHandle;
+    /** Opens an `https` link (or `http` on `localhost`) outside the app: the system browser
+     * in the desktop app, a new tab in the browser client. The first link to each host
+     * shows the whole URL and asks. Resolves with whether it was opened (since 0.1.9). */
+    openExternal?(url: string): Promise<boolean>;
   };
 }
 

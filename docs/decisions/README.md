@@ -62,3 +62,7 @@ Small, local choices do not need one; a clear commit message is enough.
 | [0036](0036-tool-started-threads-are-side-threads.md) | Tool-started threads are side threads | Accepted |
 | [0037](0037-themes-as-resource-files.md) | Themes as plain JSON resource files | Accepted |
 | [0038](0038-spawned-threads-ux-and-defaults.md) | Spawned threads tree, default inter-thread tools, and inherited permission mode | Accepted |
+| [0039](0039-plugin-placements-and-view-tabs.md) | Plugin placements, view tabs, popovers and dialogs | Proposed |
+| [0040](0040-core-capabilities-for-ui-facing-plugins.md) | Core capabilities for UI-facing plugins: topics, files and confirmations | Proposed |
+| [0041](0041-kernel-owned-pty-sessions.md) | Kernel-owned PTY sessions for terminals | Proposed |
+| [0042](0042-native-browser-webview-and-local-port-proxy.md) | Native browser webviews in the shell and a local port proxy in the core | Proposed |

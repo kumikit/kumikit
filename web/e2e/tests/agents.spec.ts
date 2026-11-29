@@ -22,8 +22,11 @@ test('an agent is installed, configured and removed in Settings → Agents', asy
   const installed = await openAgents(page);
 
   // Bundled inter-thread communication is enabled by default across all repos and can be toggled globally.
+  // Bundled plugins seed and compile in the background after `ready` in file-name order, so
+  // debug cores on slower runners can take more than the default 15 s to compile both WASM
+  // components before the toggle appears.
   const interthread = page.locator('section[aria-labelledby="kk-agents-interthread"] input[type="checkbox"]');
-  await expect(interthread).toBeChecked();
+  await expect(interthread).toBeChecked({ timeout: 45_000 });
   await interthread.uncheck();
   await expect(interthread).not.toBeChecked();
   await page.reload();

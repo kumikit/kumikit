@@ -87,7 +87,52 @@
         "slots": {
           "type": "array",
           "items": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+              "slot": { "type": "string" },
+              "id": { "type": "string" },
+              "title": { "type": "string" },
+              "placements": {
+                "description": "Other places the user may move it to with Move to… (UI SDK 0.1.9); its slot is the default.",
+                "type": "array",
+                "items": { "enum": ["sidebar.section", "inspector.tab", "view"] },
+                "uniqueItems": true
+              },
+              "palette": {
+                "description": "For a view: false leaves it out of the palette's Open entries (UI SDK 0.1.9).",
+                "type": "boolean"
+              },
+              "icon": {
+                "description": "For a composer.button or statusbar.button: an SVG in the package, drawn in the text color (UI SDK 0.1.9).",
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_][A-Za-z0-9._/-]*\\.svg$"
+              },
+              "text": { "type": "string", "maxLength": 40 },
+              "tooltip": { "type": "string", "maxLength": 200 },
+              "opens": {
+                "description": "For a composer.button or statusbar.button: a frame of the panel in a popover or dialog, or one of the plugin's views as a tab (UI SDK 0.1.9).",
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": { "in": { "const": "popover" } },
+                    "required": ["in"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": { "in": { "const": "dialog" }, "size": { "enum": ["small", "medium", "large"] } },
+                    "required": ["in"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": { "in": { "const": "tab" }, "view": { "type": "string" } },
+                    "required": ["in", "view"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
           }
         },
         "commands": {

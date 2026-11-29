@@ -15,27 +15,43 @@ that core's code in your webview ([ADR 0007](../decisions/0007-core-plugins-decl
 
 | Slot | Content |
 |---|---|
-| `sidebar.section` | A section in the sidebar |
-| `inspector.tab` | A tab in the right-hand inspector |
+| `sidebar.section` | A section in the sidebar; props: the active tab's core and workspace |
+| `inspector.tab` | A tab in the right-hand inspector; props: the active tab's core and workspace, and its thread if one is open |
 | `statusbar.item` | A status bar item |
 | `composer.accessory` | A control next to the message composer |
 | `thread.header` | Controls in a thread's header |
 | `thread.view` | The main view of a thread; the UI kernel mounts the first enabled one |
 | `transcript.renderer` | A renderer for an event kind, including `plugin.event` kinds |
 | `settings.page` | A page in Settings |
-| `view` | A full view opened from a command or tab |
+| `view` | A view opened as a tab in any pane, several times, each with its own `args` ([06](06-client.md#view-tabs)) |
+| `composer.button` | A sandboxed panel plugin's declarative button in the message composer (since 0.1.9) |
+| `statusbar.button` | A sandboxed panel plugin's declarative status bar button (since 0.1.9) |
 | `command` | A palette command |
 
 Slots are versioned with the UI SDK. Adding a slot is a minor change.
 
+**Placements.** A contribution to `sidebar.section`, `inspector.tab` or `view` may list
+the places it can go: `placements` in `ctx.slots.register` or on a panel's manifest slot
+entry (`{ slot = "inspector.tab", id = "files", title = "Files", placements =
+["inspector.tab", "view"] }`). Its `slot` is the default and must be in the list. The UI
+kernel then offers **Move to the left sidebar**, **Move to the right sidebar** and **Move
+to a main tab** in the contribution's menu (a sidebar section's `⋯` button, a right
+sidebar tab's or a view tab's right-click menu), and saves the choice per client.
+Moving closes the contribution where it was (all its view tabs when it leaves the main
+area) and shows it in the new place. A contribution is mounted with the props of the place
+it is in, whose `placement` says which (since 0.1.9).
+
 ## Versions
 
-The UI SDK is at **0.1.8** (0.1.0 plus sandboxed panels in 0.1.1, `CommandResult`
+The UI SDK is at **0.1.9** (0.1.0 plus sandboxed panels in 0.1.1, `CommandResult`
 and `x-secret` secret names in 0.1.2, the thread queue in `ThreadView` in 0.1.3,
 steering transcript items plus `ThreadView.notSteered` in 0.1.4, per-turn attribution,
 `ThreadView.switches` plus `handoff` transcript items in 0.1.5, `ctx.ui.pickModel`
-in 0.1.6, theme preview/import/remove helpers in 0.1.7, and `Connection.protocol`,
-`Mountable.update` plus `ctx.ui.updateItem` in 0.1.8) and freezes at 1.0 after M5,
+in 0.1.6, theme preview/import/remove helpers in 0.1.7, `Connection.protocol`,
+`Mountable.update` plus `ctx.ui.updateItem` in 0.1.8, and view tabs with `ctx.ui.openView`,
+workspace context without a thread, `ctx.ui.popover` and `ctx.ui.dialog`, `placements`
+with Move to…, declarative `composer.button`/`statusbar.button` for panels, and
+`ctx.ui.openExternal` in 0.1.9) and freezes at 1.0 after M5,
 before the official registry opens to third parties
 ([ADR 0014](../decisions/0014-ui-sdk-versioning.md),
 [ADR 0020](../decisions/0020-interface-freeze-after-m5.md)). A UI plugin's `api` is a
@@ -43,7 +59,8 @@ range over the UI SDK version (`api = "^0.1"`), separate from the kernel plugin 
 core plugins. The slot list and the token set of each published SDK version are files in
 `web/sdk/api/<version>/` (`slots.json`, `tokens.json`); `web/sdk/api/PUBLISHED` records
 their hashes, and a test fails if a published version changes. A version that changes neither list
-(0.1.1 through 0.1.8) adds no directory; its lists are those of 0.1.0.
+(0.1.1 through 0.1.8) adds no directory; its lists are those of 0.1.0. Version 0.1.9 adds
+`composer.button` and `statusbar.button` in `web/sdk/api/0.1.9/`.
 
 ## Manifest
 
@@ -117,8 +134,26 @@ slots = [{ slot = "inspector.tab", id = "git-graph", title = "Graph" }]
 Decided in [ADR 0019](../decisions/0019-sandboxed-panels.md).
 
 - **Slots.** A panel contributes through `[contributes] slots` to `sidebar.section`,
-  `inspector.tab`, `view` or `settings.page`; other slots are refused for `iframe`
-  plugins. Its document is loaded only when its slot is shown.
+  `inspector.tab`, `view` or `settings.page`, and declares `composer.button` and
+  `statusbar.button` buttons; other slots are refused for `iframe` plugins. Its document
+  is loaded only when its slot is shown.
+- **Buttons.** A button entry has `id`, `title` (its accessible name and the title of what
+  it opens), an optional `icon` (an `.svg` in the package, drawn in the text color as a
+  mask), `text` (next to the icon, up to 40 characters), `tooltip`, and `opens`:
+  `{ in = "popover" }` (next to the button), `{ in = "dialog", size = "small" }` (or
+  `medium`, `large`) or `{ in = "tab", view = "<view id>" }` (opens or focuses one of the
+  plugin's views). A popover or dialog holds a new frame of the panel document with its
+  own bridge; its `hello.slot` is `popover` or `dialog`, `contribution` the button's id,
+  and `ui.close()` closes it. A frame opened from a composer button acts for that
+  composer's thread and has `composer.insert(text)`. Pressing the button again closes
+  what it opened.
+
+  ```toml
+  slots = [
+    { slot = "statusbar.button", id = "prs", title = "Pull requests", icon = "pr.svg", text = "PRs", opens = { in = "dialog", size = "large" } },
+    { slot = "composer.button", id = "snippets", title = "Snippets", icon = "snip.svg", opens = { in = "popover" } },
+  ]
+  ```
 - **Frame.** `<iframe sandbox="allow-scripts">` loading `[ui] entry` from the plugin's own
   URL (`kumikit-plugin://<id>/`, `http://kumikit-plugin.localhost/<id>/` on WebView2,
   `/ui-plugins/<id>/` in the browser client), with no referrer. Without
@@ -145,8 +180,12 @@ Decided in [ADR 0019](../decisions/0019-sandboxed-panels.md).
   `connection.subscribe`, `threads.watch`, `theme` (tokens, appearance, `onChange`; the SDK
   applies the tokens to the panel's document as `--kk-*` properties and the UI kernel
   pushes changes live), `storage` (async `get`, `set`, `delete`), `notify`, and
-  `commands.run` for the plugin's own commands.
-- **What a panel may call.** Only its tab's connection, and only:
+  `commands.run` for the plugin's own commands, `ui.openView` for its own views, and, in
+  a popover or dialog, `ui.close` (and `composer.insert` from a composer button). In a view tab it also has `view`: the
+  instance's `key` and `args`, and `setTitle`, `setStatus`, `setDirty`, `setArgs` and
+  `close` (since 0.1.9).
+- **What a panel may call.** Only its tab's connection (for a panel in a view tab, the
+  core and workspace the view was opened for), and only:
   - read-only kernel methods: `workspace.list`, `thread.list`, `thread.get`,
     `provider.list`, `provider.models`, `plugin.list`, and subscriptions to `thread:` and
     `workspace:` topics, with thread and workspace reads limited to the tab's workspace;
@@ -214,3 +253,42 @@ export default {
 - `ctx.ui.pickModel(anchor, request)` — opens the UI kernel's model picker next to
   `anchor` (search, recent models, providers with icons, models and per-model settings)
   and resolves with `{ provider, model, options }` or `undefined` if dismissed (since 0.1.6)
+- `ctx.ui.openView(id, args?, { pane?, reuse? })` — opens one of the plugin's own views
+  as a tab for the active tab's core and workspace, in the active pane or (`pane:
+  'split'`) a new split on its right, and returns the instance's key; `reuse` focuses an
+  open instance with the same `args` instead. A panel has the same call on its bridge
+  (`ui.openView`), acting for the panel's core and workspace. Every view is also offered
+  in the palette as "Open <title>" unless it is registered with `palette: false` (in a
+  panel's manifest, `palette = false` on the slot entry), and the kernel command
+  `view.open { view: "<plugin>/<id>", args?, pane?, reuse? }` opens any registered view
+  (since 0.1.9)
+- `ctx.ui.popover(anchor, content, { label, placement? })` and `ctx.ui.dialog(content, {
+  title, size? })` — the UI kernel's popover next to `anchor` (above it unless there is
+  no room, or `placement: 'below'`) and modal dialog (`small`, `medium` or `large`, with a
+  title and a close button). The UI kernel draws the surface with the theme, moves focus
+  to the content's first control (or the one marked `data-autofocus`) and back to the
+  anchor (or what had focus) when it closes, keeps Tab inside a dialog, and closes on
+  Escape (not during IME composition) and on a click outside a popover or on a dialog's
+  backdrop. Opening a popover closes the one open before; dialogs may stack. The content
+  gets `{ close }`; both return `{ close, closed }`. Their fade uses the motion tokens, so
+  it is instant with reduced motion. A plugin's popovers and dialogs close when it is
+  disabled; content that throws counts as a failure of the plugin (since 0.1.9)
+- `ctx.ui.openExternal(url)` — opens a link outside the app and resolves with whether it
+  did. Only `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`, and never with a
+  user name or password in the URL; anything else is refused without asking. The first
+  link a plugin opens to a host shows the whole URL and asks; after **Open**, links from
+  that plugin to that host open without asking (saved per client, `externalHosts`). In
+  the desktop app the link opens in the system browser through the shell (`open_external`,
+  [06](06-client.md#shell-rust-kumikit-shell)), which checks the URL again; in the browser
+  client it opens in a new tab with no opener. A panel has the same call
+  on its bridge (`ui.openExternal`), since its frame cannot open popups (since 0.1.9)
+- `sidebar.section` mounts get `WorkspaceProps` (`connection`, and `workspace` when the
+  active tab has one, with or without an open thread); `inspector.tab` mounts get
+  `InspectorProps`, the same plus `address` when a thread is open. They are mounted again
+  when the active core or workspace changes (an inspector tab also when the thread does),
+  and not otherwise (since 0.1.9; before, sections got only `connection` and inspector
+  tabs `address` and `connection`)
+- `view` mounts get `ViewProps`: `args`, `connection` and `workspace` (the core and
+  workspace the view was opened for) and `view`, a `ViewHandle` with `key`, `setTitle`,
+  `setStatus('idle' | 'running' | 'attention')`, `setDirty`, `setArgs` and `close`
+  ([06](06-client.md#view-tabs); since 0.1.9)

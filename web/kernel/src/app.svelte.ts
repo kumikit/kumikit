@@ -4,7 +4,19 @@
  * nothing here names a plugin.
  */
 import type { Attachment, PermissionMode, Thread } from '@kumikit/protocol';
-import type { Connection, Slot, ThreadAddress } from '@kumikit/ui-sdk';
+import { PLACEMENTS } from '@kumikit/ui-sdk';
+import { untrack } from 'svelte';
+import type {
+  Connection,
+  InspectorProps,
+  Placement,
+  Slot,
+  ThreadAddress,
+  ViewHandle,
+  ViewProps,
+  ViewStatus,
+  WorkspaceProps,
+} from '@kumikit/ui-sdk';
 
 import { CommandRegistry, type WhenContext } from './commands/registry.svelte';
 import { CoreCommands, type CoreView } from './commands/core.svelte';
@@ -24,9 +36,15 @@ import {
   countLeaves,
   findLeaf,
   firstLeaf,
+  isThreadTab,
+  isViewTab,
   layoutCss,
+  nextViewKey,
+  updateViewTab,
+  viewTabs,
   setSplitRatio,
   splitLeaf,
+  tabKey,
   updateLeaf,
   type LayoutLeaf,
   type LayoutNode,
@@ -36,9 +54,9 @@ import {
 import type { PickedAttachment, Platform, ProfileInfo, WindowChrome } from './platform/index';
 import { meetsRequirements } from './plugins/requires';
 import type { Command } from './commands/registry.svelte';
-import type { Entry } from './slots/registry.svelte';
+import { entryKey, placementsOf, type Entry } from './slots/registry.svelte';
 import { RpcError } from './rpc/client';
-import { SettingsStore, type TabSpec } from './settings/settings.svelte';
+import { SettingsStore, type Storage as SettingsStorage, type TabSpec, type ThreadTab, type ViewTab } from './settings/settings.svelte';
 import { SlotRegistry } from './slots/registry.svelte';
 import { ThemeEngine, variantKey, type ThemeVariant } from './theme/engine.svelte';
 import { parseThemeFile, parseThemeObject } from './theme/file';
@@ -60,7 +78,6 @@ export type MainView =
   | { kind: 'settings'; page?: string }
   | { kind: 'plugins'; starter?: boolean }
   | { kind: 'cores' }
-  | { kind: 'view'; id: string; args?: unknown }
   | { kind: 'core-view'; view: CoreView };
 
 /** A dialog the kernel shows over everything. */
@@ -72,11 +89,23 @@ export type Dialog =
       kind: 'confirm';
       title: string;
       message: string;
+      /** Shown in full under the message, for example a link's whole URL. */
+      detail?: string;
       confirmLabel: string;
       tone?: 'danger' | 'primary';
       onConfirm: () => Promise<void> | void;
+      onCancel?: () => void;
     }
   | undefined;
+
+/** Where `openView` puts a view: the active pane, a new split of it, or a pane by id. */
+export type ViewPane = 'active' | 'split' | { pane: string };
+
+/** What a view tab's instance shows while mounted; not saved. */
+export interface ViewState {
+  status?: ViewStatus;
+  dirty?: boolean;
+}
 
 /** The home profile before the shell lists profiles. */
 function homeProfile(platform: Platform): Omit<ProfileInfo, 'name'> {
@@ -85,12 +114,40 @@ function homeProfile(platform: Platform): Omit<ProfileInfo, 'name'> {
 
 export interface KernelOptions {
   platform: Platform;
-  storage?: Storage;
+  storage?: SettingsStorage;
   document?: Document;
   systemDark?: () => boolean;
   mac?: boolean;
   /** Every connection's timers (tests control backoff with them). */
   timers?: Timers;
+}
+
+/** A link a plugin may open outside the app, or `undefined`: `https`, or `http` on a
+ * loopback host, with no credentials. */
+export function externalUrl(raw: unknown): URL | undefined {
+  if (typeof raw !== 'string' || raw.length > 8192) return undefined;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  if (u.username || u.password) return undefined;
+  if (u.protocol === 'https:') return u.hostname ? u : undefined;
+  if (u.protocol === 'http:') return ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname) ? u : undefined;
+  return undefined;
+}
+
+/** A JSON copy of view args, so a view cannot keep a live reference into saved state;
+ * `undefined` when they are not JSON. */
+function jsonClone(v: unknown): unknown {
+  if (v === undefined) return undefined;
+  try {
+    const text = JSON.stringify(v);
+    return text === undefined ? undefined : (JSON.parse(text) as unknown);
+  } catch {
+    return undefined;
+  }
 }
 
 export class Kernel {
@@ -111,6 +168,8 @@ export class Kernel {
   /** Core plugins' commands for the active tab's core. */
   readonly coreCommands: CoreCommands;
   dialog = $state.raw<Dialog>(undefined);
+  /** Live status and dirty flag of each open view tab, by key. */
+  viewState = $state.raw<Record<string, ViewState>>({});
   /** Desktop window chrome configuration (undefined in browser/relay). */
   windowChrome = $state.raw<WindowChrome | undefined>(undefined);
   windowMaximized = $state(false);
@@ -133,7 +192,10 @@ export class Kernel {
     this.#doc = options.document;
     this.connections = [new CoreConnection(options.platform.home, options.platform, this.#options(homeProfile(options.platform)))];
     this.threads = new ThreadStore((id) => this.connectionFor(id));
-    this.slots = new SlotRegistry((plugin, reason) => this.onPluginFailed(plugin, reason));
+    this.slots = new SlotRegistry(
+      (plugin, reason) => this.onPluginFailed(plugin, reason),
+      (key) => this.settings.value.placements[key],
+    );
     this.theme = new ThemeEngine(options.document);
     this.settings = new SettingsStore(options.storage);
     this.#systemDark = options.systemDark ?? (() => false);
@@ -146,6 +208,7 @@ export class Kernel {
     });
     this.coreCommands = new CoreCommands(this);
     this.#registerCommands();
+    this.#watchViewCommands();
     this.coreCommands.watch();
   }
 
@@ -167,7 +230,7 @@ export class Kernel {
     const home = this.connections[0]!.start();
     for (const p of await profiles) if (!this.connectionFor(p.name)) this.#add(p);
     for (const leaf of allLeaves(this.layoutRoot)) {
-      for (const tab of leaf.tabs) this.#watch(tab.connection, tab.workspace);
+      for (const tab of leaf.tabs) if (isThreadTab(tab)) this.#watch(tab.connection, tab.workspace);
     }
     const updates = this.updates.start();
     const chrome = this.#initWindowChrome();
@@ -526,14 +589,20 @@ export class Kernel {
   /** The open thread of the active tab. */
   get activeThread(): ThreadAddress | undefined {
     const t = this.activeTab;
-    return t?.thread ? { connection: t.connection, workspace: t.workspace, thread: t.thread } : undefined;
+    return isThreadTab(t) && t.thread ? { connection: t.connection, workspace: t.workspace, thread: t.thread } : undefined;
+  }
+
+  /** The workspace the active tab is in: a thread tab's, or a view's if it has one. */
+  get activeWorkspace(): { connection: string; workspace: string } | undefined {
+    const t = this.activeTab;
+    return t?.workspace !== undefined ? { connection: t.connection, workspace: t.workspace } : undefined;
   }
 
   /** Opens (or focuses) the tab of a workspace on a core in a specific pane (active pane by default). */
   openTab(connection: string, workspace: string, thread?: string, paneId: string = this.activePaneId): void {
     const target = findLeaf(this.layoutRoot, paneId) ?? this.activePane;
     const tabs = [...target.tabs];
-    let i = tabs.findIndex((t) => t.connection === connection && t.workspace === workspace);
+    let i = tabs.findIndex((t) => isThreadTab(t) && t.connection === connection && t.workspace === workspace);
     if (i < 0) {
       tabs.push({ connection, workspace });
       i = tabs.length - 1;
@@ -555,7 +624,7 @@ export class Kernel {
         return first === n.first && second === n.second ? n : { ...n, first, second };
       }
       const tabs = n.tabs.map((t) => {
-        if (t.connection === connection && t.workspace === workspace && t.thread === threadId) {
+        if (isThreadTab(t) && t.connection === connection && t.workspace === workspace && t.thread === threadId) {
           changed = true;
           return { connection: t.connection, workspace: t.workspace };
         }
@@ -595,9 +664,11 @@ export class Kernel {
   confirm(options: {
     title: string;
     message: string;
+    detail?: string;
     confirmLabel: string;
     tone?: 'danger' | 'primary';
     onConfirm: () => Promise<void> | void;
+    onCancel?: () => void;
   }): void {
     this.dialog = { kind: 'confirm', ...options };
   }
@@ -682,9 +753,33 @@ export class Kernel {
     return true;
   }
 
+  /** Closes a tab; a dirty view asks first. */
   closeTab(index: number, paneId: string = this.activePaneId): void {
     const target = findLeaf(this.layoutRoot, paneId) ?? this.activePane;
-    const tabs = target.tabs.filter((_, i) => i !== index);
+    const tab = target.tabs[index];
+    if (isViewTab(tab) && this.viewState[tab.key]?.dirty) {
+      const title = this.viewTitle(tab);
+      this.confirm({
+        title: `Close ${title}?`,
+        message: `${title} has changes that are not saved. Closing the tab loses them.`,
+        confirmLabel: 'Close',
+        tone: 'danger',
+        onConfirm: () => this.#closeTabNow(target.id, tab.key),
+      });
+      return;
+    }
+    if (tab) this.#closeTabNow(target.id, tabKey(tab));
+  }
+
+  /** Closes the tab with this key in a pane (the tab may have moved since a dialog asked). */
+  #closeTabNow(paneId: string, key: string): void {
+    const target = findLeaf(this.layoutRoot, paneId);
+    if (!target) return;
+    const at = target.tabs.findIndex((t) => tabKey(t) === key);
+    if (at < 0) return;
+    const gone = target.tabs[at];
+    if (isViewTab(gone)) this.#forgetView(gone.key);
+    const tabs = target.tabs.filter((_, i) => i !== at);
     if (tabs.length === 0 && this.paneCount > 1) {
       this.closePane(target.id);
       return;
@@ -692,6 +787,33 @@ export class Kernel {
     const activeTab = clampTabIndex(tabs, target.activeTab);
     const next = updateLeaf(this.layoutRoot, target.id, (leaf) => ({ ...leaf, tabs, activeTab }));
     this.#commitLayout(next, this.activePaneId);
+  }
+
+  /** Moves a tab out of its pane into a new split next to it. A pane's only tab stays. */
+  moveTabToSplit(key: string, paneId: string = this.activePaneId, direction: SplitDirection = 'horizontal'): void {
+    const leaf = findLeaf(this.layoutRoot, paneId);
+    const tab = leaf?.tabs.find((t) => tabKey(t) === key);
+    if (!leaf || !tab || leaf.tabs.length < 2) return;
+    const split = splitLeaf(this.layoutRoot, leaf.id, direction);
+    let root = updateLeaf(split.root, split.newPaneId, (l) => ({ ...l, tabs: [tab], activeTab: 0 }));
+    root = updateLeaf(root, leaf.id, (l) => {
+      const tabs = l.tabs.filter((t) => tabKey(t) !== key);
+      return { ...l, tabs, activeTab: clampTabIndex(tabs, l.activeTab) };
+    });
+    this.#commitLayout(root, split.newPaneId);
+    this.main = { kind: 'tab' };
+  }
+
+  /** Closes every other tab of a pane; views with unsaved changes stay open. */
+  closeOtherTabs(key: string, paneId: string = this.activePaneId): void {
+    const leaf = findLeaf(this.layoutRoot, paneId);
+    if (!leaf || !leaf.tabs.some((t) => tabKey(t) === key)) return;
+    const keep = (t: TabSpec) => tabKey(t) === key || (isViewTab(t) && this.viewState[t.key]?.dirty === true);
+    const tabs = leaf.tabs.filter(keep);
+    for (const t of leaf.tabs) if (!keep(t) && isViewTab(t)) this.#forgetView(t.key);
+    const activeTab = Math.max(0, tabs.findIndex((t) => tabKey(t) === key));
+    this.#commitLayout(updateLeaf(this.layoutRoot, leaf.id, (l) => ({ ...l, tabs, activeTab })), leaf.id);
+    if (tabs.length > 1) this.notify('Tabs with unsaved changes were left open.', 'info');
   }
 
   selectTab(index: number, paneId: string = this.activePaneId): void {
@@ -708,7 +830,231 @@ export class Kernel {
     if (c && !this.#unwatch.has(key)) this.#unwatch.set(key, c.watchWorkspace(workspace));
   }
 
-  /** A connection as the UI SDK shows it to plugins: the active tab's by default.
+  // ---- view tabs (ADR 0039) ----
+
+  /** The `view` contribution a view tab shows, if its plugin registered it (and its
+   * `requires.core` is met on the tab's core). */
+  viewEntry(tab: Pick<ViewTab, 'plugin' | 'view' | 'connection'>): Entry<'view'> | undefined {
+    return this.slotsIn('view', tab.connection).find((e) => e.plugin === tab.plugin && e.contribution.id === tab.view);
+  }
+
+  /** A view tab's title: the one the view set, else the contribution's, else its id. */
+  viewTitle(tab: ViewTab): string {
+    return tab.title ?? this.viewEntry(tab)?.contribution.title ?? tab.view;
+  }
+
+  /**
+   * Opens a new instance of a plugin's view as a tab and returns its key. It acts for the
+   * active tab's core and workspace unless `at` names others. `pane` is the active pane,
+   * a new split of it, or a pane by id.
+   */
+  openView(
+    plugin: string,
+    view: string,
+    args?: unknown,
+    options: { pane?: ViewPane; connection?: string; workspace?: string; reuse?: boolean } = {},
+  ): string {
+    const connection = options.connection ?? this.activeTab?.connection ?? this.connection.id;
+    const workspace = options.workspace ?? (options.connection === undefined ? this.activeWorkspace?.workspace : undefined);
+    if (options.reuse) {
+      const want = JSON.stringify(jsonClone(args) ?? null);
+      const open = viewTabs(this.layoutRoot).find(
+        ({ tab }) =>
+          tab.plugin === plugin &&
+          tab.view === view &&
+          tab.connection === connection &&
+          tab.workspace === workspace &&
+          JSON.stringify(tab.args ?? null) === want,
+      );
+      if (open) {
+        this.focusView(open.tab.key);
+        return open.tab.key;
+      }
+    }
+    let root = this.layoutRoot;
+    let paneId = this.activePaneId;
+    const pane = options.pane ?? 'active';
+    if (pane === 'split') {
+      const split = splitLeaf(root, paneId, 'horizontal');
+      root = updateLeaf(split.root, split.newPaneId, (l) => ({ ...l, tabs: [] }));
+      paneId = split.newPaneId;
+    } else if (pane !== 'active' && findLeaf(root, pane.pane)) {
+      paneId = pane.pane;
+    }
+    const key = nextViewKey(root);
+    const tab: ViewTab = { kind: 'view', key, plugin, view, connection };
+    if (workspace !== undefined) tab.workspace = workspace;
+    if (args !== undefined) tab.args = jsonClone(args);
+    root = updateLeaf(root, paneId, (l) => ({ ...l, tabs: [...l.tabs, tab], activeTab: l.tabs.length }));
+    this.#commitLayout(root, paneId);
+    this.main = { kind: 'tab' };
+    return key;
+  }
+
+  /** Opens a registered view for a plugin: `ctx.ui.openView`, the bridge and `view.open`. */
+  openPluginView(
+    plugin: string,
+    view: string,
+    args?: unknown,
+    options: { pane?: 'active' | 'split'; reuse?: boolean; connection?: string; workspace?: string } = {},
+  ): string {
+    const registered = this.slots.in('view').some((e) => e.plugin === plugin && e.contribution.id === view);
+    if (!registered) throw new Error(`${plugin} has no view ${view}`);
+    const opts: { pane?: ViewPane; reuse?: boolean; connection?: string; workspace?: string } = {
+      pane: options.pane === 'split' ? 'split' : 'active',
+    };
+    if (options.reuse) opts.reuse = true;
+    if (options.connection !== undefined) opts.connection = options.connection;
+    if (options.workspace !== undefined) opts.workspace = options.workspace;
+    return this.openView(plugin, view, args, opts);
+  }
+
+  /** One palette entry per registered view ("Open <title>"), offered where its plugin's
+   * `requires.core` is met; follows the slot registry. Call once. */
+  #watchViewCommands(): void {
+    let registered: (() => void)[] = [];
+    $effect.root(() => {
+      $effect(() => {
+        const views = this.slots.in('view');
+        untrack(() => {
+          for (const d of registered) d();
+          registered = views
+            .filter((e) => e.contribution.palette !== false)
+            .map((e) =>
+              this.commands.register(
+                { id: `view.open:${e.plugin}/${e.contribution.id}`, title: `Open ${e.contribution.title}` },
+                () => this.openView(e.plugin, e.contribution.id),
+                e.plugin,
+              ),
+            );
+        });
+      });
+    });
+  }
+
+  /** Focuses a view tab by key; returns whether it is open. */
+  focusView(key: string): boolean {
+    const found = viewTabs(this.layoutRoot).find((v) => v.tab.key === key);
+    if (!found) return false;
+    this.selectTab(found.index, found.pane);
+    return true;
+  }
+
+  /** Closes a view tab by key without asking. */
+  closeView(key: string): void {
+    const found = viewTabs(this.layoutRoot).find((v) => v.tab.key === key);
+    if (found) this.#closeTabNow(found.pane, key);
+  }
+
+  #setViewTab(key: string, fn: (tab: ViewTab) => ViewTab): void {
+    const next = updateViewTab(this.layoutRoot, key, fn);
+    if (next !== this.layoutRoot) this.#commitLayout(next, this.activePaneId);
+  }
+
+  #setViewState(key: string, change: ViewState): void {
+    if (!viewTabs(this.layoutRoot).some((v) => v.tab.key === key)) return;
+    const was = this.viewState[key] ?? {};
+    if (Object.entries(change).every(([k, v]) => was[k as keyof ViewState] === v)) return;
+    this.viewState = { ...this.viewState, [key]: { ...was, ...change } };
+  }
+
+  #forgetView(key: string): void {
+    if (!(key in this.viewState)) return;
+    const { [key]: _gone, ...rest } = this.viewState;
+    this.viewState = rest;
+  }
+
+  /** The handle a mounted view changes its own tab with. Calls after the tab closed do nothing. */
+  viewHandle(key: string): ViewHandle {
+    return {
+      key,
+      setTitle: (title) => {
+        const t = String(title).slice(0, 200);
+        this.#setViewTab(key, (tab) => (tab.title === t ? tab : { ...tab, title: t }));
+      },
+      setStatus: (status) => {
+        if (status === 'idle' || status === 'running' || status === 'attention') this.#setViewState(key, { status });
+      },
+      setDirty: (dirty) => this.#setViewState(key, { dirty: dirty === true }),
+      setArgs: (args) => {
+        const a = jsonClone(args);
+        this.#setViewTab(key, (tab) => {
+          const { args: _old, ...rest } = tab;
+          return a === undefined ? rest : { ...rest, args: a };
+        });
+      },
+      close: () => this.closeView(key),
+    };
+  }
+
+  /** The props a view tab is mounted with. Built once per mount, so the view's own calls
+   * (`setArgs`, `setTitle`) do not remount it. */
+  viewProps(tab: ViewTab): ViewProps {
+    const props: ViewProps = {
+      connection: this.pluginConnection(tab.connection),
+      view: this.viewHandle(tab.key),
+      placement: 'view',
+    };
+    if (tab.args !== undefined) props.args = jsonClone(tab.args);
+    if (tab.workspace !== undefined) props.workspace = tab.workspace;
+    return props;
+  }
+
+  /** The active tab's core and workspace as plugins get them (`WorkspaceProps`), with or
+   * without a thread. */
+  workspaceProps(placement: Placement = 'sidebar.section'): WorkspaceProps {
+    const ws = this.activeWorkspace;
+    const props: WorkspaceProps = { connection: this.pluginConnection(this.activeTab?.connection), placement };
+    if (ws) props.workspace = ws.workspace;
+    return props;
+  }
+
+  /** An inspector tab's props: the workspace's, and the open thread's address. */
+  inspectorProps(): InspectorProps {
+    const thread = this.activeThread;
+    const props: InspectorProps = this.workspaceProps('inspector.tab');
+    if (thread) props.address = thread;
+    return props;
+  }
+
+  // ---- placements (ADR 0039) ----
+
+  /** The registered contribution `<plugin>/<id>` to a placeable slot, if any. */
+  #placeable(key: string): Entry | undefined {
+    return this.slots.entries.find((e) => entryKey(e) === key && placementsOf(e).length > 0);
+  }
+
+  /** Where else a contribution may be moved to, in menu order; empty if it cannot move. */
+  moveTargets(key: string): Placement[] {
+    const e = this.#placeable(key);
+    if (!e) return [];
+    const here = this.slots.placeOf(e);
+    const places = placementsOf(e);
+    return PLACEMENTS.filter((p) => p !== here && places.includes(p));
+  }
+
+  /**
+   * Moves a contribution to another of its placements and shows it there; saved per
+   * client. Its view tabs close when it leaves the main area, and its inspector tab when
+   * it leaves the right sidebar.
+   */
+  moveContribution(key: string, to: Placement): void {
+    const e = this.#placeable(key);
+    if (!e || !this.moveTargets(key).includes(to)) return;
+    const from = this.slots.placeOf(e);
+    const id = (e.contribution as { id: string }).id;
+    if (from === 'view') {
+      for (const v of viewTabs(this.layoutRoot)) if (v.tab.plugin === e.plugin && v.tab.view === id) this.closeView(v.tab.key);
+    }
+    const { [key]: _old, ...rest } = this.settings.value.placements;
+    this.settings.update({ placements: to === e.slot ? rest : { ...rest, [key]: to } });
+    if (from === 'inspector.tab') this.closeInspectorTab(key);
+    if (to === 'inspector.tab') this.openInspectorPlugin(key);
+    else if (to === 'sidebar.section') this.toggleLeftSidebar(true);
+    else this.openView(e.plugin, id);
+  }
+
+    /** A connection as the UI SDK shows it to plugins: the active tab's by default.
    * Inline plugins run in the page, so this is not a security boundary; the limits for
    * sandboxed panels come with them (M4). */
   pluginConnection(id?: string): Connection {
@@ -725,6 +1071,55 @@ export class Kernel {
       subscribe: (topic, after, fn) => c.subscribe(topic, after, fn),
       models: (provider) => c.models(provider),
     };
+  }
+
+  // ---- external links (ADR 0039) ----
+
+  /**
+   * Opens a plugin's link outside the app: the system browser on the desktop, a new tab in
+   * the browser client. Only `https`, or `http` on this machine (`localhost`, `127.0.0.1`,
+   * `[::1]`), without a user name or password in it. The first link a plugin opens to a
+   * host shows its whole URL and asks; the answer "Open" is remembered for that plugin
+   * and host. Resolves with whether the link was opened.
+   */
+  async openExternal(plugin: string, url: string): Promise<boolean> {
+    const target = externalUrl(url);
+    if (!target) {
+      this.notify(`${plugin}: links must be https (or http on this computer): ${String(url).slice(0, 200)}`, 'warning');
+      return false;
+    }
+    const open = this.platform.openExternal;
+    if (!open) {
+      this.notify(`Links cannot be opened here: ${target.href}`, 'warning');
+      return false;
+    }
+    const go = async () => {
+      try {
+        await open(target.href);
+        return true;
+      } catch (e) {
+        this.notify(`Cannot open the link: ${e instanceof Error ? e.message : String(e)}`, 'danger');
+        return false;
+      }
+    };
+    const known = this.settings.value.externalHosts[plugin] ?? [];
+    if (known.includes(target.host)) return go();
+    const name = this.clientPlugins.plugins.find((p) => p.entry.id === plugin)?.manifest.name ?? plugin;
+    return new Promise<boolean>((resolve) => {
+      this.confirm({
+        title: `Open a link to ${target.host}?`,
+        message: `${name} wants to open this link in your browser. Links it opens to ${target.host} later open without asking.`,
+        detail: target.href,
+        confirmLabel: 'Open',
+        tone: 'primary',
+        onConfirm: async () => {
+          const all = this.settings.value.externalHosts;
+          this.settings.update({ externalHosts: { ...all, [plugin]: [...new Set([...(all[plugin] ?? []), target.host])] } });
+          resolve(await go());
+        },
+        onCancel: () => resolve(false),
+      });
+    });
   }
 
   // ---- actions ----
@@ -807,14 +1202,14 @@ export class Kernel {
     target?: { connection: string; workspace: string; worktreePath?: string },
     paneId: string = this.activePaneId,
   ): void {
-    const dest = target ?? this.activeTab;
+    const dest = target ?? this.activeWorkspace;
     if (!dest) return;
     const leaf = findLeaf(this.layoutRoot, paneId) ?? this.activePane;
     const tabs = [...leaf.tabs];
-    const draftTab: TabSpec = target?.worktreePath
+    const draftTab: ThreadTab = target?.worktreePath
       ? { connection: dest.connection, workspace: dest.workspace, worktreePath: target.worktreePath }
       : { connection: dest.connection, workspace: dest.workspace };
-    let i = tabs.findIndex((t) => t.connection === dest.connection && t.workspace === dest.workspace);
+    let i = tabs.findIndex((t) => isThreadTab(t) && t.connection === dest.connection && t.workspace === dest.workspace);
     if (i < 0) {
       tabs.push(draftTab);
       i = tabs.length - 1;
@@ -838,7 +1233,7 @@ export class Kernel {
     worktreePath?: string,
     options?: Record<string, string>,
   ): Promise<Thread | undefined> {
-    const tab = target ?? this.activeTab;
+    const tab = target ?? this.activeWorkspace;
     if (!tab) return undefined;
     const params: {
       workspace: string;
@@ -1044,6 +1439,7 @@ export class Kernel {
     return {
       'connection.ready': this.connection.ready,
       'tab.open': this.activeTab !== undefined,
+      'workspace.open': this.activeWorkspace !== undefined,
       'thread.open': this.activeThread !== undefined,
       'pane.split': this.paneCount > 1,
       // Restarting is offered for the local core only: stopping a core elsewhere would
@@ -1064,7 +1460,7 @@ export class Kernel {
     c.register({ id: 'chat.new', title: 'New chat', keybinding: 'Mod+Shift+N', when: 'connection.ready' }, () =>
       this.startNewChat(),
     );
-    c.register({ id: 'thread.new', title: 'New thread', keybinding: 'Mod+N', when: 'connection.ready && tab.open' }, (args) => {
+    c.register({ id: 'thread.new', title: 'New thread', keybinding: 'Mod+N', when: 'connection.ready && workspace.open' }, (args) => {
       const a = args as { connection?: string; workspace?: string; worktreePath?: string } | undefined;
       if (a?.connection && a?.workspace) {
         const target: { connection: string; workspace: string; worktreePath?: string } = {
@@ -1222,6 +1618,16 @@ export class Kernel {
         this.openTab(a.address.connection, a.address.workspace, forked.id);
       }
       return forked;
+    });
+    c.register({ id: 'view.open', title: 'Open a plugin view', when: 'never' }, (args) => {
+      const a = (args ?? {}) as { view?: unknown; args?: unknown; pane?: unknown; reuse?: unknown };
+      const name = typeof a.view === 'string' ? a.view : '';
+      const slash = name.lastIndexOf('/');
+      if (slash <= 0) throw new Error('view.open needs { view: "<plugin>/<view id>" }');
+      return this.openPluginView(name.slice(0, slash), name.slice(slash + 1), a.args, {
+        pane: a.pane === 'split' ? 'split' : 'active',
+        reuse: a.reuse === true,
+      });
     });
     c.register({ id: 'inspector.open', title: 'Open inspector panel', when: 'never' }, (args) => {
       const a = args as { tab: string };

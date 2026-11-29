@@ -38,7 +38,7 @@ afterEach(() => {
 
 describe('core commands', () => {
   it('get a when clause that needs a tab for workspace commands', () => {
-    expect(coreWhen({ plugin: 'a.b', id: 'x', title: 'X', scope: 'workspace', when: 'thread.open' })).toBe('tab.open && thread.open');
+    expect(coreWhen({ plugin: 'a.b', id: 'x', title: 'X', scope: 'workspace', when: 'thread.open' })).toBe('workspace.open && thread.open');
     expect(coreWhen({ plugin: 'a.b', id: 'x', title: 'X', scope: 'core' })).toBe('');
   });
 

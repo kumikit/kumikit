@@ -177,7 +177,8 @@ kbd {
 }
 
 .kk-status.awaiting_approval,
-.kk-status.limited {
+.kk-status.limited,
+.kk-status.attention {
   background: var(--kk-state-warning, Mark);
 }
 
