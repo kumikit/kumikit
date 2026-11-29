@@ -217,6 +217,15 @@ export default {
 - `ctx.ui.pickModel(anchor, request)` — opens the UI kernel's model picker next to
   `anchor` (search, recent models, providers with icons, models and per-model settings)
   and resolves with `{ provider, model, options }` or `undefined` if dismissed (since 0.1.6)
+- `ctx.ui.openView(id, args?, { pane?, reuse? })` — opens one of the plugin's own views
+  as a tab for the active tab's core and workspace, in the active pane or (`pane:
+  'split'`) a new split on its right, and returns the instance's key; `reuse` focuses an
+  open instance with the same `args` instead. A panel has the same call on its bridge
+  (`ui.openView`), acting for the panel's core and workspace. Every view is also offered
+  in the palette as "Open <title>" unless it is registered with `palette: false` (in a
+  panel's manifest, `palette = false` on the slot entry), and the kernel command
+  `view.open { view: "<plugin>/<id>", args?, pane?, reuse? }` opens any registered view
+  (since 0.1.9)
 - `view` mounts get `ViewProps`: `args`, `connection` and `workspace` (the core and
   workspace the view was opened for) and `view`, a `ViewHandle` with `key`, `setTitle`,
   `setStatus('idle' | 'running' | 'attention')`, `setDirty`, `setArgs` and `close`

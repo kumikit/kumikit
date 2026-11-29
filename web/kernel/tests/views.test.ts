@@ -255,3 +255,56 @@ describe('view tabs in the kernel', () => {
     expect(parsed.layout).toEqual(defaultLayout([{ connection: 'local', workspace: 'w1' }]));
   });
 });
+
+describe('opening views (ctx.ui.openView, view.open, the palette)', () => {
+  const contribution = (id: string, extra: object = {}) => ({ id, title: `T ${id}`, mount() {}, ...extra });
+
+  it('opens only views the plugin registered, and reuses an instance with the same args', async () => {
+    const { k } = await kernel();
+    k.openTab('local', 'w1');
+    expect(() => k.openPluginView('acme.term', 'term')).toThrow('acme.term has no view term');
+    k.slots.register('acme.term', 'view', contribution('term'));
+    const a = k.openPluginView('acme.term', 'term', { cwd: 'src' });
+    k.selectTab(0);
+    expect(k.openPluginView('acme.term', 'term', { cwd: 'src' }, { reuse: true })).toBe(a);
+    expect(k.activeTab).toEqual(view(a, { workspace: 'w1', args: { cwd: 'src' } }));
+    const b = k.openPluginView('acme.term', 'term', { cwd: 'lib' }, { reuse: true });
+    expect(b).not.toBe(a);
+    const c = k.openPluginView('acme.term', 'term', { cwd: 'src' }, { pane: 'split' });
+    expect(c).not.toBe(a);
+    expect(k.paneCount).toBe(2);
+  });
+
+  it('offers one palette entry per registered view, gone when the plugin is removed', async () => {
+    const { k } = await kernel();
+    k.slots.register('acme.term', 'view', contribution('term'));
+    k.slots.register('acme.term', 'view', contribution('raw', { palette: false }));
+    await settle();
+    const entries = () => k.commands.commands.filter((c) => c.id.startsWith('view.open:')).map((c) => [c.id, c.title, c.source]);
+    expect(entries()).toEqual([['view.open:acme.term/term', 'Open T term', 'acme.term']]);
+    await k.commands.run('view.open:acme.term/term');
+    expect(k.tabs).toEqual([view('view-1')]);
+    k.slots.removePlugin('acme.term');
+    await settle();
+    expect(entries()).toEqual([]);
+  });
+
+  it('view.open names the view as <plugin>/<id> and returns the key', async () => {
+    const { k } = await kernel();
+    k.slots.register('acme.term', 'view', contribution('term'));
+    await expect(k.commands.run('view.open', { view: 'term' })).rejects.toThrow('<plugin>/<view id>');
+    await expect(k.commands.run('view.open', { view: 'acme.term/term', args: { n: 1 }, pane: 'split' })).resolves.toBe('view-1');
+    expect(k.tabs).toEqual([view('view-1', { args: { n: 1 } })]);
+  });
+
+  it('ctx.ui.openView opens the calling plugin\'s own view only', async () => {
+    const { k } = await kernel();
+    const { createContext } = await import('../src/plugins/context');
+    k.slots.register('acme.term', 'view', contribution('term'));
+    const other = createContext(k, 'other.plugin', []);
+    expect(() => other.ui.openView?.('term')).toThrow('other.plugin has no view term');
+    const ctx = createContext(k, 'acme.term', []);
+    expect(ctx.ui.openView?.('term', { n: 2 })).toBe('view-1');
+    expect(k.tabs).toEqual([view('view-1', { args: { n: 2 } })]);
+  });
+});

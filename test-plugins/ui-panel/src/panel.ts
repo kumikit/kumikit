@@ -53,4 +53,13 @@ ctx.theme.onChange(() => {
 });
 await ctx.storage.set('seen', 'yes');
 results.storage = await ctx.storage.get('seen');
+// In a view tab: count the loads in the saved args (they survive a reload), and name the
+// tab after the instance.
+if (ctx.view) {
+  const loads = Number((ctx.view.args as { loads?: number } | undefined)?.loads ?? 0) + 1;
+  await ctx.view.setArgs({ loads });
+  await ctx.view.setTitle(`Probe ${ctx.view.key} #${loads}`);
+  await ctx.view.setStatus('running');
+  results.view = { key: ctx.view.key, loads, address: ctx.address };
+}
 show();

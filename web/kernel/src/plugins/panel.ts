@@ -222,6 +222,20 @@ export function mountPanel(
         else h.close();
         return {};
       }
+      case 'ui.openView': {
+        // Only the panel's own views, acting for the panel's core and workspace.
+        const opts: { pane: 'active' | 'split'; reuse?: boolean; connection: string; workspace?: string } = {
+          pane: p.pane === 'split' ? 'split' : 'active',
+          connection: connectionId,
+        };
+        if (p.reuse === true) opts.reuse = true;
+        if (workspace !== undefined) opts.workspace = workspace;
+        try {
+          return { key: k.openPluginView(plugin.id, String(p.id), p.args, opts) };
+        } catch (e) {
+          throw { code: 'not_found', message: e instanceof Error ? e.message : String(e) };
+        }
+      }
       case 'commands.run': {
         const id = String(p.id);
         if (!id.startsWith(`${plugin.id}.`)) throw { code: 'permission_denied', message: 'panels run only their own commands' };

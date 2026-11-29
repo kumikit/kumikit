@@ -16,7 +16,7 @@
  */
 import type { EventNotification } from '@kumikit/protocol';
 
-import type { Dispose, ThreadAddress, ThreadView, ViewStatus } from './index';
+import type { Dispose, OpenViewOptions, ThreadAddress, ThreadView, ViewStatus } from './index';
 
 /** The bridge version this SDK speaks. */
 export const BRIDGE_VERSION = 1;
@@ -72,6 +72,11 @@ export interface PanelContext {
   commands: {
     /** Runs one of this plugin's own commands. */
     run(id: string, args?: unknown): Promise<unknown>;
+  };
+  ui: {
+    /** Opens one of this plugin's views as a tab, for the panel's core and workspace;
+     * resolves with the instance's key (since 0.1.9). */
+    openView(id: string, args?: unknown, options?: OpenViewOptions): Promise<string>;
   };
   /** In a view tab, what the view may change about its tab (`ViewHandle`, made
    * asynchronous; since 0.1.9). Absent in other slots. */
@@ -218,6 +223,12 @@ function start(port: MessagePort, win: Window, ready: (ctx: PanelContext) => voi
     notify: async (message, tone) => void (await request('notify', { message, tone })),
     commands: {
       run: (id, args) => request('commands.run', { id, args }),
+    },
+    ui: {
+      async openView(id, args, options) {
+        const r = (await request('ui.openView', { id, args, pane: options?.pane, reuse: options?.reuse })) as { key: string };
+        return r.key;
+      },
     },
     ...(hello.view
       ? {

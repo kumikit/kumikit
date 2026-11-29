@@ -21,7 +21,7 @@ export interface ClientManifest {
   repository?: string;
   kind: ['ui'];
   ui?: { entry: string; isolation?: string; network?: string[] };
-  contributes?: { settings?: string; slots?: { slot?: unknown; id?: unknown; title?: unknown }[] };
+  contributes?: { settings?: string; slots?: { slot?: unknown; id?: unknown; title?: unknown; palette?: unknown }[] };
   /** Core plugins this UI plugin needs, `<id>@<range>` (07-ui-plugins). */
   requires?: { core?: string[] };
 }
@@ -147,7 +147,12 @@ export class ClientPlugins {
         continue;
       }
       const title = typeof c.title === 'string' ? c.title : c.id;
-      const contribution = { id: c.id, title, mount: (el: HTMLElement, props: unknown) => mountPanel(k, plugin, slot, { id: c.id as string, title }, el, props) };
+      const contribution = {
+        id: c.id,
+        title,
+        ...(slot === 'view' && c.palette === false ? { palette: false } : {}),
+        mount: (el: HTMLElement, props: unknown) => mountPanel(k, plugin, slot, { id: c.id as string, title }, el, props),
+      };
       dispose.push(k.slots.register(id, slot as 'inspector.tab', contribution));
     }
   }

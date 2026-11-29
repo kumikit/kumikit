@@ -4,6 +4,7 @@
  * nothing here names a plugin.
  */
 import type { Attachment, PermissionMode, Thread } from '@kumikit/protocol';
+import { untrack } from 'svelte';
 import type { Connection, Slot, ThreadAddress, ViewHandle, ViewProps, ViewStatus } from '@kumikit/ui-sdk';
 
 import { CommandRegistry, type WhenContext } from './commands/registry.svelte';
@@ -174,6 +175,7 @@ export class Kernel {
     });
     this.coreCommands = new CoreCommands(this);
     this.#registerCommands();
+    this.#watchViewCommands();
     this.coreCommands.watch();
   }
 
@@ -815,10 +817,25 @@ export class Kernel {
     plugin: string,
     view: string,
     args?: unknown,
-    options: { pane?: ViewPane; connection?: string; workspace?: string } = {},
+    options: { pane?: ViewPane; connection?: string; workspace?: string; reuse?: boolean } = {},
   ): string {
     const connection = options.connection ?? this.activeTab?.connection ?? this.connection.id;
     const workspace = options.workspace ?? (options.connection === undefined ? this.activeWorkspace?.workspace : undefined);
+    if (options.reuse) {
+      const want = JSON.stringify(jsonClone(args) ?? null);
+      const open = viewTabs(this.layoutRoot).find(
+        ({ tab }) =>
+          tab.plugin === plugin &&
+          tab.view === view &&
+          tab.connection === connection &&
+          tab.workspace === workspace &&
+          JSON.stringify(tab.args ?? null) === want,
+      );
+      if (open) {
+        this.focusView(open.tab.key);
+        return open.tab.key;
+      }
+    }
     let root = this.layoutRoot;
     let paneId = this.activePaneId;
     const pane = options.pane ?? 'active';
@@ -837,6 +854,47 @@ export class Kernel {
     this.#commitLayout(root, paneId);
     this.main = { kind: 'tab' };
     return key;
+  }
+
+  /** Opens a registered view for a plugin: `ctx.ui.openView`, the bridge and `view.open`. */
+  openPluginView(
+    plugin: string,
+    view: string,
+    args?: unknown,
+    options: { pane?: 'active' | 'split'; reuse?: boolean; connection?: string; workspace?: string } = {},
+  ): string {
+    const registered = this.slots.in('view').some((e) => e.plugin === plugin && e.contribution.id === view);
+    if (!registered) throw new Error(`${plugin} has no view ${view}`);
+    const opts: { pane?: ViewPane; reuse?: boolean; connection?: string; workspace?: string } = {
+      pane: options.pane === 'split' ? 'split' : 'active',
+    };
+    if (options.reuse) opts.reuse = true;
+    if (options.connection !== undefined) opts.connection = options.connection;
+    if (options.workspace !== undefined) opts.workspace = options.workspace;
+    return this.openView(plugin, view, args, opts);
+  }
+
+  /** One palette entry per registered view ("Open <title>"), offered where its plugin's
+   * `requires.core` is met; follows the slot registry. Call once. */
+  #watchViewCommands(): void {
+    let registered: (() => void)[] = [];
+    $effect.root(() => {
+      $effect(() => {
+        const views = this.slots.in('view');
+        untrack(() => {
+          for (const d of registered) d();
+          registered = views
+            .filter((e) => e.contribution.palette !== false)
+            .map((e) =>
+              this.commands.register(
+                { id: `view.open:${e.plugin}/${e.contribution.id}`, title: `Open ${e.contribution.title}` },
+                () => this.openView(e.plugin, e.contribution.id),
+                e.plugin,
+              ),
+            );
+        });
+      });
+    });
   }
 
   /** Focuses a view tab by key; returns whether it is open. */
@@ -1418,6 +1476,16 @@ export class Kernel {
         this.openTab(a.address.connection, a.address.workspace, forked.id);
       }
       return forked;
+    });
+    c.register({ id: 'view.open', title: 'Open a plugin view', when: 'never' }, (args) => {
+      const a = (args ?? {}) as { view?: unknown; args?: unknown; pane?: unknown; reuse?: unknown };
+      const name = typeof a.view === 'string' ? a.view : '';
+      const slash = name.lastIndexOf('/');
+      if (slash <= 0) throw new Error('view.open needs { view: "<plugin>/<view id>" }');
+      return this.openPluginView(name.slice(0, slash), name.slice(slash + 1), a.args, {
+        pane: a.pane === 'split' ? 'split' : 'active',
+        reuse: a.reuse === true,
+      });
     });
     c.register({ id: 'inspector.open', title: 'Open inspector panel', when: 'never' }, (args) => {
       const a = args as { tab: string };

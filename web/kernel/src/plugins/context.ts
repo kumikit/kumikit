@@ -153,6 +153,12 @@ export function createContext(k: Kernel, id: string, dispose: (() => void)[]): P
         }
       },
       pickModel: (anchor, request) => openModelPicker(k, anchor, request),
+      openView: (view, args, options) => {
+        const o: { pane?: 'active' | 'split'; reuse?: boolean } = {};
+        if (options?.pane) o.pane = options.pane;
+        if (options?.reuse) o.reuse = true;
+        return k.openPluginView(id, view, args, o);
+      },
       renderAccessories(el: HTMLElement, props: ComposerProps): Unmount {
         const cleanups: (() => void)[] = [];
         for (const entry of k.slotsIn('composer.accessory')) {

@@ -9,4 +9,7 @@ api = "^0.1.1"
 entry = "index.html"
 isolation = "iframe"
 [contributes]
-slots = [{ slot = "sidebar.section", id = "probe", title = "Panel test" }]
+slots = [
+  { slot = "sidebar.section", id = "probe", title = "Panel test" },
+  { slot = "view", id = "probe-view", title = "Panel view" },
+]

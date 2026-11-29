@@ -206,6 +206,14 @@ export interface ViewHandle {
   close(): void;
 }
 
+/** Where `ctx.ui.openView` opens a view (since 0.1.9). */
+export interface OpenViewOptions {
+  /** The active pane (the default), or a new split to its right. */
+  pane?: 'active' | 'split';
+  /** Focus an open instance of the view with the same `args` instead of opening another. */
+  reuse?: boolean;
+}
+
 /** Props of a `view` mount. `connection` and `workspace` are the ones the view was opened
  * for; they do not follow the active tab (since 0.1.9; 0.1.8 gave only `args`). */
 export interface ViewProps {
@@ -228,7 +236,9 @@ export interface SlotContributions {
   'settings.page': { id: string; title: string; order?: number } & Mountable<
     Record<string, never>
   >;
-  view: { id: string; title: string } & Mountable<ViewProps>;
+  /** `palette: false` leaves the view out of the palette's "Open …" entries, for a view
+   * that needs `args` to be useful (since 0.1.9). */
+  view: { id: string; title: string; palette?: boolean } & Mountable<ViewProps>;
   command: CommandSpec;
 }
 
@@ -389,6 +399,10 @@ export interface PluginContext {
      * Resolves with the choice when the picker closes, or `undefined` if nothing changed
      * (since 0.1.6). */
     pickModel?(anchor: HTMLElement, request: ModelPickRequest): Promise<ModelPick | undefined>;
+    /** Opens one of this plugin's views as a tab, acting for the active tab's core and
+     * workspace, and returns the instance's key. Throws if the plugin registered no view
+     * with that id (since 0.1.9). */
+    openView?(id: string, args?: unknown, options?: OpenViewOptions): string;
   };
 }
 

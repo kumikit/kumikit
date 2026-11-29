@@ -112,11 +112,12 @@
             onkeydown={(e) => onKey(e, i)}
           >
             {#if vs?.status && vs.status !== 'idle'}
-              <span class="kk-status {vs.status}" role="img" aria-label={statusText[vs.status]}></span>
+              <span class="kk-status {vs.status}" aria-hidden="true"></span>
             {/if}
             {#if label}<span class="core">{label} ·</span>{/if}
             {name(tab)}
-            {#if vs?.dirty}<span class="dirty" role="img" aria-label="unsaved changes">●</span>{/if}
+            {#if vs?.status && vs.status !== 'idle'}<span class="kk-sr-only">({statusText[vs.status]})</span>{/if}
+            {#if vs?.dirty}<span class="dirty" aria-hidden="true">●</span><span class="kk-sr-only">(unsaved changes)</span>{/if}
             {#if st}<span class="state" data-state={st}>({st})</span>{/if}
           </button>
           <button

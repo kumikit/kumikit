@@ -8,7 +8,7 @@
   [ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md),
   [ADR 0041](../decisions/0041-kernel-owned-pty-sessions.md),
   [ADR 0042](../decisions/0042-native-browser-webview-and-local-port-proxy.md)).
-- **Status:** active (not started)
+- **Status:** active (phase A)
 
 ## What each future plugin needs
 
@@ -26,12 +26,12 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
 
 ### Phase A — UI surfaces (ADR 0039, UI kernel and UI SDK only)
 
-- [ ] **A.1 — View tabs.** `web/kernel/src/app.svelte.ts` layout model: tabs become thread
+- [x] **A.1 — View tabs.** `web/kernel/src/app.svelte.ts` layout model: tabs become thread
   or view tabs; any pane, splits, several instances with their own `args`, restore at
   start, title, status light and dirty flag through a view handle. `TopBar`, `App` and
   the tab menu follow. Tests: Vitest for the layout model and restore, Playwright for two
   view tabs in a split.
-- [ ] **A.2 — `ctx.ui.openView`.** Open a view in the active pane or a new split, from
+- [x] **A.2 — `ctx.ui.openView`.** Open a view in the active pane or a new split, from
   plugin code and from commands.
 - [ ] **A.3 — Workspace context.** `inspector.tab`, `sidebar.section` and `view` props carry
   `{ connection, workspace? }` without an open thread.
@@ -111,3 +111,20 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
   capabilities, test plugins and templates.
 - `kumikit-plugin-github` needs its own work for the viewer: plugin methods for listing,
   reading, merging and check runs, a UI plugin, and `confirm` before merging.
+- **A.1/A.2 findings** (recorded in ADR 0039 and 06-client, View tabs):
+  - The view handle also has `setArgs` (a terminal saves its session id to reattach after
+    a restart) and `close`. `openView` takes `reuse` so a file viewer can focus the tab
+    already showing a file.
+  - Splitting a pane whose active tab is a view does not copy the view (a second
+    instance would attach to the same terminal session): the new pane gets the view's
+    workspace draft, or nothing.
+  - A view tab mounts when first shown and stays mounted while hidden. Moving it to
+    another pane, or a split that rebuilds its pane, mounts it again: an iframe reloads
+    whenever it moves in the DOM, so views keep what must survive in `args` or on the core.
+  - `when` clauses gain `workspace.open`; workspace-scoped core commands and **New thread**
+    use it, so a view tab without a workspace does not offer them. `tab.open` stays true
+    for any tab.
+  - The palette offers "Open <title>" for each view (opt out with `palette: false`).
+  - WebKit Playwright runs need host libraries this dev machine lacks (`libflite1`); CI
+    runs them.
+

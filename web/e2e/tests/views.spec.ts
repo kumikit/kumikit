@@ -1,0 +1,86 @@
+/** Plugin views as tabs (06-client, View tabs; ADR 0039): two instances of a panel's view
+ * opened from the palette, one moved into a split, each with its own key, title, status
+ * and saved args, restored after a reload. The view is test-plugins/ui-panel's. */
+import AxeBuilder from '@axe-core/playwright';
+import type { Page } from '@playwright/test';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+
+import { ROOT, command, expect, open, test } from './fixtures';
+import { writeKkp } from './kkp';
+
+const PANEL = join(ROOT, 'target/bundle/test-ui-plugins/test.ui-panel');
+
+function files(dir: string, root = dir): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) Object.assign(out, files(p, root));
+    else out[relative(root, p).split('\\').join('/')] = readFileSync(p, 'utf8');
+  }
+  return out;
+}
+
+async function axe(page: Page, where: string) {
+  const r = await new AxeBuilder({ page: page as never }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  const problems = r.violations.map((v) => `${where}: ${v.id} (${v.impact}): ${v.nodes.map((n) => `${n.target.join(' ')} ${n.html.slice(0, 80)}`).slice(0, 3).join(', ')}`);
+  expect(problems).toEqual([]);
+}
+
+/** What the view in a pane reported, once its frame is ready. */
+async function viewIn(page: Page, pane: string): Promise<{ view: { key: string; loads: number } }> {
+  const out = page.frameLocator(`[data-pane="${pane}"] .view-slot:not([hidden]) iframe`).locator('#out[data-ready="1"]');
+  await expect(out).toBeVisible({ timeout: 15_000 });
+  return JSON.parse((await out.textContent())!) as { view: { key: string; loads: number } };
+}
+
+test('two view tabs in a split keep their own state and come back after a reload', async ({ page, kk }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page, kk);
+  await kk.pick(writeKkp(join(kk.work, 'panel.kkp'), files(PANEL)));
+  await command(page, 'Manage plugins');
+  const client = page.getByRole('region', { name: 'On this client' });
+  await client.getByRole('button', { name: 'Install from file…' }).click();
+  await expect(client.getByRole('listitem').filter({ hasText: 'test.ui-panel' })).toContainText('Enabled');
+
+  await command(page, 'Open Panel view');
+  await command(page, 'Open Panel view');
+  const tabs = page.getByRole('navigation', { name: 'Open workspaces' });
+  await expect(tabs.getByRole('button', { name: 'Probe view-1 #1 (running)', exact: true })).toBeVisible();
+  await expect(tabs.getByRole('button', { name: 'Probe view-2 #1 (running)', exact: true })).toBeVisible();
+  // The view set its status light; the tab shows it.
+  await expect(page.locator('[data-view-tab="view-2"] .kk-status.running')).toBeVisible();
+
+  for (const theme of ['Theme: Kumikit Light', 'Theme: Kumikit Dark']) {
+    await command(page, theme);
+    await axe(page, `${theme}, view tabs`);
+  }
+
+  // Move the second instance into a split on the right.
+  await page.locator('[data-view-tab="view-2"]').click({ button: 'right' });
+  const menu = page.getByRole('menu', { name: 'Tab actions' });
+  await axe(page, 'tab menu');
+  await menu.getByRole('menuitem', { name: 'Move to a new split on the right' }).click();
+  await expect(page.locator('[data-pane]')).toHaveCount(2);
+  // Each view is mounted again in its new place (06-client, View tabs) and counts it in
+  // its saved args.
+  const before = [(await viewIn(page, 'pane-1')).view, (await viewIn(page, 'pane-2')).view];
+  expect(before.map((v) => v.key)).toEqual(['view-1', 'view-2']);
+  expect(before[1]!.loads).toBeGreaterThan(1);
+
+  // A reload restores both tabs in their panes; each view mounts once more, from the args
+  // it saved.
+  await page.reload();
+  await expect(page.getByRole('status').filter({ hasText: 'Connected' })).toBeVisible();
+  await expect(page.locator('[data-pane]')).toHaveCount(2);
+  const after = [(await viewIn(page, 'pane-1')).view, (await viewIn(page, 'pane-2')).view];
+  expect(after.map((v) => ({ key: v.key, loads: v.loads }))).toEqual([
+    { key: 'view-1', loads: before[0]!.loads + 1 },
+    { key: 'view-2', loads: before[1]!.loads + 1 },
+  ]);
+  await expect(page.locator('[data-view-tab="view-1"]')).toContainText(`Probe view-1 #${after[0]!.loads}`);
+
+  // Closing the last tab of the split pane closes the pane.
+  await page.locator('[data-pane="pane-2"]').getByRole('button', { name: `Close Probe view-2 #${after[1]!.loads}` }).click();
+  await expect(page.locator('[data-pane]')).toHaveCount(1);
+});
