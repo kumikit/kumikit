@@ -280,6 +280,45 @@ Released so far: `v0.1.0-m9.1` (agents start threads, usage and limits) and `v0.
 **Exit:** set when the milestone closes; each feature ships with its tests and passes all
 existing checks.
 
+## M10 — Plugin surfaces and capabilities
+
+The surfaces and core capabilities that plugins built outside this repository need for a
+browser, a terminal, a file explorer and a GitHub issue and PR viewer. The plugins
+themselves are not part of this milestone.
+
+- **UI surfaces** ([ADR 0039](../decisions/0039-plugin-placements-and-view-tabs.md)):
+  - plugin views as tabs in any pane and split, with several instances, restore, title and
+    status;
+  - placements the user can change with **Move to…**;
+  - workspace context without an open thread;
+  - popovers and dialogs hosted by the UI kernel;
+  - declarative composer and status bar buttons for sandboxed panels;
+  - `openExternal`.
+- **Core capabilities** ([ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md)):
+  plugin topics that push to clients outside turns, `kumikit:host/files` with watches,
+  confirmations outside a turn, and resources owned by the plugin rather than a turn
+  (`kumikit:host@0.3.0`).
+- **Terminals** ([ADR 0041](../decisions/0041-kernel-owned-pty-sessions.md)): PTY sessions
+  owned by the kernel, opened by a plugin with the `pty` permission, read and written by
+  clients over `pty.*`. Refused over remote access until the user allows it.
+- **Browser** ([ADR 0042](../decisions/0042-native-browser-webview-and-local-port-proxy.md)):
+  native child webviews in the desktop shell, an exception to the shell rule, and a core
+  proxy for the core's loopback ports.
+
+**Status:** planned. Code starts once M9 is closed. Plan:
+[M10 — Plugin surfaces and capabilities](../plans/2026-11-29-m10-plugin-surfaces.md).
+
+**Exit:**
+- Test plugins in this repository drive each capability end to end:
+  - a view tab in a split, and a contribution moved between places;
+  - a popover and a dialog from a panel button;
+  - a file list that updates on change;
+  - a confirmation before a write;
+  - a terminal that survives a reload;
+  - a browser webview showing a page served through the proxy from a remote test core.
+- Every new permission has its denied-path test, and the footprint budgets still pass.
+- Each ADR is accepted and the spec matches.
+
 ## Open questions
 
 | Question | Decide by |

@@ -1,0 +1,113 @@
+# M10 — Plugin surfaces and capabilities
+
+- **Goal:** Give plugins built outside this repository the surfaces and core
+  capabilities they need for a browser, a terminal, a file explorer and a GitHub issue and
+  PR viewer, without building those plugins here
+  ([roadmap M10](../spec/12-roadmap.md#m10--plugin-surfaces-and-capabilities),
+  [ADR 0039](../decisions/0039-plugin-placements-and-view-tabs.md),
+  [ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md),
+  [ADR 0041](../decisions/0041-kernel-owned-pty-sessions.md),
+  [ADR 0042](../decisions/0042-native-browser-webview-and-local-port-proxy.md)).
+- **Status:** active (planned; code starts once M9 is closed)
+
+## What each future plugin needs
+
+| Plugin (external) | Placement | Core and client capabilities |
+|---|---|---|
+| File tree explorer | Right sidebar or left sidebar section; files open in a view tab | `kumikit:host/files` with `watch`, plugin topics, workspace context without a thread, attach to composer |
+| GitHub issues and PRs | View tab, right sidebar, status bar button with a dialog | Plugin topics, `confirm` for merge, `openExternal`; the rest lives in `kumikit-plugin-github` (methods, UI plugin) |
+| Terminal | View tab (and splits) or right sidebar | Kernel PTY sessions, `pty.*` protocol and topic, keyboard capture in a view |
+| Browser | Right sidebar or view tab | Native child webviews in the shell, local port proxy, `openExternal` fallback in the browser client |
+
+## Steps
+
+Each phase ends with its verify step passing. Phases A and B can be released on their own
+(`v0.1.0-m10.1`, `v0.1.0-m10.2`, …).
+
+### Phase A — UI surfaces (ADR 0039, UI kernel and UI SDK only)
+
+- [ ] **A.1 — View tabs.** `web/kernel/src/app.svelte.ts` layout model: tabs become thread
+  or view tabs; any pane, splits, several instances with their own `args`, restore at
+  start, title, status light and dirty flag through a view handle. `TopBar`, `App` and
+  the tab menu follow. Tests: Vitest for the layout model and restore, Playwright for two
+  view tabs in a split.
+- [ ] **A.2 — `ctx.ui.openView`.** Open a view in the active pane or a new split, from
+  plugin code and from commands.
+- [ ] **A.3 — Workspace context.** `inspector.tab`, `sidebar.section` and `view` props carry
+  `{ connection, workspace? }` without an open thread.
+- [ ] **A.4 — Popover and dialog.** `ctx.ui.popover(anchor, mountable)` and
+  `ctx.ui.dialog(mountable, options)`, hosted by the UI kernel (focus in and back, Escape,
+  outside click, reduced motion). Move the `ui-chat` Schedule popover onto it. Light and
+  dark axe checks.
+- [ ] **A.5 — Placements and Move to….** `placements` in the manifest schema and in
+  `ctx.slots.register`; **Move to…** in the contribution menu, saved per client.
+- [ ] **A.6 — Panel buttons.** Declarative `composer.button` and `statusbar.button` for
+  iframe plugins, opening one of their panels in a popover, dialog or tab. Panel frames
+  inside popovers and dialogs get their own bridge.
+- [ ] **A.7 — `ctx.ui.openExternal`.** System browser in the desktop app through the
+  existing opener, a new tab in the browser client; first use per plugin and host shows
+  the URL.
+- [ ] **A.8 — UI SDK release.** New `web/sdk/api/<version>/` snapshot (slots, tokens),
+  `PUBLISHED`, `UI_SDK_VERSION`, templates and `07-ui-plugins.md`/`06-client.md`.
+- [ ] **A.9 — Verify.** `npm run check`, `npm test`, bundle budget, Playwright Chromium,
+  Linux desktop e2e, `check-templates.sh`, docs checks.
+
+### Phase B — Core capabilities for UI-facing plugins (ADR 0040)
+
+- [ ] **B.1 — `kumikit:host@0.3.0` WIT.** `topics`, `files` and `confirm` interfaces;
+  0.2.0 stays as published. Rust SDK modules and docs.
+- [ ] **B.2 — Plugin topics.** Host publish path, `plugin:<id>/<name>[/<workspace>]`
+  topics in the protocol (minor version), workspace filtering, manifest `topics`. Fixture
+  and generated TypeScript.
+- [ ] **B.3 — Files.** `list` (with `.gitignore`), `stat`, ranged `read`, `write`, `rename`,
+  `remove`, `create-dir`, `watch` on `spawn_blocking`. Denied-path test per operation;
+  `..` and symlink escape tests.
+- [ ] **B.4 — Confirm outside a turn.** Host call routed to the calling connection, UI kernel
+  dialog, `cancelled` with no client.
+- [ ] **B.5 — Plugin-owned lifetimes.** Watches keep the instance loaded; closed on
+  disable and stop. Footprint case with one idle watch.
+- [ ] **B.6 — Panel bridge.** Subscriptions to the topics of `requires.core` plugins, with
+  the workspace set to the tab's.
+- [ ] **B.7 — Test plugin and template.** `test-plugins/` plugin using files, topics and
+  confirm; a core-plus-UI plugin template that shows a file list.
+- [ ] **B.8 — Verify.** fmt, clippy (host and wasm), `cargo test --workspace`, protocol
+  fixtures and `tsc`, `npm` checks, Playwright, footprint, docs checks.
+
+### Phase C — Terminals (ADR 0041)
+
+- [ ] **C.1 — Supervisor PTYs.** `portable-pty` (license check, `cargo deny`), sessions with
+  scrollback, resize, exit, ownership; Unix and Windows.
+- [ ] **C.2 — Host and permission.** `pty.open` in `kumikit:host@0.3.0` (or 0.4.0 if 0.3.0
+  has shipped), the `pty` manifest permission with `$SHELL`, the denied-path test.
+- [ ] **C.3 — Protocol.** `pty.list`, `pty.write`, `pty.resize`, `pty.close`, `pty:<id>`
+  topic with scrollback reattach; workspace checks; panel bridge access for the owning
+  plugin.
+- [ ] **C.4 — Remote access.** **Allow terminals over remote access** per core, refused by
+  default over TLS and relay, allowed over SSH.
+- [ ] **C.5 — Keyboard capture.** A view can claim keys (Tab, Ctrl+…) the palette and app
+  shortcuts would otherwise take, with one documented escape chord.
+- [ ] **C.6 — Test plugin.** Minimal terminal test plugin driving `sh`/`cmd` in e2e:
+  type, see output, resize, reload the page and reattach.
+- [ ] **C.7 — Verify.** As B.8, plus PTY tests on all three OSes in CI.
+
+### Phase D — Browser (ADR 0042)
+
+- [ ] **D.1 — Shell webviews.** `webview.*` commands in `kumikit-shell` (child webviews
+  per plugin, bounds following the slot, no IPC, own data store), AGENTS.md shell rule
+  exception.
+- [ ] **D.2 — UI SDK.** `webview = true` manifest grant, `ctx.ui.webview(el, options)`,
+  hidden under popovers, dialogs, menus and the palette.
+- [ ] **D.3 — Local port proxy.** `proxy.open`/`proxy.close` in the protocol, HTTP and
+  WebSocket tunnel over the connection, loopback only, `ports` grant off for remote cores
+  by default. README privacy section.
+- [ ] **D.4 — Tests.** Desktop e2e webview suite (navigation, no IPC from the page, bounds
+  while resizing a split), proxy tests through a remote test core.
+- [ ] **D.5 — Verify.** As B.8, plus the desktop e2e on Linux and Windows.
+
+## Notes
+
+- The plugins themselves (browser, terminal, file explorer, GitHub viewer) live in their
+  own repositories or come from third parties. This repository ships only the surfaces,
+  capabilities, test plugins and templates.
+- `kumikit-plugin-github` needs its own work for the viewer: plugin methods for listing,
+  reading, merging and check runs, a UI plugin, and `confirm` before merging.
