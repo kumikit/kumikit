@@ -1,0 +1,14 @@
+# An inline UI plugin for the desktop tests (test only): a view with an address field that
+# shows pages in a native child webview (`ctx.ui.webview`) and opens core ports
+# (`ctx.ui.openPort`), and reports what the page did (ADR 0042).
+id = "test.ui-web"
+name = "Web test"
+version = "0.1.0"
+kind = ["ui"]
+api = "^0.1.12"
+[ui]
+entry = "index.js"
+webview = true
+ports = true
+[contributes]
+slots = [{ slot = "view", id = "web", title = "Web test" }]

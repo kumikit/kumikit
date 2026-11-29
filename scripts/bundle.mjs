@@ -71,6 +71,14 @@ for (const dir of ['test-plugins/ui-panel']) {
   cpSync(join(dir, 'dist'), join(target, 'dist'), { recursive: true });
 }
 
+// Test-only UI plugins written as plain modules (no build step).
+for (const dir of ['test-plugins/ui-web']) {
+  const id = tomlString(readFileSync(join(dir, 'plugin.toml'), 'utf8'), 'id');
+  const target = join(OUT, 'test-ui-plugins', id);
+  mkdirSync(target, { recursive: true });
+  for (const f of ['plugin.toml', 'index.js']) cpSync(join(dir, f), join(target, f));
+}
+
 // The browser client serves the same UI plugins itself.
 cpSync(join(OUT, 'ui-plugins'), join(OUT, 'ui-browser', 'ui-plugins'), { recursive: true });
 
