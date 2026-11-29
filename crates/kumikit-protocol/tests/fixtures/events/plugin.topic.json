@@ -1,0 +1,24 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "method": "events.event",
+    "params": {
+      "topic": "plugin:example.files/changes/ws_01J",
+      "seq": 1,
+      "time": "2026-11-29T10:00:00.000Z",
+      "kind": "plugin.topic",
+      "data": {
+        "plugin": "example.files",
+        "kind": "files.changed",
+        "data": {
+          "events": [
+            {
+              "path": "src/main.rs",
+              "kind": "modified"
+            }
+          ]
+        }
+      }
+    }
+  }
+]

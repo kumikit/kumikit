@@ -1,0 +1,12 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "method": "confirm.requested",
+    "params": {
+      "id": "cfm_01J",
+      "plugin": "example.files",
+      "summary": "Delete src/old.rs?",
+      "detail": "This permanently removes the file from the workspace."
+    }
+  }
+]

@@ -749,6 +749,29 @@ impl UsageEvent {
     }
 }
 
+/// An event published by a plugin on a `plugin:<id>/<name>[/<workspace>]` topic
+/// (`docs/spec/02-protocol.md#plugin-topics`, since 0.15). Uses the literal kind
+/// `"plugin.topic"` so it never collides with thread, workspace or usage event kinds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", content = "data")]
+pub enum PluginTopicEvent {
+    /// `plugin.topic`: a plugin-defined event (`{ plugin, kind, data }`).
+    #[serde(rename = "plugin.topic")]
+    Event(PluginEvent),
+}
+
+impl PluginTopicEvent {
+    /// Every kind string, in spec table order.
+    pub const KINDS: [&'static str; 1] = ["plugin.topic"];
+
+    /// This event's kind string.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            PluginTopicEvent::Event(_) => "plugin.topic",
+        }
+    }
+}
+
 /// An event on any topic. Kinds never overlap, so the `kind` string says which.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(untagged)]
@@ -759,6 +782,14 @@ pub enum TopicEvent {
     Workspace(WorkspaceEvent),
     /// A change in the core's usage data (since 0.12).
     Usage(UsageEvent),
+    /// An event published by a plugin on one of its topics (since 0.15).
+    Plugin(PluginTopicEvent),
+}
+
+impl From<PluginTopicEvent> for TopicEvent {
+    fn from(e: PluginTopicEvent) -> Self {
+        TopicEvent::Plugin(e)
+    }
 }
 
 impl From<UsageEvent> for TopicEvent {
