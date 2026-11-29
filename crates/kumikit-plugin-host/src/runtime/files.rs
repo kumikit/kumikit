@@ -818,6 +818,11 @@ mod win_watch {
 
     struct RawHandle(HANDLE);
     unsafe impl Send for RawHandle {}
+    impl RawHandle {
+        fn raw(&self) -> HANDLE {
+            self.0
+        }
+    }
     impl Drop for RawHandle {
         fn drop(&mut self) {
             if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
@@ -872,13 +877,13 @@ mod win_watch {
                 | FILE_NOTIFY_CHANGE_CREATION;
             while !stop.load(Ordering::Acquire) {
                 unsafe {
-                    ResetEvent(io_event.0);
+                    ResetEvent(io_event.raw());
                 }
                 let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
-                ov.hEvent = io_event.0;
+                ov.hEvent = io_event.raw();
                 let ok = unsafe {
                     ReadDirectoryChangesW(
-                        dir.0,
+                        dir.raw(),
                         buf.as_mut_ptr().cast(),
                         (buf.len() * std::mem::size_of::<u32>()) as u32,
                         i32::from(recursive),
@@ -891,16 +896,18 @@ mod win_watch {
                 if ok == 0 {
                     break;
                 }
-                let handles = [io_event.0, cancel_worker.raw()];
+                let handles = [io_event.raw(), cancel_worker.raw()];
                 let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
                 if wait != WAIT_OBJECT_0 || stop.load(Ordering::Acquire) {
+                    let mut cancelled_bytes = 0u32;
                     unsafe {
-                        CancelIoEx(dir.0, &ov);
+                        CancelIoEx(dir.raw(), &ov);
+                        let _ = GetOverlappedResult(dir.raw(), &ov, &mut cancelled_bytes, 1);
                     }
                     break;
                 }
                 let mut bytes = 0u32;
-                let got = unsafe { GetOverlappedResult(dir.0, &ov, &mut bytes, 0) };
+                let got = unsafe { GetOverlappedResult(dir.raw(), &ov, &mut bytes, 0) };
                 if got == 0 {
                     let _ = unsafe { GetLastError() };
                     break;
