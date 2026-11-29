@@ -29,4 +29,22 @@ describe('SlotHost', () => {
     expect(mounts).toBe(1);
     unmount(host);
   });
+
+  it('counts a contribution that throws once, not again and again', () => {
+    const slots = new SlotRegistry();
+    let mounts = 0;
+    const contribution = {
+      mount() {
+        mounts++;
+        throw new Error('boom');
+      },
+    };
+    const target = document.createElement('div');
+    const host = mount(SlotHost, { target, props: { plugin: 'a.b', contribution, props: {}, slots } });
+    flushSync();
+    expect(mounts).toBe(1);
+    expect(slots.failures['a.b']).toBe(1);
+    expect(target.textContent).toContain('could not show this part: boom');
+    unmount(host);
+  });
 });
