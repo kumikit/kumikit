@@ -4,6 +4,7 @@
 <script lang="ts">
   import type { Kernel } from '../app.svelte';
   import Icon from './Icon.svelte';
+  import PluginButton from './PluginButton.svelte';
   import SlotHost from './SlotHost.svelte';
 
   let { kernel }: { kernel: Kernel } = $props();
@@ -68,6 +69,9 @@
   <div class="group">
     {#each kernel.slotsIn('statusbar.item') as entry (entry)}
       <SlotHost plugin={entry.plugin} contribution={entry.contribution} props={{}} slots={kernel.slots} />
+    {/each}
+    {#each kernel.slotsIn('statusbar.button') as entry (entry)}
+      <PluginButton {kernel} plugin={entry.plugin} button={entry.contribution} variant="statusbar" />
     {/each}
 
     {#if kernel.updates.phase === 'waiting_idle'}

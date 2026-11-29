@@ -10,8 +10,16 @@ use serde::Deserialize;
 /// The UI SDK version this Kumikit provides; manifests' `api` ranges must accept it.
 pub const UI_SDK_VERSION: &str = "0.1.8";
 
-/// Slots a sandboxed panel may contribute to (07-ui-plugins, Level 2).
-pub const PANEL_SLOTS: &[&str] = &["sidebar.section", "inspector.tab", "view", "settings.page"];
+/// Slots a sandboxed panel may contribute to (07-ui-plugins, Level 2), including the
+/// declarative buttons that open a frame of it (UI SDK 0.1.9).
+pub const PANEL_SLOTS: &[&str] = &[
+    "sidebar.section",
+    "inspector.tab",
+    "view",
+    "settings.page",
+    "composer.button",
+    "statusbar.button",
+];
 
 /// The manifest file name.
 pub const MANIFEST: &str = "plugin.toml";
@@ -198,6 +206,14 @@ pub fn check(dir: &Path) -> Result<(String, String, serde_json::Value), String> 
                     "a sandboxed panel cannot contribute to `{slot}`; it can use {}",
                     PANEL_SLOTS.join(", ")
                 ));
+            }
+            // A button's icon is a file of the package (an SVG the UI kernel draws).
+            if let Some(icon) = entry.get("icon").and_then(toml::Value::as_str) {
+                if icon.ends_with(".svg") {
+                    inside(dir, icon, "the icon", &mut problems);
+                } else {
+                    problems.push(format!("the icon `{icon}` must be an .svg file"));
+                }
             }
         }
     }

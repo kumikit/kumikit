@@ -71,10 +71,13 @@ fn wrong_structures_are_refused() {
                 {"slot": "inspector.tab", "id": "x", "title": "X", "placements": ["statusbar.item"]}
             ])
         }),
-        ("palette not a boolean", |m| {
-            m["contributes"]["slots"] =
-                serde_json::json!([{"slot": "view", "id": "x", "title": "X", "palette": "no"}])
-        }),
+        (
+            "palette not a boolean",
+            |m| {
+                m["contributes"]["slots"] =
+                    serde_json::json!([{"slot": "view", "id": "x", "title": "X", "palette": "no"}])
+            },
+        ),
     ];
     for (name, change) in cases {
         let mut m = base.clone();

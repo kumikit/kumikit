@@ -6,7 +6,7 @@ import type { Page } from '@playwright/test';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-import { ROOT, command, expect, open, test } from './fixtures';
+import { ROOT, command, expect, modelButton, open, test } from './fixtures';
 import { writeKkp } from './kkp';
 
 const PANEL = join(ROOT, 'target/bundle/test-ui-plugins/test.ui-panel');
@@ -138,5 +138,72 @@ test('a panel moves from the left sidebar to a main tab and to the right sidebar
   await axe(page, 'inspector tab menu');
   await panelMenu.getByRole('menuitem', { name: 'Move to the left sidebar' }).click();
   expect(await slotOf(page.getByRole('region', { name: 'Panel test' }).frameLocator('iframe'))).toBe('sidebar.section');
+});
+
+test('panel buttons open a frame of the panel in a dialog and in a composer popover', async ({ page, kk }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const refused: string[] = [];
+  page.on('console', (m) => {
+    if (/img-src|icon\.svg/.test(m.text())) refused.push(m.text());
+  });
+  await open(page, kk);
+  await kk.pick(writeKkp(join(kk.work, 'panel.kkp'), files(PANEL)));
+  await command(page, 'Manage plugins');
+  const client = page.getByRole('region', { name: 'On this client' });
+  await client.getByRole('button', { name: 'Install from file…' }).click();
+  await expect(client.getByRole('listitem').filter({ hasText: 'test.ui-panel' })).toContainText('Enabled');
+  // An agent and a thread, for the composer.
+  await kk.pick(kk.provider('claude-text'));
+  await page.getByRole('region', { name: /On this core/ }).getByRole('button', { name: 'Install from folder…' }).click();
+  await page.getByRole('button', { name: 'Grant and enable' }).click();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await kk.pick(kk.project);
+  await page.getByRole('navigation', { name: 'Workspaces', exact: true }).getByRole('button', { name: 'Open folder…' }).click();
+  await expect(modelButton(page)).toBeVisible();
+  await page.getByLabel('Message').fill('Say hello');
+  await page.getByLabel('Message').press('Enter');
+  await expect(page.getByRole('log', { name: 'Transcript' })).toContainText(' out');
+
+  const opened = async () => {
+    const out = page.frameLocator('.kk-overlay iframe').locator('#out[data-ready="1"]');
+    await expect(out).toBeVisible({ timeout: 15_000 });
+    return (JSON.parse((await out.textContent())!) as { slot: string; opened: { contribution: string; composer: boolean } });
+  };
+
+  // The status bar button: its text, then a small dialog with a frame of the panel.
+  const statusButton = page.getByRole('contentinfo').getByRole('button', { name: 'Probe (Panel status)' });
+  // Its icon is the plugin's own SVG, drawn as a mask in the text color, under the CSP.
+  const mask = await statusButton.locator('[data-kk-icon]').evaluate((el) => getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage);
+  expect(mask).toContain('icon.svg');
+  for (const theme of ['Theme: Kumikit Light', 'Theme: Kumikit Dark']) {
+    await command(page, theme);
+    await statusButton.click();
+    const dialog = page.getByRole('dialog', { name: 'Panel status' });
+    await expect(dialog).toBeVisible();
+    expect(await opened()).toMatchObject({ slot: 'dialog', opened: { contribution: 'status-probe', composer: false } });
+    await axe(page, `${theme}, panel dialog`);
+    // The panel closes its own dialog; focus goes back to the button.
+    await page.frameLocator('.kk-overlay iframe').getByRole('button', { name: 'Done' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(statusButton).toBeFocused();
+  }
+
+  // The composer button: a popover whose frame inserts into the composer.
+  const composerButton = page.locator('main').getByRole('button', { name: 'Insert from panel' });
+  await composerButton.click();
+  const popover = page.getByRole('dialog', { name: 'Insert from panel' });
+  await expect(popover).toBeVisible();
+  expect(await opened()).toMatchObject({ slot: 'popover', opened: { contribution: 'compose-probe', composer: true } });
+  await axe(page, 'panel popover');
+  await page.frameLocator('.kk-overlay iframe').getByRole('button', { name: 'Insert hello' }).click();
+  await expect(popover).toHaveCount(0);
+  await expect(page.getByLabel('Message')).toHaveValue(/hello from the panel/);
+  // Escape closes it too.
+  await composerButton.click();
+  await expect(popover).toBeVisible();
+  await opened();
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+  expect(refused).toEqual([]);
 });
 

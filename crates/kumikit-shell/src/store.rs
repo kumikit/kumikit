@@ -607,6 +607,54 @@ slots = [{ slot = "inspector.tab", id = "p", title = "P" }]
     }
 
     #[test]
+    fn a_panel_may_contribute_buttons_whose_icon_is_in_the_package() {
+        let root = tempfile::tempdir().unwrap();
+        let s = store(root.path());
+        let panel = |slots: &str| {
+            UI.replace(
+                "entry = \"dist/index.js\"",
+                "entry = \"dist/index.html\"\nisolation = \"iframe\"",
+            )
+            .replace(
+                "slots = [{ slot = \"inspector.tab\", id = \"p\", title = \"P\" }]",
+                slots,
+            )
+        };
+        let buttons = panel(
+            r#"slots = [
+  { slot = "statusbar.button", id = "s", title = "S", icon = "icon.svg", opens = { in = "dialog" } },
+  { slot = "composer.button", id = "c", title = "C", opens = { in = "popover" } },
+]"#,
+        );
+        let files = [
+            ("dist/index.html", "<!doctype html>"),
+            ("icon.svg", "<svg/>"),
+        ];
+        s.install(&package(root.path(), "ok", &buttons, &files))
+            .unwrap();
+        s.remove("community.panel").unwrap();
+
+        let cases = [
+            ("no-icon", buttons.clone(), "the icon `icon.svg` is missing"),
+            (
+                "png",
+                buttons.replace("icon.svg", "icon.png"),
+                "must be an .svg file",
+            ),
+            (
+                "escape",
+                buttons.replace("icon.svg", "../icon.svg"),
+                "must be a relative path inside the package",
+            ),
+        ];
+        for (name, manifest, expected) in cases {
+            let p = package(root.path(), name, &manifest, &files[..1]);
+            let err = s.install(&p).unwrap_err().to_string();
+            assert!(err.contains(expected), "{name}: {err}");
+        }
+    }
+
+    #[test]
     fn refuses_what_it_cannot_load() {
         let root = tempfile::tempdir().unwrap();
         let s = store(root.path());

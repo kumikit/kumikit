@@ -67,7 +67,7 @@ for (const dir of ['test-plugins/ui-panel']) {
   const target = join(OUT, 'test-ui-plugins', id);
   run('npx', ['vite', 'build', '--logLevel', 'warn'], { cwd: dir });
   mkdirSync(target, { recursive: true });
-  for (const f of ['plugin.toml', 'index.html', 'panel.css']) cpSync(join(dir, f), join(target, f));
+  for (const f of ['plugin.toml', 'index.html', 'panel.css', 'icon.svg']) cpSync(join(dir, f), join(target, f));
   cpSync(join(dir, 'dist'), join(target, 'dist'), { recursive: true });
 }
 

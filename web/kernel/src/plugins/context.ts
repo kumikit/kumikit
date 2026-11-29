@@ -7,6 +7,8 @@ import { renderMarkdown } from '../declarative/markdown';
 import { variantKey } from '../theme/engine.svelte';
 import { openModelPicker } from '../ui/open-model-picker';
 import { openOverlay } from '../ui/overlay';
+import PluginButton from '../ui/PluginButton.svelte';
+import { mount, unmount } from 'svelte';
 
 function fallbackText(item: TranscriptItem): string {
   return item.kind === 'message' || item.kind === 'reasoning' ? item.text : `${item.kind}\n${JSON.stringify(item, null, 2)}`;
@@ -49,7 +51,13 @@ export function createContext(k: Kernel, id: string, dispose: (() => void)[]): P
   return {
     id,
     slots: {
-      register: (slot, contribution) => keep(k.slots.register(id, slot, contribution)),
+      register: (slot, contribution) => {
+        // Panel buttons open a frame of a panel document, which inline plugins do not have.
+        if (slot === 'composer.button' || slot === 'statusbar.button') {
+          throw new Error(`${slot} is declared in a sandboxed panel plugin's manifest`);
+        }
+        return keep(k.slots.register(id, slot, contribution));
+      },
     },
     commands: {
       register: (spec, handler) => keep(k.commands.register(spec, handler, id)),
@@ -193,6 +201,26 @@ export function createContext(k: Kernel, id: string, dispose: (() => void)[]): P
             k.slots.fail(entry.plugin, e);
             wrap.remove();
           }
+        }
+        // Sandboxed plugins' declarative composer buttons, for this composer's thread.
+        for (const entry of k.slotsIn('composer.button', props.address.connection)) {
+          const wrap = el.ownerDocument.createElement('span');
+          wrap.className = 'kk-composer-accessory';
+          el.append(wrap);
+          const c = mount(PluginButton, {
+            target: wrap,
+            props: {
+              kernel: k,
+              plugin: entry.plugin,
+              button: entry.contribution,
+              variant: 'composer',
+              scope: { connection: props.address.connection, workspace: props.address.workspace, insert: (t: string) => props.insert(t) },
+            },
+          });
+          cleanups.push(() => {
+            void unmount(c);
+            wrap.remove();
+          });
         }
         return () => {
           for (const fn of cleanups) fn();

@@ -3,7 +3,7 @@
  * inline modules with a plugin context, and mounting sandboxed iframe panels.
  * Themes are plain resource files loaded separately by the theme engine (ADR 0037).
  */
-import { PLACEMENTS, type Plugin, type SettingsSchema } from '@kumikit/ui-sdk';
+import { PLACEMENTS, type PanelButton, type PanelButtonOpens, type Plugin, type SettingsSchema } from '@kumikit/ui-sdk';
 import { mount, unmount } from 'svelte';
 
 import type { Kernel } from '../app.svelte';
@@ -11,7 +11,26 @@ import Form from '../declarative/Form.svelte';
 import type { ClientPluginEntry, ClientRef } from '../platform/index';
 import { createContext } from './context';
 import { closeOverlaysOf } from '../ui/overlay';
-import { PANEL_SLOTS, mountPanel } from './panel';
+import { PANEL_BUTTON_SLOTS, PANEL_SLOTS, mountPanel, type PanelPlugin } from './panel';
+
+/** A button's `opens`, if it is one the UI kernel knows. */
+function parseOpens(v: unknown): PanelButtonOpens | undefined {
+  if (typeof v !== 'object' || v === null) return undefined;
+  const o = v as Record<string, unknown>;
+  if (o.in === 'popover') return { in: 'popover' };
+  if (o.in === 'dialog') {
+    return o.size === 'small' || o.size === 'medium' || o.size === 'large' ? { in: 'dialog', size: o.size } : { in: 'dialog' };
+  }
+  if (o.in === 'tab' && typeof o.view === 'string') return { in: 'tab', view: o.view };
+  return undefined;
+}
+
+/** A relative path to an SVG inside the package: no `..`, no scheme, nothing CSS could
+ * misread. */
+export function iconPath(v: unknown): string | undefined {
+  if (typeof v !== 'string' || !/^[A-Za-z0-9_][A-Za-z0-9._/-]*\.svg$/.test(v)) return undefined;
+  return v.split('/').some((part) => part === '..' || part === '.' || part === '') ? undefined : v;
+}
 
 /** What the UI kernel reads from a UI plugin manifest. */
 export interface ClientManifest {
@@ -24,7 +43,17 @@ export interface ClientManifest {
   ui?: { entry: string; isolation?: string; network?: string[] };
   contributes?: {
     settings?: string;
-    slots?: { slot?: unknown; id?: unknown; title?: unknown; palette?: unknown; placements?: unknown }[];
+    slots?: {
+      slot?: unknown;
+      id?: unknown;
+      title?: unknown;
+      palette?: unknown;
+      placements?: unknown;
+      icon?: unknown;
+      text?: unknown;
+      tooltip?: unknown;
+      opens?: unknown;
+    }[];
   };
   /** Core plugins this UI plugin needs, `<id>@<range>` (07-ui-plugins). */
   requires?: { core?: string[] };
@@ -54,8 +83,15 @@ export class ClientPlugins {
   loaded = $state(false);
   bundled: Bundled = {};
   #active = new Map<string, { plugin: Plugin; dispose: (() => void)[] }>();
+  #panels = new Map<string, PanelPlugin>();
 
   constructor(private readonly kernel: Kernel) {}
+
+  /** An active sandboxed plugin's panel document and requirements, for frames opened
+   * from its buttons. */
+  panelOf(id: string): PanelPlugin | undefined {
+    return this.#panels.get(id);
+  }
 
   /** A plugin's `requires.core` entries, if it has any. */
   requiresOf(id: string): string[] | undefined {
@@ -144,8 +180,24 @@ export class ClientPlugins {
     const k = this.kernel;
     const id = p.entry.id;
     const plugin = { id, entry, requires: (this.requiresOf(id) ?? []).map((r) => r.split('@')[0]!) };
+    this.#panels.set(id, plugin);
+    dispose.push(() => this.#panels.delete(id));
     for (const c of p.manifest.contributes?.slots ?? []) {
       const slot = String(c.slot);
+      if ((PANEL_BUTTON_SLOTS as readonly string[]).includes(slot)) {
+        const opens = parseOpens(c.opens);
+        if (typeof c.id !== 'string' || typeof c.title !== 'string' || !opens) {
+          k.notify(`${p.manifest.name}: a ${slot} needs an id, a title and what it opens`, 'warning');
+          continue;
+        }
+        const button: PanelButton = { id: c.id, title: c.title, opens };
+        const icon = iconPath(c.icon);
+        if (icon) button.icon = icon;
+        if (typeof c.text === 'string') button.text = c.text.slice(0, 40);
+        if (typeof c.tooltip === 'string') button.tooltip = c.tooltip.slice(0, 200);
+        dispose.push(k.slots.register(id, slot as 'statusbar.button', button));
+        continue;
+      }
       if (!(PANEL_SLOTS as readonly string[]).includes(slot) || typeof c.id !== 'string') {
         k.notify(`${p.manifest.name}: a sandboxed panel cannot go in ${slot}`, 'warning');
         continue;

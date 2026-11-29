@@ -62,4 +62,19 @@ if (ctx.view) {
   await ctx.view.setStatus('running');
   results.view = { key: ctx.view.key, loads, address: ctx.address };
 }
+// In a popover or dialog a panel button opened: report where, and offer to insert into
+// the composer (from a composer button) and to close.
+if (ctx.slot === 'popover' || ctx.slot === 'dialog') {
+  results.opened = { contribution: ctx.contribution, address: ctx.address, composer: Boolean(ctx.composer) };
+  if (ctx.composer) {
+    const insert = document.createElement('button');
+    insert.textContent = 'Insert hello';
+    insert.addEventListener('click', () => void ctx.composer!.insert('hello from the panel').then(() => ctx.ui.close()));
+    document.body.append(insert);
+  }
+  const close = document.createElement('button');
+  close.textContent = 'Done';
+  close.addEventListener('click', () => void ctx.ui.close());
+  document.body.append(close);
+}
 show();

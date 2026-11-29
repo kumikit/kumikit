@@ -41,7 +41,7 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
   dark axe checks.
 - [x] **A.5 — Placements and Move to….** `placements` in the manifest schema and in
   `ctx.slots.register`; **Move to…** in the contribution menu, saved per client.
-- [ ] **A.6 — Panel buttons.** Declarative `composer.button` and `statusbar.button` for
+- [x] **A.6 — Panel buttons.** Declarative `composer.button` and `statusbar.button` for
   iframe plugins, opening one of their panels in a popover, dialog or tab. Panel frames
   inside popovers and dialogs get their own bridge.
 - [ ] **A.7 — `ctx.ui.openExternal`.** System browser in the desktop app through the
@@ -67,7 +67,8 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
 - [ ] **B.5 — Plugin-owned lifetimes.** Watches keep the instance loaded; closed on
   disable and stop. Footprint case with one idle watch.
 - [ ] **B.6 — Panel bridge.** Subscriptions to the topics of `requires.core` plugins, with
-  the workspace set to the tab's.
+  the workspace set to the tab's. Live text for panel buttons from such a topic (A.6
+  shipped static text).
 - [ ] **B.7 — Test plugin and template.** `test-plugins/` plugin using files, topics and
   confirm; a core-plus-UI plugin template that shows a file list.
 - [ ] **B.8 — Verify.** fmt, clippy (host and wasm), `cargo test --workspace`, protocol
@@ -136,4 +137,9 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
   `slot` already name it). Placements are `sidebar.section`, `inspector.tab` and `view`.
   "Move to…" is three flat items rather than a submenu, since the context menu has no
   submenus.
+- **A.6 findings:** no declarative status exists for UI plugins (`StatusItem` is an unused
+  type), so button text is static until plugin topics (B.6). Buttons are manifest-only
+  (an inline plugin has no panel document to open) and the shell's store now accepts the
+  two slots for panels and checks that an `icon` is an `.svg` in the package. The new
+  slots made the `web/sdk/api/0.1.9/` snapshot necessary here rather than in A.8.
 

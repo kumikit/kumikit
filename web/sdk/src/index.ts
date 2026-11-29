@@ -298,7 +298,34 @@ export interface SlotContributions {
   /** `palette: false` leaves the view out of the palette's "Open …" entries, for a view
    * that needs `args` to be useful (since 0.1.9). */
   view: { id: string; title: string; palette?: boolean } & Placeable & Mountable<ViewProps>;
+  /** Declared in a sandboxed panel plugin's manifest only (since 0.1.9). */
+  'composer.button': PanelButton;
+  /** Declared in a sandboxed panel plugin's manifest only (since 0.1.9). */
+  'statusbar.button': PanelButton;
   command: CommandSpec;
+}
+
+/** What a panel button opens: a new frame of the plugin's panel document in a popover
+ * next to the button or in a dialog (its `hello.slot` is `popover` or `dialog`, and
+ * `contribution` the button's id), or one of the plugin's views as a tab (since 0.1.9). */
+export type PanelButtonOpens =
+  | { in: 'popover' }
+  | { in: 'dialog'; size?: 'small' | 'medium' | 'large' }
+  | { in: 'tab'; view: string };
+
+/** A declarative `composer.button` or `statusbar.button` of a sandboxed panel plugin
+ * (since 0.1.9). */
+export interface PanelButton {
+  id: string;
+  /** The button's accessible name, and the popover's or dialog's title. */
+  title: string;
+  /** An SVG in the plugin's package, drawn in the text color. */
+  icon?: string;
+  /** Text next to the icon (status bar buttons). */
+  text?: string;
+  /** Shown on hover; the title when absent. */
+  tooltip?: string;
+  opens: PanelButtonOpens;
 }
 
 /** A palette command. */

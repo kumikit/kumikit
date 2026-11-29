@@ -33,7 +33,8 @@ export class PanelError extends Error {
 
 /** Where the panel is shown. */
 export interface PanelHello {
-  /** The slot (`inspector.tab`, `sidebar.section`, `view`, `settings.page`). */
+  /** The slot (`inspector.tab`, `sidebar.section`, `view`, `settings.page`), or `popover`
+   * or `dialog` when a panel button opened it (since 0.1.9). */
   slot: string;
   /** The contribution's id from the manifest. */
   contribution: string;
@@ -43,6 +44,8 @@ export interface PanelHello {
   /** In a view tab: the instance's key and the `args` it was opened or restored with
    * (since 0.1.9). */
   view?: { key: string; args?: unknown };
+  /** In a popover or dialog opened from a `composer.button` (since 0.1.9). */
+  composer?: boolean;
 }
 
 export interface PanelContext {
@@ -77,6 +80,14 @@ export interface PanelContext {
     /** Opens one of this plugin's views as a tab, for the panel's core and workspace;
      * resolves with the instance's key (since 0.1.9). */
     openView(id: string, args?: unknown, options?: OpenViewOptions): Promise<string>;
+    /** In a popover or dialog (`slot` is `popover` or `dialog`): closes it (since 0.1.9). */
+    close(): Promise<void>;
+  };
+  /** In a popover or dialog opened from a `composer.button`: the composer it came from
+   * (since 0.1.9). */
+  composer?: {
+    /** Inserts text at the composer's cursor. */
+    insert(text: string): Promise<void>;
   };
   /** In a view tab, what the view may change about its tab (`ViewHandle`, made
    * asynchronous; since 0.1.9). Absent in other slots. */
@@ -229,7 +240,9 @@ function start(port: MessagePort, win: Window, ready: (ctx: PanelContext) => voi
         const r = (await request('ui.openView', { id, args, pane: options?.pane, reuse: options?.reuse })) as { key: string };
         return r.key;
       },
+      close: async () => void (await request('ui.close', {})),
     },
+    ...(hello.composer ? { composer: { insert: async (text: string) => void (await request('composer.insert', { text })) } } : {}),
     ...(hello.view
       ? {
           view: {

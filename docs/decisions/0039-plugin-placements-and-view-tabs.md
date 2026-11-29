@@ -61,7 +61,12 @@ and the UI SDK can't do that today:
 5. **Declarative buttons for panels.** An iframe plugin may contribute a declarative
    `composer.button` or `statusbar.button` (icon, label, tooltip, optional live text
    through its declarative status) that opens one of its own panels in a popover, a
-   dialog or a tab. It still cannot mount code into the composer or status bar.
+   dialog or a tab. It still cannot mount code into the composer or status bar. As
+   implemented in phase A the text is static: no declarative status for UI plugins exists
+   yet, so live text waits for plugin topics
+   ([ADR 0040](0040-core-capabilities-for-ui-facing-plugins.md)), which can push it from
+   a `requires.core` plugin. These buttons are declared in the manifest only; inline
+   plugins use `composer.accessory` and `statusbar.item`.
 6. **External links.** `ctx.ui.openExternal(url)` opens `https` URLs (and `http` on
    `localhost`) in the system browser after the UI kernel shows the full URL the first
    time for each plugin and host. In the browser client it opens a new browser tab.

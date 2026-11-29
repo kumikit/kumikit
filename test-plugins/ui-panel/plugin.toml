@@ -12,4 +12,6 @@ isolation = "iframe"
 slots = [
   { slot = "sidebar.section", id = "probe", title = "Panel test", placements = ["sidebar.section", "inspector.tab", "view"] },
   { slot = "view", id = "probe-view", title = "Panel view" },
+  { slot = "statusbar.button", id = "status-probe", title = "Panel status", text = "Probe", icon = "icon.svg", opens = { in = "dialog", size = "small" } },
+  { slot = "composer.button", id = "compose-probe", title = "Insert from panel", icon = "icon.svg", opens = { in = "popover" } },
 ]

@@ -24,6 +24,8 @@ that core's code in your webview ([ADR 0007](../decisions/0007-core-plugins-decl
 | `transcript.renderer` | A renderer for an event kind, including `plugin.event` kinds |
 | `settings.page` | A page in Settings |
 | `view` | A view opened as a tab in any pane, several times, each with its own `args` ([06](06-client.md#view-tabs)) |
+| `composer.button` | A sandboxed panel plugin's declarative button in the message composer (since 0.1.9) |
+| `statusbar.button` | A sandboxed panel plugin's declarative status bar button (since 0.1.9) |
 | `command` | A palette command |
 
 Slots are versioned with the UI SDK. Adding a slot is a minor change.
@@ -128,8 +130,26 @@ slots = [{ slot = "inspector.tab", id = "git-graph", title = "Graph" }]
 Decided in [ADR 0019](../decisions/0019-sandboxed-panels.md).
 
 - **Slots.** A panel contributes through `[contributes] slots` to `sidebar.section`,
-  `inspector.tab`, `view` or `settings.page`; other slots are refused for `iframe`
-  plugins. Its document is loaded only when its slot is shown.
+  `inspector.tab`, `view` or `settings.page`, and declares `composer.button` and
+  `statusbar.button` buttons; other slots are refused for `iframe` plugins. Its document
+  is loaded only when its slot is shown.
+- **Buttons.** A button entry has `id`, `title` (its accessible name and the title of what
+  it opens), an optional `icon` (an `.svg` in the package, drawn in the text color as a
+  mask), `text` (next to the icon, up to 40 characters), `tooltip`, and `opens`:
+  `{ in = "popover" }` (next to the button), `{ in = "dialog", size = "small" }` (or
+  `medium`, `large`) or `{ in = "tab", view = "<view id>" }` (opens or focuses one of the
+  plugin's views). A popover or dialog holds a new frame of the panel document with its
+  own bridge; its `hello.slot` is `popover` or `dialog`, `contribution` the button's id,
+  and `ui.close()` closes it. A frame opened from a composer button acts for that
+  composer's thread and has `composer.insert(text)`. Pressing the button again closes
+  what it opened.
+
+  ```toml
+  slots = [
+    { slot = "statusbar.button", id = "prs", title = "Pull requests", icon = "pr.svg", text = "PRs", opens = { in = "dialog", size = "large" } },
+    { slot = "composer.button", id = "snippets", title = "Snippets", icon = "snip.svg", opens = { in = "popover" } },
+  ]
+  ```
 - **Frame.** `<iframe sandbox="allow-scripts">` loading `[ui] entry` from the plugin's own
   URL (`kumikit-plugin://<id>/`, `http://kumikit-plugin.localhost/<id>/` on WebView2,
   `/ui-plugins/<id>/` in the browser client), with no referrer. Without
@@ -156,7 +176,8 @@ Decided in [ADR 0019](../decisions/0019-sandboxed-panels.md).
   `connection.subscribe`, `threads.watch`, `theme` (tokens, appearance, `onChange`; the SDK
   applies the tokens to the panel's document as `--kk-*` properties and the UI kernel
   pushes changes live), `storage` (async `get`, `set`, `delete`), `notify`, and
-  `commands.run` for the plugin's own commands. In a view tab it also has `view`: the
+  `commands.run` for the plugin's own commands, `ui.openView` for its own views, and, in
+  a popover or dialog, `ui.close` (and `composer.insert` from a composer button). In a view tab it also has `view`: the
   instance's `key` and `args`, and `setTitle`, `setStatus`, `setDirty`, `setArgs` and
   `close` (since 0.1.9).
 - **What a panel may call.** Only its tab's connection (for a panel in a view tab, the
