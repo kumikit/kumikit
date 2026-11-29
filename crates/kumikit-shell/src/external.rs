@@ -2,7 +2,7 @@
 //! checks them and asks the user first; the shell checks them again, because the webview
 //! is not trusted with what reaches the system's opener.
 
-use tauri::Url;
+use url::Url;
 
 /// Why a link is refused.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
