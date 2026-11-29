@@ -134,6 +134,18 @@ export class CoreConnection {
   }
 
   /** Calls a method on the core. Rejects with `disconnected` while not ready. */
+  /** Serves port proxy `id` (from `proxy.open`) on this machine; the URL to load, or
+   * undefined where this platform cannot listen (ADR 0042). */
+  async servePort(id: string, port: number, ticket?: string): Promise<string | undefined> {
+    const proxy = this.#line?.proxy;
+    return proxy ? proxy.listen(id, port, ticket) : undefined;
+  }
+
+  /** Stops serving port proxy `id` on this machine. */
+  async unservePort(id: string): Promise<void> {
+    await this.#line?.proxy?.close(id);
+  }
+
   call<M extends keyof Methods>(method: M, params: Methods[M]['params']): Promise<Methods[M]['result']> {
     if (!this.#rpc || this.status !== 'ready') {
       return Promise.reject(new RpcError('disconnected', 'not connected'));

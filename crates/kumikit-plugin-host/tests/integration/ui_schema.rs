@@ -27,6 +27,7 @@ fn first_party_and_test_manifests_validate() {
         "plugins/ui-usage/plugin.toml",
         "test-plugins/panel-smoke/plugins/test.panel-smoke/plugin.toml",
         "test-plugins/ui-panel/plugin.toml",
+        "test-plugins/ui-web/plugin.toml",
     ] {
         let m = manifest(path);
         let errors: Vec<String> = v.iter_errors(&m).map(|e| e.to_string()).collect();

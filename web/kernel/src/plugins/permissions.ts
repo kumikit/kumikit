@@ -45,11 +45,16 @@ export function describePermissions(p: Permissions): string[] {
 export const startsPrograms = (p: Permissions): boolean => p.spawn.length > 0 || (p.pty?.length ?? 0) > 0;
 
 /** What a UI plugin needs, in plain words (07-ui-plugins). */
-export function describeUiNeeds(_kind: string[], ui: { isolation?: string; network?: string[]; requiresCore?: string[] }): string[] {
+export function describeUiNeeds(
+  _kind: string[],
+  ui: { isolation?: string; network?: string[]; requiresCore?: string[]; webview?: boolean; ports?: boolean },
+): string[] {
   const lines: string[] = [];
   if (ui.isolation === 'iframe') lines.push('runs in a sandboxed panel: it sees only its own tab’s core, read-only');
   else lines.push('runs its code inside the app, with full access to the app and every connected core (asks for trust)');
   for (const h of ui.network ?? []) lines.push(`can connect to ${h}`);
+  if (ui.webview === true) lines.push('can show web pages');
+  if (ui.ports === true) lines.push('can open web servers running on a core’s machine');
   for (const r of ui.requiresCore ?? []) lines.push(`shows only on cores with ${r}`);
   return lines;
 }

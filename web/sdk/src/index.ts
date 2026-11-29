@@ -519,7 +519,68 @@ export interface PluginContext {
      * in the desktop app, a new tab in the browser client. The first link to each host
      * shows the whole URL and asks. Resolves with whether it was opened (since 0.1.9). */
     openExternal?(url: string): Promise<boolean>;
+    /** Shows a web page over `el` in a native child webview that follows the element's
+     * position and size (since 0.1.12). Desktop app only, for plugins whose manifest has
+     * `webview = true`; returns `undefined` elsewhere (fall back to `openExternal`). The
+     * page gets no access to the app, only `http`, `https` and `about:blank` load, and it
+     * is hidden (a placeholder shows instead) while a popover, dialog, menu or the
+     * palette covers it. It closes when `close` is called or the plugin is disabled. */
+    webview?(el: HTMLElement, options: WebviewOptions): WebviewHandle | undefined;
+    /** Makes a port on the core's machine loopback reachable from this client and resolves
+     * with the URL to load, or `undefined` where that is not possible (since 0.1.12). For
+     * plugins whose manifest has `ports = true`. On the local core the URL is the port
+     * itself; on a remote core the desktop app tunnels to it, which the user must allow
+     * for that core. Rejects with the core's error (for example `permission_denied`). */
+    openPort?(port: number, options?: OpenPortOptions): Promise<PortProxy | undefined>;
   };
+}
+
+/** Options of `ctx.ui.webview` (since 0.1.12). */
+export interface WebviewOptions {
+  /** The first page: `http(s)://…` or `about:blank`. */
+  url: string;
+}
+
+/** What a page in a plugin's webview did (since 0.1.12). */
+export type WebviewEvent =
+  | { kind: 'loading'; url: string }
+  | { kind: 'loaded'; url: string }
+  | { kind: 'title'; title: string }
+  /** The page asked for a new window; nothing was opened. */
+  | { kind: 'new_window'; url: string }
+  /** The page tried to leave `http`/`https`; it was stopped. */
+  | { kind: 'blocked'; url: string };
+
+/** A plugin's web page in a native child webview (since 0.1.12). */
+export interface WebviewHandle {
+  /** The current page's URL, as last reported. */
+  readonly url: string;
+  /** The current page's title, as last reported. */
+  readonly title: string;
+  /** Whether a page is loading. */
+  readonly loading: boolean;
+  navigate(url: string): Promise<void>;
+  back(): Promise<void>;
+  forward(): Promise<void>;
+  reload(): Promise<void>;
+  /** Follows what the page does; returns a function that stops. */
+  onEvent(fn: (event: WebviewEvent) => void): Dispose;
+  /** Closes the page. The handle does nothing after. */
+  close(): void;
+}
+
+/** Options of `ctx.ui.openPort` (since 0.1.12). */
+export interface OpenPortOptions {
+  /** The core whose machine has the port; defaults to the active tab's. */
+  connection?: string;
+}
+
+/** A port on a core's machine, reachable from this client (since 0.1.12). */
+export interface PortProxy {
+  /** The URL to load, for example `http://127.0.0.1:53817/`. */
+  readonly url: string;
+  /** Stops the proxy. */
+  close(): Promise<void>;
 }
 
 /** What `ctx.ui.pickModel` starts from (since 0.1.6). */

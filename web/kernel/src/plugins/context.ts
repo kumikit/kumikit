@@ -169,6 +169,17 @@ export function createContext(k: Kernel, id: string, dispose: (() => void)[]): P
         return k.openPluginView(id, view, args, o);
       },
       openExternal: (url) => k.openExternal(id, url),
+      webview: (el, options) => {
+        const handle = k.openWebview(id, el, options);
+        // A disabled plugin's pages close with it.
+        if (handle) keep(() => handle.close());
+        return handle;
+      },
+      openPort: async (port, options) => {
+        const proxy = await k.openPort(id, port, options?.connection);
+        if (proxy) keep(() => void proxy.close());
+        return proxy;
+      },
       popover: (anchor, content, options) =>
         openOverlay(k.slots, {
           kind: 'popover',

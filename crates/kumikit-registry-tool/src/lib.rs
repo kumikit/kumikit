@@ -58,6 +58,10 @@ struct ClientUi {
     isolation: Option<String>,
     #[serde(default)]
     network: Vec<String>,
+    #[serde(default)]
+    webview: bool,
+    #[serde(default)]
+    ports: bool,
 }
 
 #[derive(Deserialize)]
@@ -97,6 +101,8 @@ pub fn facts(dir: &Path) -> Result<Facts, String> {
             api: m.api,
             requested: None,
             ui: Some(UiNeeds {
+                webview: m.ui.as_ref().is_some_and(|u| u.webview),
+                ports: m.ui.as_ref().is_some_and(|u| u.ports),
                 isolation: m.ui.and_then(|u| u.isolation.or(Some("inline".into()))),
                 network,
                 requires_core,
@@ -169,6 +175,8 @@ pub fn version_entry(facts: &Facts, url: &str, sha256: &str) -> VersionFile {
         isolation: ui.isolation,
         network: ui.network,
         requires_core: ui.requires_core,
+        webview: ui.webview,
+        ports: ui.ports,
         yanked: false,
     }
 }

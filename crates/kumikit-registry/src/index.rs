@@ -113,6 +113,12 @@ pub struct UiNeeds {
     /// Core plugins it needs (`<id>@<range>`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires_core: Vec<String>,
+    /// It shows web pages in child webviews (`[ui] webview`, ADR 0042).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub webview: bool,
+    /// It opens ports on a core's machine (`[ui] ports`, ADR 0042).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ports: bool,
 }
 
 /// `publishers/<publisher>.toml`.
@@ -182,6 +188,12 @@ pub struct VersionFile {
     /// Copied from the manifest's `[requires] core` (UI plugins).
     #[serde(default)]
     pub requires_core: Vec<String>,
+    /// Copied from the manifest's `[ui] webview` (UI plugins).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub webview: bool,
+    /// Copied from the manifest's `[ui] ports` (UI plugins).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ports: bool,
     /// Withdrawn.
     #[serde(default)]
     pub yanked: bool,
@@ -293,6 +305,8 @@ impl VersionFile {
             isolation: self.isolation.clone(),
             network: sorted(self.network.clone()),
             requires_core: sorted(self.requires_core.clone()),
+            webview: self.webview,
+            ports: self.ports,
         });
         Ok(Version {
             version: self.version.clone(),

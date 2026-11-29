@@ -29,7 +29,7 @@ webviews; [plan](docs/plans/2026-11-29-m10-plugin-surfaces.md)) is next. Done so
 `kumikit:usage@0.1.0` and `kumikit:session@0.1.0`) with permissions, secrets, settings, plugin methods, core
 commands, outgoing HTTP, client interface, schedules and MCP tool gateway, bundled
 `provider-acp` and `threads` core plugins, `kumikit plugin`, the desktop app (Tauri shell,
-Svelte UI kernel, UI SDK 0.1.11, ui-chat, ui-settings, ui-usage, bundled JSON themes), remote cores over TLS
+Svelte UI kernel, UI SDK 0.1.12, ui-chat, ui-settings, ui-usage, bundled JSON themes), remote cores over TLS
 with pairing and device tokens or through SSH, the browser client served by a core, signed
 packages, plugin registries with installs by id, updates and lockfiles, sandboxed UI panels,
 `kumikit theme check`, plugin templates, and the external first-party plugin repositories

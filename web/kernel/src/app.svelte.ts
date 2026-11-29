@@ -52,6 +52,8 @@ import {
   type SplitDirection,
 } from './layout/layout';
 import type { PickedAttachment, Platform, ProfileInfo, WindowChrome } from './platform/index';
+import { PluginWebviews } from './plugins/webviews';
+import type { PortProxy, WebviewHandle, WebviewOptions } from '@kumikit/ui-sdk';
 import { meetsRequirements } from './plugins/requires';
 import type { Command } from './commands/registry.svelte';
 import { entryKey, placementsOf, type Entry } from './slots/registry.svelte';
@@ -1134,6 +1136,69 @@ export class Kernel {
       call: (method, params) => c.call(method, params),
       subscribe: (topic, after, fn) => c.subscribe(topic, after, fn),
       models: (provider) => c.models(provider),
+    };
+  }
+
+  // ---- web pages and core ports (ADR 0042) ----
+
+  #webviews: PluginWebviews | undefined;
+
+  /** The plugins' open web pages, once one was opened. */
+  get webviews(): PluginWebviews | undefined {
+    return this.#webviews;
+  }
+
+  #uiGrant(plugin: string, grant: 'webview' | 'ports'): boolean {
+    const ui = this.clientPlugins.plugins.find((p) => p.entry.id === plugin)?.manifest.ui;
+    return ui?.[grant] === true;
+  }
+
+  /** `ctx.ui.webview`: a page over `el` in a native child webview, for a plugin whose
+   * manifest has `webview = true`; undefined where there are none (a browser). */
+  openWebview(plugin: string, el: HTMLElement, options: WebviewOptions): WebviewHandle | undefined {
+    const platform = this.platform.webviews;
+    if (!platform) return undefined;
+    if (!this.#uiGrant(plugin, 'webview')) {
+      this.notify(`${plugin}: showing web pages needs \`webview = true\` in the plugin's [ui] section`, 'warning');
+      return undefined;
+    }
+    this.#webviews ??= new PluginWebviews(platform, (p, m) => this.notify(`${p}: ${m}`, 'warning'));
+    return this.#webviews.open(plugin, el, options);
+  }
+
+  /** `ctx.ui.openPort`: makes a loopback port on a core's machine reachable here, for a
+   * plugin whose manifest has `ports = true`. Undefined where nothing can listen. */
+  async openPort(plugin: string, port: number, connection?: string): Promise<PortProxy | undefined> {
+    if (!this.#uiGrant(plugin, 'ports')) {
+      this.notify(`${plugin}: opening core ports needs \`ports = true\` in the plugin's [ui] section`, 'warning');
+      return undefined;
+    }
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new RangeError(`not a port: ${String(port)}`);
+    const c = this.connectionFor(connection ?? this.activeTab?.connection) ?? this.connection;
+    const opened = await c.call('proxy.open', { port });
+    const close = async () => {
+      await c.unservePort(opened.id).catch(() => {});
+      await c.call('proxy.close', { id: opened.id }).catch(() => {});
+    };
+    let url: string | undefined;
+    try {
+      url = await c.servePort(opened.id, port, opened.ticket);
+    } catch (e) {
+      await close();
+      throw e;
+    }
+    if (url === undefined) {
+      await close();
+      return undefined;
+    }
+    let closed = false;
+    return {
+      url,
+      close: async () => {
+        if (closed) return;
+        closed = true;
+        await close();
+      },
     };
   }
 

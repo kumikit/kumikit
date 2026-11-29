@@ -171,6 +171,7 @@ impl Reg {
                 isolation: Some("iframe".into()),
                 network: network.iter().map(|s| (*s).to_owned()).collect(),
                 requires_core: vec![],
+                ..Default::default()
             }),
             yanked: false,
         });

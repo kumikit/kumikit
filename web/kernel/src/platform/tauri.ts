@@ -18,6 +18,7 @@ import type {
   Removed,
   SshProbeResult,
   SshSyncResult,
+  WebviewPageEvent,
   WindowChrome,
 } from './index';
 import { asConnectError, pickWithInput, safeModeFromUrl } from './index';
@@ -43,6 +44,12 @@ export function tauriPlatform(): Platform {
       return {
         send: (line) => invoke<void>('bridge_send', { connection, line }),
         close: () => void invoke('bridge_close', { connection }),
+        // The shell holds the device token and tunnels to remote cores (ADR 0042).
+        proxy: {
+          listen: (id, port, ticket) =>
+            call<string>('proxy_listen', ticket === undefined ? { connection, id, port } : { connection, id, port, ticket }),
+          close: (id) => call<boolean>('proxy_close', { connection, id }).then(() => undefined),
+        },
       };
     },
     profiles: {
@@ -61,6 +68,17 @@ export function tauriPlatform(): Platform {
       call<PickedAttachment[]>('pick_attachments', defaultPath ? { title, defaultPath } : { title }),
     // The system browser, through the shell, which checks the link again (ADR 0039).
     openExternal: (url) => call<void>('open_external', { url }),
+    // Plugins' pages in child webviews (ADR 0042); the shell checks every URL again.
+    webviews: {
+      async create(plugin, url, bounds, visible, on) {
+        const events = new Channel<WebviewPageEvent>();
+        events.onmessage = on;
+        return call<string>('webview_create', { plugin, url, bounds, visible, events });
+      },
+      setBounds: (label, bounds) => call<void>('webview_set_bounds', { label, bounds }),
+      navigate: (label, url) => call<void>('webview_navigate', { label, url }),
+      action: (label, action) => call<void>('webview_action', { label, action }),
+    },
     async pickFile(title, extensions) {
       const path = await open({ title, multiple: false, directory: false, filters: [{ name: title, extensions }] });
       return typeof path === 'string' ? path : null;
