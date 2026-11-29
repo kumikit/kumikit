@@ -70,6 +70,14 @@ fn parse_rel(path: &str) -> Result<PathBuf, Error> {
             "absolute paths are not allowed",
         ));
     }
+    // Reject backslashes before `Path::components()` so Windows rejects `a\b` just like
+    // Unix rejects embedded backslashes (`..\secret`) — all workspace paths use `/`.
+    if path.contains('\\') {
+        return Err(err(
+            ErrorCode::InvalidArgument,
+            "use `/` as the path separator",
+        ));
+    }
     // Reject Windows drive prefixes (e.g. `C:foo`) even when tested on Unix.
     if path.as_bytes().get(1) == Some(&b':') && path.as_bytes()[0].is_ascii_alphabetic() {
         return Err(err(
@@ -81,15 +89,6 @@ fn parse_rel(path: &str) -> Result<PathBuf, Error> {
     for c in Path::new(path).components() {
         match c {
             Component::Normal(seg) => {
-                // Reject backslashes embedded in a segment on Unix so Windows-style
-                // traversal strings (`..\secret`) never sneak past.
-                let s = seg.to_string_lossy();
-                if s.contains('\\') {
-                    return Err(err(
-                        ErrorCode::InvalidArgument,
-                        "use `/` as the path separator",
-                    ));
-                }
                 out.push(seg);
             }
             Component::CurDir => {}
