@@ -1,0 +1,13 @@
+package kumikit:host@0.3.0;
+
+/// User confirmation outside a turn (`docs/spec/03-kernel.md#confirmations`, ADR 0040).
+/// Asks the user on the client connection that started the current plugin method or
+/// command call, and waits for their answer. Needs no permission: it only asks the user.
+interface confirm {
+  use kumikit:host/types@0.2.0.{error};
+
+  /// Asks the user to confirm an action. Returns `true` if confirmed, `false` if
+  /// declined. Fails with `cancelled` when no client is attached (for example during a
+  /// timer or after the client disconnects).
+  ask: func(summary: string, detail: option<string>) -> result<bool, error>;
+}
