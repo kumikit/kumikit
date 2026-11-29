@@ -76,20 +76,20 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
 
 ### Phase C — Terminals (ADR 0041)
 
-- [ ] **C.1 — Supervisor PTYs.** `portable-pty` (license check, `cargo deny`), sessions with
+- [x] **C.1 — Supervisor PTYs.** `portable-pty` (license check, `cargo deny`), sessions with
   scrollback, resize, exit, ownership; Unix and Windows.
-- [ ] **C.2 — Host and permission.** `pty.open` in `kumikit:host@0.3.0` (or 0.4.0 if 0.3.0
-  has shipped), the `pty` manifest permission with `$SHELL`, the denied-path test.
-- [ ] **C.3 — Protocol.** `pty.list`, `pty.write`, `pty.resize`, `pty.close`, `pty:<id>`
+- [x] **C.2 — Host and permission.** `pty.open` in `kumikit:host@0.4.0` (0.3.0 shipped in
+  Phase B), the `pty` manifest permission with `$SHELL`, the denied-path test.
+- [x] **C.3 — Protocol.** `pty.list`, `pty.write`, `pty.resize`, `pty.close`, `pty:<id>`
   topic with scrollback reattach; workspace checks; panel bridge access for the owning
   plugin.
-- [ ] **C.4 — Remote access.** **Allow terminals over remote access** per core, refused by
+- [x] **C.4 — Remote access.** **Allow terminals over remote access** per core, refused by
   default over TLS and relay, allowed over SSH.
-- [ ] **C.5 — Keyboard capture.** A view can claim keys (Tab, Ctrl+…) the palette and app
-  shortcuts would otherwise take, with one documented escape chord.
-- [ ] **C.6 — Test plugin.** Minimal terminal test plugin driving `sh`/`cmd` in e2e:
+- [x] **C.5 — Keyboard capture.** A view can claim keys (Tab, Ctrl+…) the palette and app
+  shortcuts would otherwise take, with one documented escape chord (`Ctrl+Shift+Escape`).
+- [x] **C.6 — Test plugin.** Minimal terminal test plugin driving `sh`/`cmd` in e2e:
   type, see output, resize, reload the page and reattach.
-- [ ] **C.7 — Verify.** As B.8, plus PTY tests on all three OSes in CI.
+- [x] **C.7 — Verify.** As B.8, plus PTY tests on all three OSes in CI.
 
 ### Phase D — Browser (ADR 0042)
 
@@ -162,3 +162,15 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
   - `command.run` and `<plugin>/<method>` calls dispatch concurrently on per-connection
     tasks in `kumikit-core/src/rpc.rs` so `confirm.respond` is processed without
     deadlocking the connection read loop; disconnecting cancels pending confirmations.
+- **Phase C findings** (recorded in ADR 0041 and specs `02`, `03`, `04`, `06`, `07`, `11`):
+  - `pty.open` ships in `kumikit:host@0.4.0` (since `0.3.0` was published in Phase B).
+  - PTY sessions are owned by plugin id (not WASM instance), so idle instance unloading
+    leaves live terminals running; disabling/uninstalling the plugin kills its PTYs even
+    if its WASM instance is already unloaded.
+  - `pty.output` carries base64-encoded bytes so arbitrary terminal bytes and split UTF-8
+    sequences survive JSON; `pty.write` accepts either UTF-8 `text` or base64 `bytes`.
+  - `core.config.set` preserves `homeDir` when called with only `allowRemoteTerminals`,
+    while `{}` keeps resetting `homeDir` to default for backwards compatibility.
+  - `ViewHandle.setCaptureKeys(true)` (UI SDK `0.1.11`) bypasses global Kumikit shortcuts
+    while focus is inside the view tab; `Ctrl+Shift+Escape` (including inside a sandboxed
+    panel iframe via `view.escape`) releases capture and opens the command palette.

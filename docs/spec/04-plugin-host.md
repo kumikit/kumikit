@@ -316,6 +316,12 @@ installed → enabled → active ⇄ idle → unloaded
 - `topics` (`kumikit:host/topics@0.3.0`) and `confirm` (`kumikit:host/confirm@0.3.0`) need
   no grant: a plugin can only publish to topics declared under its own id, and `confirm`
   only asks the user on the calling connection.
+- `pty` (list of bare program names or `"$SHELL"`) gates `kumikit:host/pty@0.4.0.open`
+  ([ADR 0041](../decisions/0041-kernel-owned-pty-sessions.md)). Shown at install as
+  `"can run an interactive shell (\`<program>\`), which runs with your full user access,
+  outside the sandbox"`. Opening a PTY requires an acting workspace (`cwd` must stay inside
+  it) and never injects secrets. Disabling or removing a plugin closes all PTY sessions it
+  owns.
 
 ### Topics
 

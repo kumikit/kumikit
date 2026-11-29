@@ -43,7 +43,7 @@ it is in, whose `placement` says which (since 0.1.9).
 
 ## Versions
 
-The UI SDK is at **0.1.10** (0.1.0 plus sandboxed panels in 0.1.1, `CommandResult`
+The UI SDK is at **0.1.11** (0.1.0 plus sandboxed panels in 0.1.1, `CommandResult`
 and `x-secret` secret names in 0.1.2, the thread queue in `ThreadView` in 0.1.3,
 steering transcript items plus `ThreadView.notSteered` in 0.1.4, per-turn attribution,
 `ThreadView.switches` plus `handoff` transcript items in 0.1.5, `ctx.ui.pickModel`
@@ -51,7 +51,8 @@ in 0.1.6, theme preview/import/remove helpers in 0.1.7, `Connection.protocol`,
 `Mountable.update` plus `ctx.ui.updateItem` in 0.1.8, view tabs with `ctx.ui.openView`,
 workspace context without a thread, `ctx.ui.popover` and `ctx.ui.dialog`, `placements`
 with Move to…, declarative `composer.button`/`statusbar.button` for panels, and
-`ctx.ui.openExternal` in 0.1.9, and `PanelButton.topic` live text updates in 0.1.10) and freezes at 1.0 after M5,
+`ctx.ui.openExternal` in 0.1.9, `PanelButton.topic` live text updates in 0.1.10, and
+`ViewHandle.setCaptureKeys` with `Ctrl+Shift+Escape` release in 0.1.11) and freezes at 1.0 after M5,
 before the official registry opens to third parties
 ([ADR 0014](../decisions/0014-ui-sdk-versioning.md),
 [ADR 0020](../decisions/0020-interface-freeze-after-m5.md)). A UI plugin's `api` is a
@@ -59,7 +60,7 @@ range over the UI SDK version (`api = "^0.1"`), separate from the kernel plugin 
 core plugins. The slot list and the token set of each published SDK version are files in
 `web/sdk/api/<version>/` (`slots.json`, `tokens.json`); `web/sdk/api/PUBLISHED` records
 their hashes, and a test fails if a published version changes. A version that changes neither list
-(0.1.1 through 0.1.8, and 0.1.10) adds no directory; its lists are those of the preceding
+(0.1.1 through 0.1.8, 0.1.10 and 0.1.11) adds no directory; its lists are those of the preceding
 published snapshot. Version 0.1.9 adds
 `composer.button` and `statusbar.button` in `web/sdk/api/0.1.9/`.
 
@@ -297,5 +298,8 @@ export default {
   tabs `address` and `connection`)
 - `view` mounts get `ViewProps`: `args`, `connection` and `workspace` (the core and
   workspace the view was opened for) and `view`, a `ViewHandle` with `key`, `setTitle`,
-  `setStatus('idle' | 'running' | 'attention')`, `setDirty`, `setArgs` and `close`
-  ([06](06-client.md#view-tabs); since 0.1.9)
+  `setStatus('idle' | 'running' | 'attention')`, `setDirty`, `setArgs`, `setCaptureKeys`
+  (since 0.1.11) and `close`
+  ([06](06-client.md#view-tabs); since 0.1.9). Sandboxed panels may also call `pty.list`,
+  `pty.write`, `pty.resize`, `pty.close` and subscribe to `pty:<id>` strictly for sessions
+  owned by plugins in their `requires.core` within the tab's workspace.
