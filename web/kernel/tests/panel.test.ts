@@ -52,6 +52,22 @@ describe('the panel policy', () => {
     expect(panelRefusal('acme.git/status', { path: '.' }, scope)).toBeNull();
   });
 
+  it('allows PTY calls and topics only with a required core plugin and workspace', () => {
+    const noReqs: PanelScope = { workspace: 'w1', threadWorkspace: () => undefined, requires: [] };
+    expect(panelRefusal('pty.list', {}, scope)).toBeNull();
+    expect(panelRefusal('pty.write', { id: 'p1', text: 'hi\n' }, scope)).toBeNull();
+    expect(panelRefusal('pty.resize', { id: 'p1', cols: 80, rows: 24 }, scope)).toBeNull();
+    expect(panelRefusal('pty.close', { id: 'p1' }, scope)).toBeNull();
+    expect(topicRefusal('pty:p1', scope)).toBeNull();
+
+    expect(panelRefusal('pty.list', {}, noReqs)).not.toBeNull();
+    expect(panelRefusal('pty.list', {}, noTab)).not.toBeNull();
+    expect(panelRefusal('pty.write', { id: '' }, scope)).not.toBeNull();
+    expect(topicRefusal('pty:', scope)).not.toBeNull();
+    expect(topicRefusal('pty:p1', noReqs)).not.toBeNull();
+    expect(topicRefusal('pty:p1', noTab)).not.toBeNull();
+  });
+
   it('follows only topics of the tab’s workspace and required plugins', () => {
     expect(topicRefusal('workspace:w1', scope)).toBeNull();
     expect(topicRefusal('thread:t1', scope)).toBeNull();

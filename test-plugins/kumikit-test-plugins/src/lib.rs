@@ -28,6 +28,12 @@ pub const FILES_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_TEST_FILES");
 /// The files test plugin's manifest.
 pub const FILES_MANIFEST: &str = include_str!("../../files/plugin.toml");
 
+/// A plugin that exercises `kumikit:host@0.4.0` (`pty.open`; ADR 0041).
+pub const PTY_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_TEST_PTY");
+
+/// The PTY test plugin's manifest.
+pub const PTY_MANIFEST: &str = include_str!("../../pty/plugin.toml");
+
 /// Tools for the gateway (`test-plugins/tool`): `echo`, `cwd` (read) and `touch` (write).
 pub const TOOL_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_TEST_TOOL");
 
