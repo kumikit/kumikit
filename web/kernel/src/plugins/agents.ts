@@ -10,6 +10,14 @@ export function isAgent(p: InstalledPlugin): boolean {
   return (p.providers?.length ?? 0) > 0 || p.contributes.providers.length > 0;
 }
 
+/** Whether an installed core plugin provides bundled inter-thread coordination tools
+ * (detected from its requested client operations, without naming any plugin; ADR 0038). */
+export function isInterthreadTool(p: InstalledPlugin): boolean {
+  if (isAgent(p) || p.source !== 'bundled') return false;
+  const ops = p.requested.client ?? [];
+  return ops.some((op) => op === 'threads.send' || op === 'threads.create' || op === 'threads.steer');
+}
+
 /** Whether an enabled plugin from `core.hello` is an agent (it serves a provider now). */
 export function isAgentInfo(p: PluginInfo): boolean {
   return p.contributes.providers.length > 0;

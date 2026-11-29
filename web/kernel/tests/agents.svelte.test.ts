@@ -9,7 +9,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Kernel } from '../src/app.svelte';
-import { isAgent, isAgentResult, updatesFor } from '../src/plugins/agents';
+import { isAgent, isAgentResult, isInterthreadTool, updatesFor } from '../src/plugins/agents';
 import AgentsSettings from '../src/ui/AgentsSettings.svelte';
 import PluginsView from '../src/ui/PluginsView.svelte';
 import { FakeCore, ManualTimers, settle } from './fake-core';
@@ -29,13 +29,29 @@ const cursor = plugin('acme.cursor', 'Cursor', { state: 'disabled', granted: und
 const git = plugin('acme.git', 'Git', { contributes: { providers: [], commands: ['git.status'], settings: true } });
 // A plugin that only serves a provider backend is not an agent.
 const backend = plugin('acme.acp', 'ACP agents', { source: 'bundled' });
+const THREADS_PERMS: Permissions = {
+  spawn: [],
+  network: [],
+  files: 'none',
+  secrets: [],
+  tools: false,
+  client: ['workspaces.list', 'threads.read', 'threads.create', 'threads.send', 'threads.steer'],
+  workspaces: 'all',
+};
+const threadsTool = plugin('acme.threads', 'Threads', {
+  source: 'bundled',
+  state: 'enabled',
+  requested: THREADS_PERMS,
+  granted: THREADS_PERMS,
+});
 
 const result = (id: string, name: string, kind: string[], starter = false): RegistryResult =>
   ({ id, name, kind, publisher: 'Acme', key: 'ed25519:k', registry: 'https://r.example/index.json', registryName: 'R', version: '0.2.0', requested: PERMS, starter }) as RegistryResult;
 
 describe('agents', () => {
   it('are plugins that declare a provider, enabled or not', () => {
-    expect([claude, cursor, git, backend].map(isAgent)).toEqual([true, true, false, false]);
+    expect([claude, cursor, git, backend, threadsTool].map(isAgent)).toEqual([true, true, false, false, false]);
+    expect([claude, cursor, git, backend, threadsTool].map(isInterthreadTool)).toEqual([false, false, false, false, true]);
     expect([result('a.x', 'X', ['provider']), result('a.y', 'Y', ['tool'])].map(isAgentResult)).toEqual([true, false]);
   });
 
@@ -47,9 +63,9 @@ describe('agents', () => {
   });
 });
 
-function setup() {
+function setup(extraInstalled: InstalledPlugin[] = []) {
   const core = new FakeCore();
-  let installed: InstalledPlugin[] = [claude, cursor, git, backend];
+  let installed: InstalledPlugin[] = [claude, cursor, git, backend, ...extraInstalled];
   core.handle('core.hello', () => ({
     protocol: '0.14',
     core: { version: '0', name: 'fake', os: 'linux' },
@@ -174,6 +190,41 @@ describe('the Agents page', () => {
     flushSync();
     expect(asked(core, 'plugin.uninstall').map((r) => r.params)).toEqual([{ plugin: 'acme.claude', deleteData: false }]);
     expect(names(target, 'Installed agents')).toEqual(['Cursor']);
+    cleanup();
+  });
+
+  it('toggles bundled inter-thread communication globally across all repositories', async () => {
+    const { core, kernel } = setup([threadsTool]);
+    await kernel.start();
+    const { target, cleanup } = render(AgentsSettings, kernel);
+    await settle();
+    flushSync();
+
+    const checkbox = target.querySelector<HTMLInputElement>(
+      'section[aria-labelledby="kk-agents-interthread"] input[type="checkbox"]',
+    );
+    expect(checkbox).not.toBeNull();
+    expect(checkbox!.checked).toBe(true);
+    // All-or-nothing: no individual workspace checkboxes rendered.
+    expect(target.querySelector('fieldset.linked')).toBeNull();
+
+    // Uncheck -> disables globally.
+    checkbox!.checked = false;
+    checkbox!.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+    flushSync();
+    expect(asked(core, 'plugin.disable').map((r) => r.params)).toEqual([{ plugin: 'acme.threads' }]);
+    expect(checkbox!.checked).toBe(false);
+
+    // Re-check -> enables with requested all-workspace permissions.
+    checkbox!.checked = true;
+    checkbox!.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+    flushSync();
+    expect(asked(core, 'plugin.enable').map((r) => r.params)).toEqual([
+      { plugin: 'acme.threads', grant: THREADS_PERMS },
+    ]);
+    expect(checkbox!.checked).toBe(true);
     cleanup();
   });
 });

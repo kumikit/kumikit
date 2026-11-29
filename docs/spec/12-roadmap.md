@@ -256,9 +256,10 @@ An open milestone: features that let agents coordinate other agents, added as th
   during turns and on-demand `reader` probes, including for declarative ACP providers),
   and the bundled `kumikit.ui-usage` thread-header meter and **Agent usage** dialog
   ([ADR 0035](../decisions/0035-usage-statistics-and-plan-limits.md)).
-- Threads an agent starts are side threads of the thread that started it, shown in its
-  side panel, not in the sidebar
-  ([ADR 0036](../decisions/0036-tool-started-threads-are-side-threads.md)).
+- Threads an agent starts are side threads of the thread that started it, shown nested
+  under it in the sidebar and in its side panel, with the starting thread's permission
+  mode ([ADR 0036](../decisions/0036-tool-started-threads-are-side-threads.md),
+  [ADR 0038](../decisions/0038-spawned-threads-ux-and-defaults.md)).
 - Themes are plain JSON resource files: 24 bundled themes with previews in Settings →
   Appearance and import from a file; the `theme` plugin kind is gone
   ([ADR 0037](../decisions/0037-themes-as-resource-files.md)).

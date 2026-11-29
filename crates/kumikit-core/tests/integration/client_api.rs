@@ -417,3 +417,206 @@ async fn a_newer_bundled_version_replaces_the_bundled_copy() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bundled_internal_only_plugin_auto_enables_and_respects_disable() {
+    within(async {
+        let dirs = Dirs::new();
+        let bundle = dirs.root().join("bundle");
+        std::fs::create_dir_all(&bundle).unwrap();
+        let wasm = std::fs::read(kumikit_test_plugins::CLIENT_WASM).unwrap();
+        let make = |version: &str, client_ops: &str, workspaces: &str| {
+            let manifest = kumikit_test_plugins::CLIENT_MANIFEST
+                .replace("version = \"0.1.0\"", &format!("version = \"{version}\""))
+                .replace(
+                    "client = [\"workspaces.list\", \"threads.read\", \"threads.create\", \"threads.send\", \"threads.steer\", \"threads.defer\", \"threads.queue\", \"threads.title.suggest\", \"threads.cancel\", \"approvals.respond\"]",
+                    &format!("client = [{client_ops}]"),
+                )
+                .replace(
+                    "workspaces = \"linked\"",
+                    &format!("workspaces = \"{workspaces}\""),
+                )
+                .replace("schedules = true", "schedules = false");
+            kkp(
+                &dirs,
+                &format!("internal-{version}-{workspaces}"),
+                &manifest,
+                &[("plugin.wasm", &wasm)],
+            )
+        };
+        let args = [OsStr::new("--bundled-plugins"), bundle.as_os_str()];
+
+        // 0.1.0 asks for internal-only thread client ops (no spawn/network/files/secrets/
+        // approvals.respond) across all workspaces -> enabled automatically on first start.
+        std::fs::copy(
+            make("0.1.0", "\"workspaces.list\", \"threads.read\", \"threads.create\", \"threads.send\"", "all"),
+            bundle.join("a-internal.kkp"),
+        )
+        .unwrap();
+        std::fs::copy(provider_acp_kkp(&dirs), bundle.join("z-acp.kkp")).unwrap();
+        let (core, _) = Core::start_with_args(&dirs, None, &args).await;
+        let mut c = Client::hello(&dirs.address).await;
+        let mut list = c.call("plugin.list", json!({})).await;
+        while list["plugins"].as_array().unwrap().len() < 2
+            || list["plugins"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["id"] == "test.client" && p["state"] != "enabled")
+        {
+            if tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                c.notification("core.pluginsChanged"),
+            )
+            .await
+            .is_err()
+            {
+                break;
+            }
+            list = c.call("plugin.list", json!({})).await;
+        }
+        let client_p = list["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == "test.client")
+            .unwrap()
+            .clone();
+        assert_eq!(client_p["state"], "enabled", "{client_p}");
+        assert_eq!(client_p["granted"]["workspaces"], "all", "{client_p}");
+
+        // User disables it; a restart and even a newer bundled version keep it disabled.
+        c.call("plugin.disable", json!({ "plugin": "test.client" }))
+            .await;
+        core.stop().await;
+
+        std::fs::copy(
+            make(
+                "0.2.0",
+                "\"workspaces.list\", \"threads.read\", \"threads.create\", \"threads.send\", \"threads.steer\"",
+                "all",
+            ),
+            bundle.join("a-internal.kkp"),
+        )
+        .unwrap();
+        let (core, _) = Core::start_with_args(&dirs, None, &args).await;
+        let mut c = Client::hello(&dirs.address).await;
+        let mut client_p = c
+            .call("plugin.list", json!({}))
+            .await["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == "test.client")
+            .unwrap()
+            .clone();
+        while client_p["version"] != "0.2.0" {
+            if tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                c.notification("core.pluginsChanged"),
+            )
+            .await
+            .is_err()
+            {
+                break;
+            }
+            client_p = c
+                .call("plugin.list", json!({}))
+                .await["plugins"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["id"] == "test.client")
+                .unwrap()
+                .clone();
+        }
+        assert_eq!(client_p["version"], "0.2.0", "{client_p}");
+        assert_eq!(client_p["state"], "disabled", "{client_p}");
+        core.stop().await;
+    })
+    .await;
+}
+
+/// Waits (on `core.pluginsChanged`, up to 10 s each) until plugin `id` satisfies `done`,
+/// then returns its `plugin.list` entry. The notification only fires when the enabled set
+/// changes, so wait for a plugin that gets enabled.
+async fn wait_for_plugin(c: &mut Client, id: &str, done: impl Fn(&Value) -> bool) -> Value {
+    loop {
+        let list = c.call("plugin.list", json!({})).await;
+        let found = list["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == id)
+            .cloned()
+            .unwrap_or(Value::Null);
+        if done(&found) {
+            return found;
+        }
+        if tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            c.notification("core.pluginsChanged"),
+        )
+        .await
+        .is_err()
+        {
+            return found;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ungranted_bundled_plugin_is_enabled_when_an_upgrade_is_internal_only() {
+    within(async {
+        let dirs = Dirs::new();
+        let bundle = dirs.root().join("bundle");
+        std::fs::create_dir_all(&bundle).unwrap();
+        let wasm = std::fs::read(kumikit_test_plugins::CLIENT_WASM).unwrap();
+        let make = |version: &str, client_ops: &str| {
+            let manifest = kumikit_test_plugins::CLIENT_MANIFEST
+                .replace("version = \"0.1.0\"", &format!("version = \"{version}\""))
+                .replace(
+                    "client = [\"workspaces.list\", \"threads.read\", \"threads.create\", \"threads.send\", \"threads.steer\", \"threads.defer\", \"threads.queue\", \"threads.title.suggest\", \"threads.cancel\", \"approvals.respond\"]",
+                    &format!("client = [{client_ops}]"),
+                )
+                .replace("workspaces = \"linked\"", "workspaces = \"all\"")
+                .replace("schedules = true", "schedules = false");
+            kkp(&dirs, &format!("upgrade-{version}"), &manifest, &[("plugin.wasm", &wasm)])
+        };
+        let args = [OsStr::new("--bundled-plugins"), bundle.as_os_str()];
+
+        // 0.1.0 asks to answer approvals, so it is installed and waits for the user.
+        // provider-acp is seeded after it (file-name order) and enabled, so once it shows
+        // as enabled the test plugin is seeded too.
+        std::fs::copy(
+            make("0.1.0", "\"threads.read\", \"approvals.respond\""),
+            bundle.join("a-internal.kkp"),
+        )
+        .unwrap();
+        std::fs::copy(provider_acp_kkp(&dirs), bundle.join("z-acp.kkp")).unwrap();
+        let (core, _) = Core::start_with_args(&dirs, None, &args).await;
+        let mut c = Client::hello(&dirs.address).await;
+        wait_for_plugin(&mut c, "kumikit.provider-acp", |p| p["state"] == "enabled").await;
+        let p = wait_for_plugin(&mut c, "test.client", |_| true).await;
+        assert_eq!(p["state"], "installed", "{p}");
+        core.stop().await;
+
+        // 0.2.0 only asks for internal thread operations, so the upgrade enables it.
+        std::fs::copy(
+            make("0.2.0", "\"threads.read\", \"threads.send\""),
+            bundle.join("a-internal.kkp"),
+        )
+        .unwrap();
+        let (core, _) = Core::start_with_args(&dirs, None, &args).await;
+        let mut c = Client::hello(&dirs.address).await;
+        let p = wait_for_plugin(&mut c, "test.client", |p| {
+            p["version"] == "0.2.0" && p["state"] == "enabled"
+        })
+        .await;
+        assert_eq!(p["version"], "0.2.0", "{p}");
+        assert_eq!(p["state"], "enabled", "{p}");
+        assert_eq!(p["granted"]["workspaces"], "all", "{p}");
+        core.stop().await;
+    })
+    .await;
+}

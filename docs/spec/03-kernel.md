@@ -252,22 +252,27 @@ resources with a `wasi:io` pollable, so a plugin can wait on several things at o
 - `create-thread(request)` (`threads.create`): a thread with `provider`, `model`,
   `title`, model settings (`options`, checked against the model as in `thread.create`)
   and `permission-mode`. All are optional. The permission mode is bounded
-  ([ADR 0034](../decisions/0034-agents-start-threads.md)):
-  - A plugin never creates a `full_access` thread.
+  ([ADR 0034](../decisions/0034-agents-start-threads.md),
+  [ADR 0038](../decisions/0038-spawned-threads-ux-and-defaults.md)):
   - `origin` names the thread the plugin acts for. During a gateway `tool.call` it is
     always the calling thread: left out, it is that thread, and naming any other thread
     fails with `permission-denied`. Outside a tool call it is what the request names. It
     must be in the same workspace, and the new thread can't be looser than it. Strictness,
     from most to least strict: `plan`, `standard`, `accept_edits`, `full_access`.
-  - With no mode given, the thread gets `standard`, or the origin's mode if that is
-    stricter.
+  - During a tool call, with no mode given, the new thread inherits the calling thread's
+    exact permission mode, `full_access` included.
+  - Outside a tool call, a plugin never creates a `full_access` thread, even when it
+    names a `full_access` origin. With no mode given, the thread gets `standard`, or the
+    origin's mode if that is stricter.
   - A refused mode fails with `permission-denied`.
   - A thread created with an `origin` is a side thread of it (`parent` is the origin,
-    `side` is set), so it is hidden from the default thread list and shown in the origin's
-    side panel ([ADR 0036](../decisions/0036-tool-started-threads-are-side-threads.md)).
-    When `provider` is left out, the new thread also takes the origin's provider, model,
-    settings and worktree. The mode is always set from the bounded value, so it is never
-    looser than the mode checked here.
+    `side` is set) ([ADR 0036](../decisions/0036-tool-started-threads-are-side-threads.md)).
+    It is excluded from default `thread.list` calls without `includeSide`, and shown nested
+    under its parent in the sidebar tree as well as in the origin's side panel
+    ([ADR 0038](../decisions/0038-spawned-threads-ux-and-defaults.md)). When `provider` is
+    left out, the new thread also takes the origin's provider, model, settings and
+    worktree. The mode is always set from the bounded value, so it is never looser than
+    the mode checked here.
 
 ## Schedules
 

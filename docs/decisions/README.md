@@ -61,3 +61,4 @@ Small, local choices do not need one; a clear commit message is enough.
 | [0035](0035-usage-statistics-and-plan-limits.md) | Usage statistics and plan limits | Accepted |
 | [0036](0036-tool-started-threads-are-side-threads.md) | Tool-started threads are side threads | Accepted |
 | [0037](0037-themes-as-resource-files.md) | Themes as plain JSON resource files | Accepted |
+| [0038](0038-spawned-threads-ux-and-defaults.md) | Spawned threads tree, default inter-thread tools, and inherited permission mode | Accepted |

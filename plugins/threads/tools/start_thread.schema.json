@@ -25,8 +25,8 @@
     },
     "permissionMode": {
       "type": "string",
-      "enum": ["plan", "standard", "accept_edits"],
-      "description": "Permission mode for the new thread; plan is read-only. Defaults to standard, or this thread's mode if stricter. It may not be looser than this thread's mode."
+      "enum": ["plan", "standard", "accept_edits", "full_access"],
+      "description": "Permission mode for the new thread; plan is read-only. Defaults to this thread's permission mode. It may not be looser than this thread's mode."
     }
   }
 }

@@ -96,18 +96,32 @@ describe('connection', () => {
     expect(c.threads.w1?.map((x) => x.status)).toEqual(['running']);
   });
 
-  it('keeps a thread an agent started out of the sidebar list (ADR 0036)', async () => {
+  it('tracks spawned side threads separately from top-level workspace threads and cleans them up', async () => {
     const core = new FakeCore();
     const t = { id: 't1', workspace: 'w1', provider: 'a/b', model: 'm', status: 'running', created: '1', updated: '1' };
-    core.handle('thread.list', () => ({ threads: [t] }));
+    const started = { ...t, id: 't2', status: 'idle', side: true, parent: 't1', created: '2', updated: '2' };
+    core.handle('thread.list', () => ({ threads: [t, started] }));
     const { c } = await connected(core);
     c.watchWorkspace('w1');
     await settle();
-    // `start_thread` from t1's turn: a side thread whose parent is t1.
-    const started = { ...t, id: 't2', status: 'idle', side: true, parent: 't1', created: '2', updated: '2' };
-    core.notify('events.event', { topic: 'workspace:w1', seq: 1, time: '2', kind: 'thread.created', data: { thread: started } });
+    expect(core.requests.find((r) => r.method === 'thread.list')?.params).toEqual({
+      workspace: 'w1',
+      includeArchived: true,
+      includeSide: true,
+    });
     expect(c.threads.w1?.map((x) => x.id)).toEqual(['t1']);
     expect(c.sideThreads.t2?.parent).toBe('t1');
+
+    // Deleting a side thread removes it from sideThreads.
+    core.notify('events.event', { topic: 'workspace:w1', seq: 1, time: '3', kind: 'thread.deleted', data: { thread: started } });
+    expect(c.sideThreads.t2).toBeUndefined();
+
+    // Removing a workspace clears its side threads too.
+    const started2 = { ...started, id: 't3', updated: '4' };
+    core.notify('events.event', { topic: 'workspace:w1', seq: 2, time: '4', kind: 'thread.created', data: { thread: started2 } });
+    expect(c.sideThreads.t3?.parent).toBe('t1');
+    c.removeWorkspace('w1');
+    expect(c.sideThreads.t3).toBeUndefined();
   });
 
   it('stops retrying on a protocol mismatch and remembers the core version', async () => {

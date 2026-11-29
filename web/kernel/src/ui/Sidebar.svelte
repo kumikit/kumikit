@@ -2,6 +2,7 @@
      groups, quick single-click `+` thread creation, a flat Active/Recent Threads view,
      quick filter, and docked `sidebar.section` UI plugins (06-client, Sidebar). -->
 <script lang="ts">
+  import type { Thread } from '@kumikit/protocol';
   import { isComposing } from '@kumikit/ui-sdk';
   import type { Kernel } from '../app.svelte';
   import type { CoreConnection } from '../connections/connection.svelte';
@@ -15,6 +16,7 @@
   let filterOpen = $state(false);
   let query = $state('');
   let collapsed = $state<Record<string, boolean>>({});
+  let collapsedThreads = $state<Record<string, boolean>>({});
   let archivedOpen = $state(false);
   type SidebarMenu =
     | {
@@ -268,6 +270,70 @@
     collapsed = { ...collapsed, [key]: isWorkspaceOpen(connId, wsId) };
   }
 
+  function threadLabel(t: Thread, isChat: boolean): string {
+    return t.title ?? `${isChat ? 'Chat' : 'Task'} ${t.created.slice(0, 16).replace('T', ' ')}`;
+  }
+
+  function isThreadOpen(connId: string, threadId: string): boolean {
+    return !collapsedThreads[`${connId}/${threadId}`];
+  }
+
+  function toggleThread(connId: string, threadId: string): void {
+    const key = `${connId}/${threadId}`;
+    collapsedThreads = { ...collapsedThreads, [key]: isThreadOpen(connId, threadId) };
+  }
+
+  /** Builds a workspace's active thread tree: top-level threads plus nested spawned/side
+   * threads grouped by parent (created ascending so parallel workers don't jump around). */
+  function workspaceTree(conn: CoreConnection, wsId: string) {
+    const topThreads = (conn.threads[wsId] ?? []).filter((t) => t.status !== 'archived');
+    const activeSides = Object.values(conn.sideThreads).filter(
+      (t) => t.workspace === wsId && t.status !== 'archived',
+    );
+    const activeIds = new Set<string>([
+      ...topThreads.map((t) => t.id),
+      ...activeSides.map((t) => t.id),
+    ]);
+    const children = new Map<string, Thread[]>();
+    const orphans: Thread[] = [];
+    for (const s of activeSides) {
+      if (s.parent && s.parent !== s.id && activeIds.has(s.parent)) {
+        const list = children.get(s.parent);
+        if (list) list.push(s);
+        else children.set(s.parent, [s]);
+      } else {
+        orphans.push(s);
+      }
+    }
+    for (const list of children.values()) {
+      list.sort((a, b) => a.created.localeCompare(b.created) || a.id.localeCompare(b.id));
+    }
+    orphans.sort((a, b) => b.updated.localeCompare(a.updated));
+    return {
+      roots: [...topThreads, ...orphans],
+      children,
+      allThreads: [...(conn.threads[wsId] ?? []), ...Object.values(conn.sideThreads).filter((t) => t.workspace === wsId)],
+      totalActive: topThreads.length + activeSides.length,
+    };
+  }
+
+  function branchMatches(
+    t: Thread,
+    wsName: string,
+    isChat: boolean,
+    children: Map<string, Thread[]>,
+    seen = new Set<string>(),
+  ): boolean {
+    if (!normalizedQuery) return true;
+    if (seen.has(t.id)) return false;
+    seen.add(t.id);
+    if (matchesFilter(`${threadLabel(t, isChat)} ${wsName}`)) return true;
+    for (const child of children.get(t.id) ?? []) {
+      if (branchMatches(child, wsName, isChat, children, seen)) return true;
+    }
+    return false;
+  }
+
   function shortTime(iso: string): string {
     return iso.slice(5, 16).replace('T', ' ');
   }
@@ -293,14 +359,20 @@
       created: string;
       model: string;
       worktreePath?: string;
+      parentTitle?: string;
     }[] = [];
     for (const conn of kernel.connections) {
       for (const ws of conn.workspaces) {
         const isChat = ws.kind === 'chat';
-        for (const t of conn.threads[ws.id] ?? []) {
+        const top = conn.threads[ws.id] ?? [];
+        const sides = Object.values(conn.sideThreads).filter((t) => t.workspace === ws.id);
+        const byId = new Map<string, Thread>([...top, ...sides].map((t) => [t.id, t]));
+        for (const t of [...top, ...sides]) {
           if (t.status === 'archived') continue;
-          const title = t.title ?? `${isChat ? 'Chat' : 'Task'} ${t.created.slice(0, 16).replace('T', ' ')}`;
-          if (!matchesFilter(`${title} ${ws.name} ${conn.label}`)) continue;
+          const title = threadLabel(t, isChat);
+          const parent = t.parent ? byId.get(t.parent) : undefined;
+          const parentTitle = parent ? threadLabel(parent, isChat) : undefined;
+          if (!matchesFilter(`${title} ${parentTitle ?? ''} ${ws.name} ${conn.label}`)) continue;
           const entry: (typeof items)[number] = {
             conn,
             wsId: ws.id,
@@ -313,6 +385,7 @@
             model: t.model,
           };
           if (t.worktreePath) entry.worktreePath = t.worktreePath;
+          if (parentTitle) entry.parentTitle = parentTitle;
           items.push(entry);
         }
       }
@@ -341,9 +414,13 @@
     for (const conn of kernel.connections) {
       for (const ws of conn.workspaces) {
         const isChat = ws.kind === 'chat';
-        for (const t of conn.threads[ws.id] ?? []) {
+        const combined = [
+          ...(conn.threads[ws.id] ?? []),
+          ...Object.values(conn.sideThreads).filter((t) => t.workspace === ws.id),
+        ];
+        for (const t of combined) {
           if (t.status !== 'archived') continue;
-          const title = t.title ?? `${isChat ? 'Chat' : 'Task'} ${t.created.slice(0, 16).replace('T', ' ')}`;
+          const title = threadLabel(t, isChat);
           const entry: (typeof items)[number] = {
             conn,
             wsId: ws.id,
@@ -472,7 +549,7 @@
                   {/if}
                   <span class="title">{item.title}</span>
                 </span>
-                <span class="meta">{item.isChat ? 'Chat' : item.wsName} · {shortTime(item.created)}</span>
+                <span class="meta">{item.parentTitle ? `↳ ${item.parentTitle}` : (item.isChat ? 'Chat' : item.wsName)} · {shortTime(item.created)}</span>
               </span>
               <span class="kk-sr-only">, {statusText[item.status] ?? item.status}</span>
             </button>
@@ -492,6 +569,79 @@
         {/each}
       </ul>
     {:else}
+      {#snippet threadNode(
+        conn: CoreConnection,
+        wsId: string,
+        wsName: string,
+        isChat: boolean,
+        currentWs: boolean,
+        t: Thread,
+        children: Map<string, Thread[]>,
+        ancestors: Set<string>,
+      )}
+        {@const here = currentWs && kernel.activeThread?.thread === t.id}
+        {@const tLabel = threadLabel(t, isChat)}
+        {@const target = threadTarget(conn.id, wsId, t.id, tLabel, t.status, Boolean(t.worktreePath), isChat)}
+        {@const selfMatches = !normalizedQuery || matchesFilter(`${tLabel} ${wsName}`)}
+        {@const rawKids = (children.get(t.id) ?? []).filter((c) => !ancestors.has(c.id))}
+        {@const kids = selfMatches ? rawKids : rawKids.filter((c) => branchMatches(c, wsName, isChat, children))}
+        {@const hasKids = kids.length > 0}
+        {@const kidsOpen = hasKids && (normalizedQuery ? true : isThreadOpen(conn.id, t.id))}
+        {@const nextAncestors = hasKids ? new Set([...ancestors, t.id]) : ancestors}
+        <li class="row" class:current={here} class:has-children={hasKids} data-thread-id={t.id}>
+          <div class="row-line" class:current={here}>
+            {#if hasKids}
+              <button
+                type="button"
+                class="disclosure thread-disclosure"
+                aria-label={kidsOpen ? `Collapse spawned threads under ${tLabel}` : `Expand spawned threads under ${tLabel}`}
+                aria-expanded={kidsOpen}
+                onclick={() => toggleThread(conn.id, t.id)}
+              >
+                <Icon name={kidsOpen ? 'chevron-down' : 'chevron-right'} size={11} />
+              </button>
+            {/if}
+            <button
+              type="button"
+              class="thread"
+              class:current={here}
+              aria-current={here ? 'page' : undefined}
+              title={t.worktreePath
+                ? `${tLabel} (Worktree: ${t.worktreePath})`
+                : tLabel}
+              onclick={() => kernel.openTab(conn.id, wsId, t.id)}
+              oncontextmenu={(e) => openThreadMenu(e, target)}
+            >
+              <span class="kk-status {t.status}" aria-hidden="true"></span>
+              {#if t.worktreePath}
+                <span class="wt-mark" aria-hidden="true"><Icon name="worktree" size={11} /></span>
+              {/if}
+              <span class="title">{tLabel}</span>
+              {#if hasKids && !kidsOpen}
+                <span class="count" aria-hidden="true">{kids.length}</span>
+              {/if}
+              <span class="kk-sr-only">, {statusText[t.status] ?? t.status}</span>
+            </button>
+            <button
+              type="button"
+              class="kk-icon-btn row-more"
+              aria-label="Thread actions"
+              aria-haspopup="menu"
+              title="Thread actions"
+              onclick={(e) => openThreadMenuFromButton(e, target)}
+            >
+              <Icon name="more" size={13} />
+            </button>
+          </div>
+          {#if hasKids && kidsOpen}
+            <ul class="subthreads" aria-label={`Spawned threads under ${tLabel}`}>
+              {#each kids as child (child.id)}
+                {@render threadNode(conn, wsId, wsName, isChat, currentWs, child, children, nextAncestors)}
+              {/each}
+            </ul>
+          {/if}
+        </li>
+      {/snippet}
       {#each kernel.connections as conn (conn.id)}
         {@const orderedWorkspaces = [
           ...conn.workspaces.filter((w) => w.kind === 'chat'),
@@ -536,10 +686,9 @@
           </div>
           {#each orderedWorkspaces as ws (ws.id)}
             {@const isChat = ws.kind === 'chat'}
-            {@const allWsThreads = conn.threads[ws.id] ?? []}
-            {@const wsThreads = allWsThreads.filter((t) => t.status !== 'archived')}
-            {@const filteredThreads = wsThreads.filter((t) => matchesFilter(`${t.title ?? ''} ${ws.name}`))}
-            {@const showWs = !normalizedQuery || matchesFilter(ws.name) || filteredThreads.length > 0}
+            {@const tree = workspaceTree(conn, ws.id)}
+            {@const filteredRoots = tree.roots.filter((t) => branchMatches(t, ws.name, isChat, tree.children))}
+            {@const showWs = !normalizedQuery || matchesFilter(ws.name) || filteredRoots.length > 0}
             {#if showWs}
               {@const expanded = normalizedQuery ? true : isWorkspaceOpen(conn.id, ws.id)}
               {@const current = kernel.activeTab?.connection === conn.id && kernel.activeTab?.workspace === ws.id}
@@ -549,7 +698,7 @@
                   class:current
                   role="group"
                   aria-label={ws.name}
-                  oncontextmenu={(e) => openWorkspaceMenu(e, conn.id, ws.id, ws.name, allWsThreads, isChat)}
+                  oncontextmenu={(e) => openWorkspaceMenu(e, conn.id, ws.id, ws.name, tree.allThreads, isChat)}
                 >
                   <button
                     type="button"
@@ -570,8 +719,8 @@
                       <span class="chat-mark" aria-hidden="true"><Icon name="message" size={12} /></span>
                     {/if}
                     <span class="ws-name">{ws.name}</span>
-                    {#if wsThreads.length > 0}
-                      <span class="count" aria-hidden="true">{wsThreads.length}</span>
+                    {#if tree.totalActive > 0}
+                      <span class="count" aria-hidden="true">{tree.totalActive}</span>
                     {/if}
                   </button>
                   <button
@@ -587,40 +736,8 @@
                 </div>
                 {#if expanded}
                   <ul>
-                    {#each filteredThreads as t (t.id)}
-                      {@const here = current && kernel.activeThread?.thread === t.id}
-                      {@const tLabel = t.title ?? `${isChat ? 'Chat' : 'Task'} ${t.created.slice(0, 16).replace('T', ' ')}`}
-                      {@const target = threadTarget(conn.id, ws.id, t.id, tLabel, t.status, Boolean(t.worktreePath), isChat)}
-                      <li class="row" class:current={here}>
-                        <button
-                          type="button"
-                          class="thread"
-                          class:current={here}
-                          aria-current={here ? 'page' : undefined}
-                          title={t.worktreePath
-                            ? `${tLabel} (Worktree: ${t.worktreePath})`
-                            : tLabel}
-                          onclick={() => kernel.openTab(conn.id, ws.id, t.id)}
-                          oncontextmenu={(e) => openThreadMenu(e, target)}
-                        >
-                          <span class="kk-status {t.status}" aria-hidden="true"></span>
-                          {#if t.worktreePath}
-                            <span class="wt-mark" aria-hidden="true"><Icon name="worktree" size={11} /></span>
-                          {/if}
-                          <span class="title">{tLabel}</span>
-                          <span class="kk-sr-only">, {statusText[t.status] ?? t.status}</span>
-                        </button>
-                        <button
-                          type="button"
-                          class="kk-icon-btn row-more"
-                          aria-label="Thread actions"
-                          aria-haspopup="menu"
-                          title="Thread actions"
-                          onclick={(e) => openThreadMenuFromButton(e, target)}
-                        >
-                          <Icon name="more" size={13} />
-                        </button>
-                      </li>
+                    {#each filteredRoots as t (t.id)}
+                      {@render threadNode(conn, ws.id, ws.name, isChat, current, t, tree.children, new Set())}
                     {:else}
                       <li class="kk-muted none">{isChat ? 'No chats yet' : 'No tasks yet'}</li>
                     {/each}
@@ -911,14 +1028,36 @@
   }
   .row {
     display: flex;
+    flex-direction: column;
+    border-radius: var(--kk-radius-small, 0);
+  }
+  .flat-list .row,
+  .archived-list .row {
+    flex-direction: row;
+    align-items: center;
+    gap: 2px;
+  }
+  .row-line {
+    display: flex;
     align-items: center;
     gap: 2px;
     border-radius: var(--kk-radius-small, 0);
   }
-  .row > .thread {
+  .row-line > .thread,
+  .flat-list .row > .thread,
+  .archived-list .row > .thread {
     flex: 1;
     min-width: 0;
     width: auto;
+  }
+  .thread-disclosure {
+    width: 16px;
+    height: 22px;
+  }
+  .subthreads {
+    margin: 1px 0 2px 10px;
+    padding: 0 0 0 8px;
+    border-left: 1px solid var(--kk-border-subtle, CanvasText);
   }
   .row-more {
     width: 22px;
@@ -927,9 +1066,15 @@
     flex: none;
     opacity: 0;
   }
-  .row:hover .row-more,
-  .row:focus-within .row-more,
-  .row.current .row-more {
+  .row-line:hover .row-more,
+  .row-line:focus-within .row-more,
+  .row-line.current .row-more,
+  .flat-list .row:hover .row-more,
+  .flat-list .row:focus-within .row-more,
+  .flat-list .row.current .row-more,
+  .archived-list .row:hover .row-more,
+  .archived-list .row:focus-within .row-more,
+  .archived-list .row.current .row-more {
     opacity: 1;
   }
   .flat-thread {

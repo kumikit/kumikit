@@ -8,7 +8,7 @@
   import type { AvailableUpdate, InstalledPlugin, RegistryResult } from '@kumikit/protocol';
   import { isComposing } from '@kumikit/ui-sdk';
   import type { Kernel } from '../app.svelte';
-  import { isAgent, updatesFor } from '../plugins/agents';
+  import { isAgent, isInterthreadTool, updatesFor } from '../plugins/agents';
   import { describePermissions, shortKey } from '../plugins/permissions';
   import CorePluginDialog, { type CorePluginAsk } from './CorePluginDialog.svelte';
   import CoreSettings from './CoreSettings.svelte';
@@ -20,12 +20,26 @@
   const reg = $derived(kernel.registries);
   const target = $derived(core.target);
   const agents = $derived(core.plugins.filter(isAgent));
+  const interthread = $derived(core.plugins.find(isInterthreadTool));
   const updates = $derived(updatesFor(reg.coreUpdates ?? [], core.plugins, true));
   const available = $derived((reg.agents ?? []).filter((r) => !core.plugins.some((p) => p.id === r.id)));
   const hasSettings = $derived(target.hello?.capabilities.includes('settings') ?? false);
 
   let asking = $state.raw<CorePluginAsk | undefined>();
   let query = $state('');
+  let togglingInterthread = $state(false);
+
+  async function toggleInterthread(enabled: boolean) {
+    const p = interthread;
+    if (!p || togglingInterthread) return;
+    togglingInterthread = true;
+    try {
+      if (enabled) await core.enable(p);
+      else await core.disable(p.id);
+    } finally {
+      togglingInterthread = false;
+    }
+  }
 
   $effect(() => {
     // Refresh when the chosen core comes up and whenever its plugins change.
@@ -92,6 +106,28 @@
       </label>
     {/if}
   </div>
+
+  {#if interthread}
+    <section aria-labelledby="kk-agents-interthread">
+      <div class="section-head">
+        <h3 id="kk-agents-interthread">Inter-thread communication</h3>
+      </div>
+      <label class="toggle-card">
+        <input
+          type="checkbox"
+          checked={interthread.state === 'enabled'}
+          disabled={!target.ready || togglingInterthread}
+          onchange={(e) => void toggleInterthread(e.currentTarget.checked)}
+        />
+        <div class="opt-body">
+          <span class="opt-title">Allow inter-thread communication across all repositories</span>
+          <span class="opt-desc">
+            Lets agents on {target.label} list, read, message, steer, wake, and start sub-threads in any project or chat. Enabled by default; uncheck to disable these tools on this core.
+          </span>
+        </div>
+      </label>
+    </section>
+  {/if}
 
   <section aria-labelledby="kk-agents-installed">
     <div class="section-head">
@@ -419,5 +455,35 @@
   .update {
     border-left-color: var(--kk-accent, Highlight);
     background: var(--kk-surface-raised, Canvas);
+  }
+  .toggle-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--kk-border-subtle, CanvasText);
+    border-radius: var(--kk-radius-medium, 0);
+    background: var(--kk-surface-card, Canvas);
+    cursor: pointer;
+  }
+  .toggle-card:hover {
+    border-color: var(--kk-border-default, CanvasText);
+  }
+  .toggle-card input {
+    margin-top: 2px;
+    flex: none;
+  }
+  .opt-body {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+  }
+  .opt-title {
+    font-weight: var(--kk-font-weight-strong, bold);
+    color: var(--kk-text-primary, CanvasText);
+  }
+  .opt-desc {
+    font-size: var(--kk-font-size-small, small);
+    color: var(--kk-text-secondary, CanvasText);
   }
 </style>

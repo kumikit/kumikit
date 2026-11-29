@@ -20,6 +20,18 @@ test('an agent is installed, configured and removed in Settings → Agents', asy
 
   await open(page, kk);
   const installed = await openAgents(page);
+
+  // Bundled inter-thread communication is enabled by default across all repos and can be toggled globally.
+  const interthread = page.locator('section[aria-labelledby="kk-agents-interthread"] input[type="checkbox"]');
+  await expect(interthread).toBeChecked();
+  await interthread.uncheck();
+  await expect(interthread).not.toBeChecked();
+  await page.reload();
+  await openAgents(page);
+  await expect(interthread).not.toBeChecked();
+  await interthread.check();
+  await expect(interthread).toBeChecked();
+
   await expect(installed).toContainText('No agent is installed');
   await kk.pick(dir);
   await installed.getByRole('button', { name: 'Install from folder…' }).click();

@@ -540,25 +540,43 @@ fn resolve_origin(
     }
 }
 
-/// The permission mode a plugin-created thread gets (ADR 0034): never `full_access`,
-/// never looser than `origin`'s mode; with none requested, `standard` or the origin's
-/// mode if that is stricter. `Err` carries the reason for `permission-denied`.
+/// The permission mode a plugin-created thread gets (ADR 0034, amended by ADR 0038).
+/// It is never looser than `origin`'s mode.
+/// - `from_call`: the origin is the thread calling a tool, so the agent the user put in
+///   that mode is the one starting the thread. With no mode asked for, it inherits the
+///   origin's exact mode, `full_access` included.
+/// - Otherwise (no tool call, or no origin): never `full_access`; with no mode asked for,
+///   `standard`, or the origin's mode if that is stricter. A plugin acting on its own can't
+///   borrow a `full_access` thread's mode by naming it as origin.
+///
+/// `Err` carries the reason for `permission-denied`.
 fn bounded_mode(
     requested: Option<PermissionMode>,
     origin: Option<PermissionMode>,
+    from_call: bool,
 ) -> Result<PermissionMode, String> {
-    if requested == Some(PermissionMode::FullAccess) {
-        return Err("a plugin cannot create a full_access thread".into());
-    }
-    match (requested, origin) {
-        (Some(r), Some(o)) if strictness(r) > strictness(o) => Err(format!(
+    if let (Some(r), Some(o)) = (requested, origin)
+        && strictness(r) > strictness(o)
+    {
+        return Err(format!(
             "permission mode {} is looser than the origin thread's {}",
             r.as_str(),
             o.as_str()
-        )),
-        (Some(r), _) => Ok(r),
-        (None, Some(o)) if strictness(o) < strictness(PermissionMode::Standard) => Ok(o),
-        (None, _) => Ok(PermissionMode::Standard),
+        ));
+    }
+    if from_call && let Some(o) = origin {
+        return Ok(requested.unwrap_or(o));
+    }
+    match requested {
+        Some(PermissionMode::FullAccess) => Err(
+            "a plugin creates a full_access thread only from a full_access thread's tool call"
+                .into(),
+        ),
+        Some(r) => Ok(r),
+        None => Ok(match origin {
+            Some(o) if strictness(o) < strictness(PermissionMode::Standard) => o,
+            _ => PermissionMode::Standard,
+        }),
     }
 }
 
@@ -648,7 +666,9 @@ impl wit_threads_client_v2::Host for HostState {
             }
             None => None,
         };
-        let mode = bounded_mode(requested, origin)
+        // `resolve_origin` makes the origin the calling thread whenever there is a tool call.
+        let from_call = a.call_thread.is_some() && origin.is_some();
+        let mode = bounded_mode(requested, origin, from_call)
             .map_err(|reason| a.deny("client.threads.create", reason))?;
         let options = (!request.options.is_empty()).then(|| {
             request
@@ -739,9 +759,16 @@ mod tests {
     use PermissionMode::{AcceptEdits, FullAccess, Plan, Standard};
 
     #[test]
-    fn full_access_is_never_granted() {
-        assert!(bounded_mode(Some(FullAccess), None).is_err());
-        assert!(bounded_mode(Some(FullAccess), Some(FullAccess)).is_err());
+    fn full_access_needs_a_full_access_calling_thread() {
+        assert!(bounded_mode(Some(FullAccess), None, false).is_err());
+        assert!(bounded_mode(Some(FullAccess), Some(AcceptEdits), true).is_err());
+        assert_eq!(
+            bounded_mode(Some(FullAccess), Some(FullAccess), true),
+            Ok(FullAccess)
+        );
+        // Outside a tool call, naming a full_access thread as origin is not enough.
+        assert!(bounded_mode(Some(FullAccess), Some(FullAccess), false).is_err());
+        assert_eq!(bounded_mode(None, Some(FullAccess), false), Ok(Standard));
     }
 
     #[test]
@@ -772,21 +799,37 @@ mod tests {
 
     #[test]
     fn a_mode_looser_than_the_origin_is_refused() {
-        assert!(bounded_mode(Some(Standard), Some(Plan)).is_err());
-        assert!(bounded_mode(Some(AcceptEdits), Some(Standard)).is_err());
-        assert_eq!(bounded_mode(Some(Plan), Some(Standard)), Ok(Plan));
-        assert_eq!(
-            bounded_mode(Some(AcceptEdits), Some(FullAccess)),
-            Ok(AcceptEdits)
-        );
+        for from_call in [false, true] {
+            assert!(bounded_mode(Some(Standard), Some(Plan), from_call).is_err());
+            assert!(bounded_mode(Some(AcceptEdits), Some(Standard), from_call).is_err());
+            assert_eq!(
+                bounded_mode(Some(Plan), Some(Standard), from_call),
+                Ok(Plan)
+            );
+            assert_eq!(
+                bounded_mode(Some(AcceptEdits), Some(FullAccess), from_call),
+                Ok(AcceptEdits)
+            );
+        }
     }
 
     #[test]
-    fn the_default_is_standard_or_a_stricter_origin() {
-        assert_eq!(bounded_mode(None, None), Ok(Standard));
-        assert_eq!(bounded_mode(None, Some(Plan)), Ok(Plan));
-        assert_eq!(bounded_mode(None, Some(AcceptEdits)), Ok(Standard));
-        assert_eq!(bounded_mode(None, Some(FullAccess)), Ok(Standard));
-        assert_eq!(bounded_mode(Some(AcceptEdits), None), Ok(AcceptEdits));
+    fn a_thread_started_by_a_tool_call_inherits_the_calling_threads_mode() {
+        assert_eq!(bounded_mode(None, Some(Plan), true), Ok(Plan));
+        assert_eq!(bounded_mode(None, Some(Standard), true), Ok(Standard));
+        assert_eq!(bounded_mode(None, Some(AcceptEdits), true), Ok(AcceptEdits));
+        assert_eq!(bounded_mode(None, Some(FullAccess), true), Ok(FullAccess));
+    }
+
+    #[test]
+    fn otherwise_the_default_is_standard_or_a_stricter_origin() {
+        assert_eq!(bounded_mode(None, None, false), Ok(Standard));
+        assert_eq!(bounded_mode(None, Some(Plan), false), Ok(Plan));
+        assert_eq!(bounded_mode(None, Some(AcceptEdits), false), Ok(Standard));
+        assert_eq!(bounded_mode(None, Some(FullAccess), false), Ok(Standard));
+        assert_eq!(
+            bounded_mode(Some(AcceptEdits), None, false),
+            Ok(AcceptEdits)
+        );
     }
 }
