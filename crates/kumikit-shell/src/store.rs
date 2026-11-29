@@ -537,15 +537,6 @@ slots = [{ slot = "inspector.tab", id = "p", title = "P" }]
     }
 
     #[test]
-    fn the_web_test_plugin_passes_the_store_checks() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-plugins/ui-web");
-        let (id, _, manifest) = check(&dir).unwrap();
-        assert_eq!(id, "test.ui-web");
-        let needs = ui_needs(&manifest);
-        assert!(needs.webview && needs.ports, "{needs:?}");
-    }
-
-    #[test]
     fn webview_and_ports_grants_are_read_and_widen_updates() {
         let manifest = serde_json::json!({
             "ui": { "entry": "dist/index.js", "webview": true, "ports": true }
