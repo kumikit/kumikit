@@ -7,6 +7,9 @@ export function describePermissions(p: Permissions): string[] {
   for (const prog of p.spawn) {
     lines.push(`can start the \`${prog}\` program, which runs with your full user access, outside the sandbox`);
   }
+  for (const prog of p.pty ?? []) {
+    lines.push(`can run an interactive shell (\`${prog}\`), which runs with your full user access, outside the sandbox`);
+  }
   for (const host of p.network) lines.push(`can connect to ${host}`);
   if (p.files === 'read_workspace') lines.push('can read files in your workspaces');
   if (p.files === 'workspace') lines.push('can read and change files in your workspaces');
@@ -39,7 +42,7 @@ export function describePermissions(p: Permissions): string[] {
 }
 
 /** Whether a grant lets the plugin start programs outside the sandbox. */
-export const startsPrograms = (p: Permissions): boolean => p.spawn.length > 0;
+export const startsPrograms = (p: Permissions): boolean => p.spawn.length > 0 || (p.pty?.length ?? 0) > 0;
 
 /** What a UI plugin needs, in plain words (07-ui-plugins). */
 export function describeUiNeeds(_kind: string[], ui: { isolation?: string; network?: string[]; requiresCore?: string[] }): string[] {

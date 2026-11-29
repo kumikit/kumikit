@@ -74,6 +74,9 @@
   let homeInput = $state('');
   let savedHome = $state('');
   let defaultHome = $state('');
+  let allowRemoteTerminals = $state(false);
+  let savingRemoteTerminals = $state(false);
+  let remoteTerminalsError = $state<string | null>(null);
   let loadingHome = $state(false);
   let savingHome = $state(false);
   let homeError = $state<string | null>(null);
@@ -85,6 +88,7 @@
     let alive = true;
     loadingHome = true;
     homeError = null;
+    remoteTerminalsError = null;
     c.call('core.config.get', {}).then(
       (res) => {
         if (!alive) return;
@@ -92,6 +96,7 @@
         savedHome = res.homeDir;
         defaultHome = res.defaultHomeDir;
         homeInput = res.homeDir;
+        allowRemoteTerminals = res.allowRemoteTerminals === true;
       },
       (e) => {
         if (!alive) return;
@@ -156,6 +161,19 @@
       homeError = e instanceof Error ? e.message : String(e);
     } finally {
       savingHome = false;
+    }
+  }
+
+  async function toggleRemoteTerminals(next: boolean) {
+    savingRemoteTerminals = true;
+    remoteTerminalsError = null;
+    try {
+      const res = await conn.call('core.config.set', { allowRemoteTerminals: next });
+      allowRemoteTerminals = res.allowRemoteTerminals === true;
+    } catch (e) {
+      remoteTerminalsError = e instanceof Error ? e.message : String(e);
+    } finally {
+      savingRemoteTerminals = false;
     }
   }
 </script>
@@ -254,6 +272,30 @@
     {/if}
     {#if homeError}
       <p class="err" role="alert">{homeError}</p>
+    {/if}
+  </section>
+
+  <section class="section" aria-labelledby="kk-remote-access-heading">
+    <h3 id="kk-remote-access-heading">Remote access</h3>
+    <p class="hint">
+      Controls what paired remote clients (over TLS or a relay) may do on <strong>{conn.label}</strong>. Local and SSH connections are always allowed.
+    </p>
+    <div class="options">
+      <label class="option" class:selected={allowRemoteTerminals}>
+        <input
+          type="checkbox"
+          checked={allowRemoteTerminals}
+          disabled={!conn.ready || loadingHome || savingRemoteTerminals}
+          onchange={(e) => void toggleRemoteTerminals(e.currentTarget.checked)}
+        />
+        <div class="opt-body">
+          <span class="opt-title">Allow terminals over remote access</span>
+          <span class="opt-desc">Let paired devices open and type into interactive terminal sessions on this core.</span>
+        </div>
+      </label>
+    </div>
+    {#if remoteTerminalsError}
+      <p class="err" role="alert">{remoteTerminalsError}</p>
     {/if}
   </section>
 

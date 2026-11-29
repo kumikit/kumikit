@@ -40,6 +40,14 @@
 
   function onKey(e: KeyboardEvent) {
     if (e.isComposing || e.keyCode === 229 || kernel.dialog) return;
+    // Escape chord (Ctrl+Shift+Escape) always releases keyboard capture from a view tab
+    // and opens the command palette (06-client, Keyboard capture).
+    if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.key === 'Escape' && kernel.isCapturingKeys(e.target)) {
+      e.preventDefault();
+      kernel.releaseKeyCapture();
+      return;
+    }
+    if (kernel.isCapturingKeys(e.target)) return;
     const cmd = kernel.commands.forKey(e, kernel.when, kernel.mac, kernel.commandAllowed);
     if (!cmd) return;
     e.preventDefault();
