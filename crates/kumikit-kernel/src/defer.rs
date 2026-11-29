@@ -445,14 +445,58 @@ impl Kernel {
                         None => format!("Deferred message: scheduled for {} · {who}", time.0),
                     };
                     let input = row.entry.input.clone();
-                    if self
-                        .fire_deferred(&row.thread, &row.entry.id, trailer, None)
-                        .await?
-                    {
-                        fired += 1;
-                        if let Some(r) = repeat {
-                            self.queue_next_repeat(&row.thread, input, &time.0, r, now)
-                                .await;
+                    if let Some(r) = repeat {
+                        // Do not pile up copies while an earlier fired entry from the same
+                        // repeating series is still waiting in the queue.
+                        let already_waiting = self
+                            .queue_of(&row.thread)
+                            .await
+                            .is_ok_and(|q| has_waiting_repeat_copy(&q, &input, &r.cron));
+                        if already_waiting {
+                            self.advance_repeating_entry(
+                                &row.thread,
+                                &row.entry.id,
+                                &time.0,
+                                r,
+                                now,
+                            )
+                            .await;
+                            continue;
+                        }
+                        match self
+                            .fire_deferred(&row.thread, &row.entry.id, trailer, None)
+                            .await
+                        {
+                            Ok(true) => {
+                                fired += 1;
+                                self.queue_next_repeat(&row.thread, input, &time.0, r, now)
+                                    .await;
+                            }
+                            Ok(false) => {}
+                            Err(e) => {
+                                tracing::warn!(
+                                    thread = %row.thread,
+                                    entry = %row.entry.id,
+                                    error = %e,
+                                    "repeating deferred entry failed to fire"
+                                );
+                            }
+                        }
+                    } else {
+                        match self
+                            .fire_deferred(&row.thread, &row.entry.id, trailer, None)
+                            .await
+                        {
+                            Ok(true) => fired += 1,
+                            Ok(false) => {}
+                            Err(e) => {
+                                tracing::warn!(
+                                    thread = %row.thread,
+                                    entry = %row.entry.id,
+                                    error = %e,
+                                    "deferred entry failed to fire"
+                                );
+                            }
                         }
                     }
                 }
@@ -473,11 +517,20 @@ impl Kernel {
                             let trailer = format!(
                                 "Deferred message: after \"{cmd}\" succeeded (attempt {attempt}/{max_tries}) · {who}"
                             );
-                            if self
+                            match self
                                 .fire_deferred(&row.thread, &row.entry.id, trailer, Some(out))
-                                .await?
+                                .await
                             {
-                                fired += 1;
+                                Ok(true) => fired += 1,
+                                Ok(false) => {}
+                                Err(e) => {
+                                    tracing::warn!(
+                                        thread = %row.thread,
+                                        entry = %row.entry.id,
+                                        error = %e,
+                                        "poll_command deferred entry failed to fire"
+                                    );
+                                }
                             }
                         }
                         Ok((code, timed_out, out)) if attempt >= max_tries => {
@@ -492,22 +545,40 @@ impl Kernel {
                             let trailer = format!(
                                 "Deferred message: after \"{cmd}\" failed after {max_tries} attempts (last {status}) · {who}"
                             );
-                            if self
+                            match self
                                 .fire_deferred(&row.thread, &row.entry.id, trailer, Some(out))
-                                .await?
+                                .await
                             {
-                                fired += 1;
+                                Ok(true) => fired += 1,
+                                Ok(false) => {}
+                                Err(e) => {
+                                    tracing::warn!(
+                                        thread = %row.thread,
+                                        entry = %row.entry.id,
+                                        error = %e,
+                                        "poll_command deferred entry failed to fire"
+                                    );
+                                }
                             }
                         }
                         Err(e) if attempt >= max_tries => {
                             let trailer = format!(
                                 "Deferred message: after \"{cmd}\" failed after {max_tries} attempts ({e}) · {who}"
                             );
-                            if self
+                            match self
                                 .fire_deferred(&row.thread, &row.entry.id, trailer, None)
-                                .await?
+                                .await
                             {
-                                fired += 1;
+                                Ok(true) => fired += 1,
+                                Ok(false) => {}
+                                Err(e) => {
+                                    tracing::warn!(
+                                        thread = %row.thread,
+                                        entry = %row.entry.id,
+                                        error = %e,
+                                        "poll_command deferred entry failed to fire"
+                                    );
+                                }
                             }
                         }
                         _ => {
@@ -516,13 +587,23 @@ impl Kernel {
                                 .unwrap_or(now);
                             let id = row.entry.id.clone();
                             let next_s = next.to_string();
-                            self.inner
+                            if let Err(e) = self
+                                .inner
                                 .store
                                 .write(move |c| {
                                     repo::defer_set_next_at(c, &id, Some(&next_s), attempt)
                                 })
-                                .await?;
-                            self.defer_state().changed.notify_one();
+                                .await
+                            {
+                                tracing::warn!(
+                                    thread = %row.thread,
+                                    entry = %row.entry.id,
+                                    error = %e,
+                                    "failed to reschedule poll_command"
+                                );
+                            } else {
+                                self.defer_state().changed.notify_one();
+                            }
                         }
                     }
                 }
@@ -844,9 +925,91 @@ impl Kernel {
         Ok((code, timed_out, final_buf.into_string()))
     }
 
+    /// Ends repeating deferred series and cancels pending deferred command tasks when a
+    /// thread is archived. Caller holds `self.inner.dispatch`.
+    pub(crate) async fn end_repeats_on_archive(&self, thread: &ThreadId) -> KernelResult<()> {
+        let queue = self.queue_of(thread).await?;
+        for entry in queue {
+            self.cancel_defer_task(&entry.id);
+            if matches!(
+                entry.trigger,
+                Some(QueueTrigger::At {
+                    repeat: Some(_),
+                    ..
+                })
+            ) {
+                self.append(
+                    thread,
+                    ThreadEvent::QueueRemoved(QueueRemoved {
+                        entry: entry.id,
+                        reason: QueueRemoval::Removed,
+                    }),
+                )
+                .await?;
+            }
+        }
+        self.clear_limit_resume(thread);
+        self.defer_state().changed.notify_one();
+        Ok(())
+    }
+
+    /// Advances a due repeating entry in place to its next occurrence without firing a
+    /// duplicate copy when an earlier fired copy from the same series is still waiting.
+    async fn advance_repeating_entry(
+        &self,
+        thread: &ThreadId,
+        entry_id: &QueueEntryId,
+        due: &str,
+        repeat: QueueRepeat,
+        now: JiffTs,
+    ) {
+        let next = parse_jiff(due).and_then(|due| next_repeat(&repeat, due, now));
+        let next = match next {
+            Ok(ts) => ts,
+            Err(e) => {
+                tracing::info!(%thread, entry = %entry_id, error = %e, "a repeating message stopped");
+                return;
+            }
+        };
+        let _dispatch = self.inner.dispatch.lock().await;
+        let Ok(row) = self.thread_row(thread).await else {
+            return;
+        };
+        if row.archived {
+            return;
+        }
+        let Ok(queue) = self.queue_of(thread).await else {
+            return;
+        };
+        let Some(mut entry) = queue.into_iter().find(|q| &q.id == entry_id) else {
+            return;
+        };
+        if !matches!(
+            entry.trigger,
+            Some(QueueTrigger::At {
+                repeat: Some(_),
+                ..
+            })
+        ) {
+            return;
+        }
+        entry.trigger = Some(QueueTrigger::At {
+            time: Timestamp(next.to_string()),
+            repeat: Some(repeat),
+        });
+        if let Err(e) = self
+            .append(thread, ThreadEvent::QueueUpdated(QueueUpdated { entry }))
+            .await
+        {
+            tracing::warn!(%thread, entry = %entry_id, error = %e, "failed to advance repeating entry");
+        } else {
+            self.defer_state().changed.notify_one();
+        }
+    }
+
     /// Queues the next message of a repeating series after one fired. A series ends when
     /// the thread is archived or deleted, or the rule has no next time.
-    async fn queue_next_repeat(
+    pub(crate) async fn queue_next_repeat(
         &self,
         thread: &ThreadId,
         input: UserInput,
@@ -884,6 +1047,10 @@ impl Kernel {
     ) -> KernelResult<bool> {
         lock(&self.defer_state().plugin_grants).remove(entry_id);
         let _dispatch = self.inner.dispatch.lock().await;
+        let row = self.thread_row(thread).await?;
+        if row.archived {
+            return Ok(false);
+        }
         let Some(mut entry) = self
             .queue_of(thread)
             .await?
@@ -929,17 +1096,53 @@ impl Kernel {
         if self.has_run(thread) || self.queue_hold_of(thread).await?.is_some() {
             return Ok(true);
         }
-        let row = self.thread_row(thread).await?;
-        if row.archived {
-            return Ok(true);
-        }
         let Ok(provider) = self.provider_of(&row.thread) else {
             return Ok(true);
         };
-        self.start_run(thread, row.thread, provider, Queued::from(entry))
-            .await?;
+        if let Err(e) = self
+            .start_run(thread, row.thread, provider, Queued::from(entry))
+            .await
+        {
+            tracing::warn!(%thread, entry = %entry_id, error = %e, "deferred message failed to start turn");
+        }
         Ok(true)
     }
+}
+
+/// Whether `queue` already has a ready (trigger-less) copy waiting from the same repeating
+/// series, so another due tick should advance in place rather than pile up duplicates.
+fn has_waiting_repeat_copy(queue: &[QueueEntry], input: &UserInput, cron: &str) -> bool {
+    queue.iter().any(|q| {
+        q.trigger.is_none()
+            && q.input.attachments == input.attachments
+            && (q.input.text == input.text
+                || (q.from.as_ref().and_then(|f| f.deferred.as_ref()).is_some()
+                    && matches_fired_repeat(&q.input.text, &input.text, cron)))
+    })
+}
+
+fn matches_fired_repeat(fired_text: &str, base: &str, cron: &str) -> bool {
+    let marker = format!(" · repeats `{cron}` · ");
+    let trailer = if base.is_empty() {
+        fired_text
+    } else if base.ends_with('\n') {
+        let Some(rest) = fired_text.strip_prefix(base) else {
+            return false;
+        };
+        let Some(rest) = rest.strip_prefix('\n') else {
+            return false;
+        };
+        rest
+    } else {
+        let Some(rest) = fired_text.strip_prefix(base) else {
+            return false;
+        };
+        let Some(rest) = rest.strip_prefix("\n\n") else {
+            return false;
+        };
+        rest
+    };
+    trailer.starts_with("Deferred message: scheduled for ") && trailer.contains(&marker)
 }
 
 fn source_label(from: &Option<MessageFrom>) -> String {
@@ -1581,6 +1784,247 @@ mod tests {
             kernel.thread_get(&t1).await.unwrap().thread.status,
             kumikit_protocol::model::ThreadStatus::Idle
         );
+        kernel.close().await;
+    }
+
+    #[tokio::test]
+    async fn archived_thread_does_not_fire_deferred_or_mutate_log() {
+        let (_dir, kernel, _provider, t1, _) = setup().await;
+        // Schedule both a one-off and a repeating deferred message.
+        let one_off = kernel
+            .thread_defer(
+                &t1,
+                UserInput::text("one-off reminder"),
+                QueueTrigger::At {
+                    time: Timestamp("2026-11-15T10:10:00Z".into()),
+                    repeat: None,
+                },
+            )
+            .await
+            .unwrap();
+        kernel
+            .thread_defer(
+                &t1,
+                UserInput::text("hourly check"),
+                QueueTrigger::At {
+                    time: Timestamp("2026-11-15T10:10:00Z".into()),
+                    repeat: Some(QueueRepeat {
+                        cron: "10 * * * *".into(),
+                        time_zone: Some("UTC".into()),
+                    }),
+                },
+            )
+            .await
+            .unwrap();
+
+        kernel.thread_archive(&t1).await.unwrap();
+        let snap_after_archive = kernel.thread_get(&t1).await.unwrap();
+        // Archiving ended the repeating series; only the one-off remains, untouched.
+        assert_eq!(snap_after_archive.queue.len(), 1);
+        assert_eq!(snap_after_archive.queue[0].id, one_off.id);
+        let seq_before = snap_after_archive.seq;
+
+        // Neither defer_tick nor a direct fire_deferred mutates an archived thread.
+        assert_eq!(kernel.defer_wake().await.unwrap(), None);
+        assert_eq!(
+            kernel
+                .defer_tick("2026-11-15T10:15:00Z".parse().unwrap())
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(
+            !kernel
+                .fire_deferred(&t1, &one_off.id, "late".into(), None)
+                .await
+                .unwrap()
+        );
+        let snap_after = kernel.thread_get(&t1).await.unwrap();
+        assert_eq!(seq_before, snap_after.seq);
+        assert!(snap_after.turns.is_empty());
+
+        // Unarchiving does not resurrect the ended repeating series.
+        kernel.thread_unarchive(&t1).await.unwrap();
+        let q = kernel.thread_get(&t1).await.unwrap().queue;
+        assert_eq!(q.len(), 1);
+        assert_eq!(q[0].id, one_off.id);
+        kernel.close().await;
+    }
+
+    #[tokio::test]
+    async fn run_now_on_repeating_entry_keeps_series_going() {
+        let (_dir, kernel, _provider, t1, _) = setup().await;
+        // Scheduled for 2026-11-16 09:00 UTC (Monday), repeating weekdays at 09:00 UTC.
+        let entry = kernel
+            .thread_defer(
+                &t1,
+                UserInput::text("standup summary"),
+                QueueTrigger::At {
+                    time: Timestamp("2026-11-16T09:00:00Z".into()),
+                    repeat: Some(QueueRepeat {
+                        cron: "0 9 * * 1-5".into(),
+                        time_zone: Some("UTC".into()),
+                    }),
+                },
+            )
+            .await
+            .unwrap();
+
+        // User clicks "Run now" early (StepClock is on 2026-11-15).
+        kernel.queue_send_now(&t1, &entry.id).await.unwrap();
+        wait_events(&kernel, &t1, 0, "turn.ended").await;
+
+        // The repeating series must still be queued for Tuesday 2026-11-17 09:00 UTC.
+        let q = kernel.thread_get(&t1).await.unwrap().queue;
+        assert_eq!(q.len(), 1, "expected next repeat queued: {q:?}");
+        assert_eq!(q[0].input.text, "standup summary");
+        assert_eq!(
+            q[0].trigger,
+            Some(QueueTrigger::At {
+                time: Timestamp("2026-11-17T09:00:00Z".into()),
+                repeat: Some(QueueRepeat {
+                    cron: "0 9 * * 1-5".into(),
+                    time_zone: Some("UTC".into()),
+                }),
+            })
+        );
+        kernel.close().await;
+    }
+
+    #[tokio::test]
+    async fn start_run_error_keeps_repeating_series_and_does_not_skip_other_entries() {
+        let (_dir, kernel, provider, t1, t2) = setup().await;
+        // Queue repeating entry on t1 and one-off entry on t2, both due at 10:10.
+        kernel
+            .thread_defer(
+                &t1,
+                UserInput::text("hourly check"),
+                QueueTrigger::At {
+                    time: Timestamp("2026-11-15T10:10:00Z".into()),
+                    repeat: Some(QueueRepeat {
+                        cron: "10 * * * *".into(),
+                        time_zone: Some("UTC".into()),
+                    }),
+                },
+            )
+            .await
+            .unwrap();
+        kernel
+            .thread_defer(
+                &t2,
+                UserInput::text("other thread task"),
+                QueueTrigger::At {
+                    time: Timestamp("2026-11-15T10:10:00Z".into()),
+                    repeat: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        // Corrupt t1's provider session/workspace or make start_run fail via archived/missing?
+        // Delete t1's workspace row? No, FK prevents that; instead unregister provider? That
+        // would affect t2 too. Register a second provider on t1? Wait: even simpler, test
+        // `provider_of` returning Err by unregistering only t1's provider! Let's create t1
+        // with its own provider or make a thread whose workspace was deleted — wait: a
+        // missing provider hits `let Ok(provider) = self.provider_of(&row.thread)`. To test
+        // `start_run` itself failing (e.g. a conflict/broken state), make t1's `start_run`
+        // fail by inserting a duplicate turn id conflict, OR verify that even when t1's
+        // turn fails to start (`fail_next`), t1 keeps its repeat AND t2 still fires.
+        provider.fail_next.store(true, Ordering::SeqCst);
+        let fired = kernel
+            .defer_tick("2026-11-15T10:10:00Z".parse().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(fired, 2);
+        wait_events(&kernel, &t1, 0, "turn.ended").await;
+        wait_events(&kernel, &t2, 0, "turn.ended").await;
+
+        // t1 must still have its next hourly repeat scheduled at 11:10 UTC.
+        let q1 = kernel.thread_get(&t1).await.unwrap().queue;
+        assert!(
+            q1.iter().any(|e| matches!(
+                &e.trigger,
+                Some(QueueTrigger::At { time, repeat: Some(_) }) if time.0 == "2026-11-15T11:10:00Z"
+            )),
+            "expected t1's next repeat queued: {q1:?}"
+        );
+        // t2 must have fired and completed its turn.
+        assert_eq!(kernel.thread_get(&t2).await.unwrap().turns.len(), 1);
+        kernel.close().await;
+    }
+
+    #[tokio::test]
+    async fn repeating_entries_do_not_pile_up_while_thread_is_busy() {
+        let (_dir, kernel, provider, t1, _) = setup().await;
+        // Start a long-running turn on t1.
+        provider.block_next.store(true, Ordering::SeqCst);
+        let entered = provider.entered.notified();
+        tokio::pin!(entered);
+        entered.as_mut().enable();
+        kernel
+            .thread_send(&t1, UserInput::text("long work"))
+            .await
+            .unwrap();
+        entered.await;
+
+        // Schedule an hourly repeating prompt at 10:00 UTC.
+        kernel
+            .thread_defer(
+                &t1,
+                UserInput::text("status ping"),
+                QueueTrigger::At {
+                    time: Timestamp("2026-11-15T10:00:00Z".into()),
+                    repeat: Some(QueueRepeat {
+                        cron: "0 * * * *".into(),
+                        time_zone: Some("UTC".into()),
+                    }),
+                },
+            )
+            .await
+            .unwrap();
+
+        // Tick 1 (10:00): fires once into the ready queue, schedules 11:00.
+        assert_eq!(
+            kernel
+                .defer_tick("2026-11-15T10:00:00Z".parse().unwrap())
+                .await
+                .unwrap(),
+            1
+        );
+        // Tick 2 (11:00) and Tick 3 (12:00) while still busy: advance in place, no duplicates!
+        assert_eq!(
+            kernel
+                .defer_tick("2026-11-15T11:00:00Z".parse().unwrap())
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            kernel
+                .defer_tick("2026-11-15T12:00:00Z".parse().unwrap())
+                .await
+                .unwrap(),
+            0
+        );
+
+        let q = kernel.thread_get(&t1).await.unwrap().queue;
+        let ready: Vec<_> = q.iter().filter(|e| e.trigger.is_none()).collect();
+        let repeating: Vec<_> = q.iter().filter(|e| e.trigger.is_some()).collect();
+        assert_eq!(ready.len(), 1, "should not pile up waiting copies: {q:?}");
+        assert_eq!(repeating.len(), 1, "should keep one repeating entry: {q:?}");
+        assert_eq!(
+            repeating[0].trigger,
+            Some(QueueTrigger::At {
+                time: Timestamp("2026-11-15T13:00:00Z".into()),
+                repeat: Some(QueueRepeat {
+                    cron: "0 * * * *".into(),
+                    time_zone: Some("UTC".into()),
+                }),
+            })
+        );
+
+        kernel.thread_cancel(&t1).await.unwrap();
+        wait_events(&kernel, &t1, 0, "turn.ended").await;
         kernel.close().await;
     }
 }

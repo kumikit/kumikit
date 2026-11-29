@@ -1076,7 +1076,8 @@ impl Kernel {
     }
 
     /// Starts a queued (or deferred) message now. While a turn runs, that turn is
-    /// cancelled and this message runs next; the rest of the queue is held.
+    /// cancelled and this message runs next; the rest of the queue is held. Running a
+    /// repeating deferred entry early keeps its repeating series going.
     pub async fn queue_send_now(
         &self,
         thread: &ThreadId,
@@ -1088,39 +1089,65 @@ impl Kernel {
                 "thread {thread} is archived"
             )));
         }
-        let _dispatch = self.inner.dispatch.lock().await;
-        let mut queued = self.queue_entry(thread, entry).await?;
-        self.cancel_defer_task(entry);
-        if queued.trigger.is_some() {
-            queued.trigger = None;
-            self.append(
-                thread,
-                ThreadEvent::QueueUpdated(QueueUpdated {
-                    entry: queued.clone(),
-                }),
-            )
-            .await?;
-        }
-        if let Some(run) = self.lock_runs().get_mut(thread) {
-            run.next = Some(queued.id.clone());
-            if let Some(tx) = run.cancel.take() {
-                let _ = tx.send(());
+        let mut repeat_next = None;
+        let result = {
+            let _dispatch = self.inner.dispatch.lock().await;
+            let mut queued = self.queue_entry(thread, entry).await?;
+            self.cancel_defer_task(entry);
+            let pending_repeat = match &queued.trigger {
+                Some(kumikit_protocol::event::QueueTrigger::At {
+                    time,
+                    repeat: Some(repeat),
+                }) => Some((queued.input.clone(), time.0.clone(), repeat.clone())),
+                _ => None,
+            };
+            if queued.trigger.is_some() {
+                queued.trigger = None;
+                self.append(
+                    thread,
+                    ThreadEvent::QueueUpdated(QueueUpdated {
+                        entry: queued.clone(),
+                    }),
+                )
+                .await?;
+                repeat_next = pending_repeat;
             }
-            return Ok(ThreadSendResult {
-                turn: queued.turn,
-                queued: true,
-                entry: Some(queued.id),
-            });
+            if let Some(run) = self.lock_runs().get_mut(thread) {
+                run.next = Some(queued.id.clone());
+                if let Some(tx) = run.cancel.take() {
+                    let _ = tx.send(());
+                }
+                Ok(ThreadSendResult {
+                    turn: queued.turn,
+                    queued: true,
+                    entry: Some(queued.id),
+                })
+            } else {
+                match self.provider_of(&row.thread) {
+                    Ok(provider) => {
+                        let turn = queued.turn.clone();
+                        self.start_run(thread, row.thread, provider, queued.into())
+                            .await
+                            .map(|()| ThreadSendResult {
+                                turn,
+                                queued: false,
+                                entry: None,
+                            })
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+        };
+        if let Some((input, due, repeat)) = repeat_next {
+            let now = self
+                .now()
+                .0
+                .parse::<jiff::Timestamp>()
+                .unwrap_or_else(|_| jiff::Timestamp::now());
+            self.queue_next_repeat(thread, input, &due, repeat, now)
+                .await;
         }
-        let provider = self.provider_of(&row.thread)?;
-        let turn = queued.turn.clone();
-        self.start_run(thread, row.thread, provider, queued.into())
-            .await?;
-        Ok(ThreadSendResult {
-            turn,
-            queued: false,
-            entry: None,
-        })
+        result
     }
 
     /// Lets a held queue start its entries again; re-arms held command triggers and on an

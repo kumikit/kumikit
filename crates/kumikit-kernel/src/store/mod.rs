@@ -2,9 +2,10 @@
 //!
 //! One writer thread owns the only write connection. Callers hand it closures; it runs
 //! whatever is queued in one transaction (group commit), each closure inside its own
-//! savepoint so one failure does not undo the others, and replies only after the commit
-//! is on disk (`synchronous=FULL`). Reads run on a small pool of read-only connections
-//! under `spawn_blocking`; WAL lets them proceed while the writer commits.
+//! savepoint so one failure does not undo the others, and replies after the WAL commit
+//! (`synchronous=NORMAL`, crash-safe against corruption without an `fsync` per delta).
+//! Reads run on a small pool of read-only connections under `spawn_blocking`; WAL lets
+//! them proceed while the writer commits.
 
 mod migrate;
 
@@ -209,7 +210,7 @@ impl Inner {
 
 fn configure_writer(conn: &Connection) -> StoreResult<()> {
     conn.pragma_update(None, "journal_mode", "WAL")?;
-    conn.pragma_update(None, "synchronous", "FULL")?;
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     Ok(())
@@ -382,7 +383,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(mode, "wal");
-        assert_eq!(sync, 2, "synchronous=FULL");
+        assert_eq!(sync, 1, "synchronous=NORMAL");
         assert_eq!(fk, 1);
         store.close().await;
     }
