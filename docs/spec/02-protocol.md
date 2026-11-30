@@ -55,6 +55,13 @@ Decided in [ADR 0016](../decisions/0016-remote-transport-and-pairing.md).
   frame, at most 8 MiB; a binary frame gets `invalid_request` and the connection closes.
   When a device is revoked the core closes its connections with close code 4001. The core
   pings each connection and closes one that sends nothing (not even a pong) for 60 s.
+- **Port proxy tunnels** (since 0.17). `GET /proxy` is upgraded the same way, for native
+  clients only (a request with `Origin` is not upgraded there). The first message must be
+  `proxy.attach { token, id, ticket }`: the device token, and a proxy that device opened
+  with `proxy.open` with its ticket; `allowRemotePorts` must be on. Anything else gets an
+  error and the socket closes, as does nothing listening on the port (`unavailable`). After
+  the `{}` answer, binary frames in both directions are the bytes of one TCP connection to
+  the port. The same 10 s and 32-connection limits apply before `proxy.attach`.
 - **Native clients** send no `Origin` header. Their first message must be a request for
   `auth.token` or `auth.pair`; anything else gets `unauthenticated` and the connection
   closes, as does a failed `auth.*`. The TLS handshake, the upgrade and that first
@@ -217,6 +224,25 @@ and both sides ignore fields they do not know.
 | `usage.summary` | `provider?` (qualified id), `days` (1–400, today included), `tzOffsetMinutes?` (the client's offset from UTC, east positive, −1080 to 1080; default 0) | `totals` (`{ inputTokens, outputTokens, cachedInputTokens, cost?, turns }`), `threads` (threads with a counted turn), `models` (`{ provider, model, …totals }`, most tokens first), `daily` (`{ date, tokens, cost? }`, the client's days, oldest first, days without usage left out). Counts the turns this core ran that reported usage, by the day they started ([03](03-kernel.md#usage)). `inputTokens` includes cached input; `cost` adds up the turns that reported one and is absent when none did. Out-of-range `days` or offset gives `invalid_params`. |
 | `usage.limits` | `provider?` | `providers`: `{ provider, limits?, observed? }` for every available provider in `provider.list` order, or the one asked for (`not_found` if unknown). `limits` is the latest snapshot (`{ plan?, account?, accountUrl?, windows }`, each window `{ id, label, group?, usedPercent (0–100), resetsAt?, model? }`); absent when none was reported or the provider said it has none. `observed` is when it was taken. |
 | `usage.refresh` | `provider` | `{ provider, limits?, observed }`. Asks the provider to read its plan limits now ([05](05-providers.md#usage-and-limits)). Within 60 s of the last refresh of that provider it returns the stored snapshot instead. `unsupported` for a provider without a reader (`ProviderInfo.readsLimits` absent), `plugin_failed` when the reader fails, `not_found` for an unknown provider. |
+
+### Additions in 0.17
+
+Port proxies ([ADR 0042](../decisions/0042-native-browser-webview-and-local-port-proxy.md)):
+a client reaches a TCP port on the core machine's loopback interface, for example a dev
+server an agent started.
+
+- `proxy.open { port }` → `{ id, port, ticket? }`. `port` is `1..=65535`; the core only
+  ever dials `127.0.0.1` (then `::1`) on it. A local connection (socket, pipe, or SSH) gets
+  no ticket: the port is on the machine it reaches already. A paired remote connection
+  (TLS or relay) gets a `ticket` (64 hex digits) for `/proxy` tunnels, and is refused with
+  `permission_denied` while `allowRemotePorts` is false. A proxy lives until
+  `proxy.close` or until the connection that opened it closes; its tunnels end with it.
+- `proxy.close { id }` → `{}`; `not_found` for an id this connection did not open.
+- `proxy.attach { token, id, ticket }` → `{}`: only the first message of a `/proxy`
+  WebSocket ([remote transport](#remote-transport)); on any other connection it gets
+  `invalid_request`. Its params are never logged.
+- `CoreConfigResult` gains `allowRemotePorts?` (default false) and `core.config.set`
+  accepts `allowRemotePorts?`, with the same rule for `homeDir` as `allowRemoteTerminals`.
 
 ### Additions in 0.16
 

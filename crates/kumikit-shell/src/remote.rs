@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use kumikit_protocol::remote::{RPC_PATH, format_fingerprint, parse_fingerprint, parse_host_port};
+use kumikit_protocol::remote::{
+    PROXY_PATH, RPC_PATH, format_fingerprint, parse_fingerprint, parse_host_port,
+};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
@@ -200,6 +202,11 @@ pub fn ws_config() -> WebSocketConfig {
 
 /// A pinned WebSocket to `/rpc`, not yet authenticated.
 async fn open(address: &str, fingerprint: &str) -> Result<Ws, RemoteError> {
+    open_path(address, fingerprint, RPC_PATH).await
+}
+
+/// A pinned WebSocket to `path` on the core, not yet authenticated.
+async fn open_path(address: &str, fingerprint: &str, path: &str) -> Result<Ws, RemoteError> {
     let (stream, _) = tls(address, Some(pin(fingerprint)?)).await?;
     let (host, port) = parse_host_port(address)
         .ok_or_else(|| RemoteError::BadAddress(format!("{address} is not host[:port]")))?;
@@ -208,7 +215,7 @@ async fn open(address: &str, fingerprint: &str) -> Result<Ws, RemoteError> {
     } else {
         host
     };
-    let url = format!("wss://{host}:{port}{RPC_PATH}");
+    let url = format!("wss://{host}:{port}{path}");
     let (ws, _) = tokio_tungstenite::client_async_with_config(url, stream, Some(ws_config()))
         .await
         .map_err(|e| RemoteError::Unreachable(format!("the core refused the connection: {e}")))?;
@@ -291,6 +298,28 @@ pub async fn connect(address: &str, fingerprint: &str, token: &str) -> Result<Ws
     within(async {
         let mut ws = open(address, fingerprint).await?;
         first_call(&mut ws, "auth.token", json!({"token": token})).await?;
+        Ok(ws)
+    })
+    .await
+}
+
+/// A `/proxy` WebSocket attached to port proxy `id` (ADR 0042): from now on its binary
+/// frames are the bytes of one TCP connection to the proxied port.
+pub async fn attach_proxy(
+    address: &str,
+    fingerprint: &str,
+    token: &str,
+    id: &str,
+    ticket: &str,
+) -> Result<Ws, RemoteError> {
+    within(async {
+        let mut ws = open_path(address, fingerprint, PROXY_PATH).await?;
+        first_call(
+            &mut ws,
+            "proxy.attach",
+            json!({"token": token, "id": id, "ticket": ticket}),
+        )
+        .await?;
         Ok(ws)
     })
     .await

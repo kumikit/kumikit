@@ -117,6 +117,31 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   exposing its JavaScript API. The shell checks the URL again (`https`, or `http` on
   `localhost`, `127.0.0.1` or `[::1]`, never with credentials, at most 8192 bytes) before
   handing it to the OS handler.
+- **Plugin web pages** ([ADR 0042](../decisions/0042-native-browser-webview-and-local-port-proxy.md)):
+  `webview_create(plugin, url, bounds, visible, events)` opens a page for a UI plugin
+  granted `webview` in a native child webview over `bounds` (the app page's CSS pixels)
+  and returns its label; `webview_set_bounds`, `webview_navigate` and `webview_action`
+  (`back`, `forward`, `reload`, `show`, `hide`, `close`) act on a label the shell created,
+  never on the app's own webview. Only `http`/`https` pages with a host and `about:blank`
+  load, never the hosts WebView2 serves the app on (`kumikit-app.localhost`,
+  `kumikit-plugin.localhost`, `ipc.localhost`, `tauri.localhost`, `asset.localhost`), also
+  when the page navigates by itself (other schemes are stopped and reported as
+  `blocked`). Each plugin's pages share a data store apart from the app's and other
+  plugins' (`<client data>/webviews/<plugin>`; a store id derived from the plugin id on
+  macOS). Downloads are refused; a page's request for a new window is reported to the
+  plugin and not opened. Page loads, titles, new-window requests and blocked navigations
+  come back on the `events` channel. At most 16 pages are open; a reloaded app page closes
+  them. The app's capability names the main *webview*, so a plugin page gets none of the
+  app's commands. On Linux the shell places plugin pages in a GTK overlay over the app's
+  webview, as Tauri cannot place child webviews there.
+- **Port proxies** (ADR 0042): after the UI kernel called `proxy.open` on a connection,
+  `proxy_listen(connection, id, port, ticket?)` returns the URL to load here. For the local
+  core it is `http://localhost:<port>/`. For a core over TLS the shell listens on a free
+  `127.0.0.1` port and tunnels each TCP connection through its own `/proxy` WebSocket
+  ([02](02-protocol.md#remote-transport)), attached with the device token, which stays in
+  the shell, and the ticket. For a core over SSH each TCP connection runs `ssh -T -o
+  BatchMode=yes -W 127.0.0.1:<port> -- <destination>`. `proxy_close(connection, id)` stops
+  it; closing the bridge connection stops its proxies.
 - No other native commands. Features belong in the core or in plugins.
 
 The shell holds the client data directory ([01](01-architecture.md#data-directories)) and
@@ -290,8 +315,8 @@ default `false`), opt-in SSH remote core auto-sync (`autoSyncSsh`, default `fals
 borderless window button visibility (`windowButtons`: `auto` | `show` | `hide`, default
 `auto`) live in the webview's storage, inside the client data directory. Nothing secret is
 stored there. Core-level settings such as the Kumikit home folder (`~/.kumikit` by default
-on Linux/macOS, `%USERPROFILE%\.kumikit` on Windows) and **Allow terminals over remote
-access** (default off) live on each core and are edited under
+on Linux/macOS, `%USERPROFILE%\.kumikit` on Windows), **Allow terminals over remote
+access** and **Allow port forwarding over remote access** (both default off) live on each core and are edited under
 Settings → General. Managed Git worktrees under `<homeDir>/worktrees/` can be inspected
 (with disk usage and linked thread counts) and deleted under Settings → Worktrees.
 

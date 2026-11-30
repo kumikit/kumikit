@@ -69,6 +69,8 @@ pub struct ServerInfo {
     pub remote: Option<Arc<crate::remote::Remote>>,
     /// Plugin registries; set by `serve` from the data directory.
     pub registry: Option<Arc<crate::registry::CoreRegistry>>,
+    /// Open port proxies of every connection (ADR 0042).
+    pub proxies: crate::proxy::Proxies,
 }
 
 /// Who is on the other end of a connection.
@@ -90,6 +92,7 @@ impl ServerInfo {
             shutdown: Arc::new(Notify::new()),
             remote: None,
             registry: None,
+            proxies: crate::proxy::Proxies::default(),
         }
     }
 }
@@ -151,6 +154,7 @@ pub async fn serve_messages<R, W>(
         plugin_changes: None,
         confirmer,
         in_flight: Vec::new(),
+        proxies: Vec::new(),
     };
     let mut first = true;
     loop {
@@ -247,6 +251,10 @@ pub async fn serve_messages<R, W>(
     }
     if let Some(task) = conn.plugins_watch.take() {
         task.abort();
+    }
+    // A connection's port proxies, and their tunnels, end with it.
+    for id in conn.proxies.drain(..) {
+        conn.info.proxies.close(&id);
     }
     let stop = conn.stop;
     let info = Arc::clone(&conn.info);
@@ -381,6 +389,8 @@ struct Conn {
     confirmer: Arc<ConnConfirmer>,
     /// Concurrent plugin method / command calls that may await `confirm.respond`.
     in_flight: Vec<JoinHandle<()>>,
+    /// Port proxies this connection opened; closed with it.
+    proxies: Vec<String>,
 }
 
 /// Sends `core.pluginsChanged` whenever the enabled plugins change, until the
@@ -1429,6 +1439,43 @@ impl Conn {
                     .map_err(process_rpc_err)?;
                 reply::<m::PtyClose>(Empty {})
             }
+            m::ProxyOpen::NAME => {
+                let p = parse::<m::ProxyOpen>(params)?;
+                if p.port == 0 {
+                    return Err(RpcError::new(
+                        ErrorCode::InvalidParams,
+                        "port must be between 1 and 65535",
+                    ));
+                }
+                self.require_ports_access().await?;
+                let opened = self
+                    .info
+                    .proxies
+                    .open(p.port, self.device.clone())
+                    .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?;
+                self.proxies.push(opened.id.clone());
+                reply::<m::ProxyOpen>(m::ProxyOpenResult {
+                    id: opened.id,
+                    port: p.port,
+                    ticket: opened.ticket,
+                })
+            }
+            m::ProxyClose::NAME => {
+                let p = parse::<m::ProxyClose>(params)?;
+                let Some(at) = self.proxies.iter().position(|id| *id == p.id) else {
+                    return Err(RpcError::new(
+                        ErrorCode::NotFound,
+                        format!("no port proxy `{}` on this connection", p.id),
+                    ));
+                };
+                self.proxies.swap_remove(at);
+                self.info.proxies.close(&p.id);
+                reply::<m::ProxyClose>(Empty {})
+            }
+            m::ProxyAttach::NAME => Err(RpcError::new(
+                ErrorCode::InvalidRequest,
+                "proxy.attach is only the first message of a /proxy WebSocket",
+            )),
             other => match other.split_once('/') {
                 Some((plugin, name)) => {
                     run_plugin_method(&self.kernel, &self.host, plugin, name, params, None).await
@@ -1495,6 +1542,20 @@ impl Conn {
             return Err(RpcError::new(
                 ErrorCode::PermissionDenied,
                 "terminals are disabled over remote access; enable \"Allow terminals over remote access\" for this core",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Conn {
+    /// Refuses port proxies over paired remote connections (TLS/relay) unless the user
+    /// turned on **Allow port forwarding over remote access** for this core (ADR 0042).
+    async fn require_ports_access(&self) -> Result<(), RpcError> {
+        if self.device.is_some() && !self.kernel.allow_remote_ports().await.map_err(kernel_err)? {
+            return Err(RpcError::new(
+                ErrorCode::PermissionDenied,
+                "port forwarding is disabled over remote access; enable \"Allow port forwarding over remote access\" for this core",
             ));
         }
         Ok(())

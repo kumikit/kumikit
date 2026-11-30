@@ -67,8 +67,17 @@ never turns that on by itself. The desktop app connects only to cores you added,
 or through your own `ssh`, and sends keepalive pings only on those connections, so it
 notices when a network goes away.
 
-The desktop app shows web pages only from its own files: links in agent output are copied,
-not opened, and markdown images are shown as text, so nothing is fetched from the web. On
+The desktop app shows web pages only from its own files unless a plugin you installed with
+the "can show web pages" grant opens one in its view; that page loads only the address the
+plugin or you gave it, with its own storage. Links in agent output are copied, not opened,
+and markdown images are shown as text. A plugin opens a link in your browser only after you
+confirm its host once.
+
+Port forwarding sends nothing on its own: a plugin with the "can open web servers running
+on a core's machine" grant asks the core to reach one loopback port, and the desktop app
+then carries that port's traffic over your existing TLS or `ssh` connection to that core,
+only while the plugin keeps it open. Remote cores refuse it until you turn on **Allow port
+forwarding over remote access** for them. On
 Windows the app uses the system's WebView2, whose own diagnostic data follows your Windows
 settings; the Windows installer carries the WebView2 bootstrapper, which downloads the
 runtime only if it is missing when you install.

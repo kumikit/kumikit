@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The main window: the connection bridge, remote profiles, SSH core sync, signed app updates, the client plugin store with its registries, and the open dialog (ADR 0013, ADR 0017, ADR 0018, ADR 0031, ADR 0032).",
-  "windows": ["main"],
+  "description": "The main window: the connection bridge, remote profiles, SSH core sync, signed app updates, the client plugin store with its registries, the open dialog, port proxies and plugins' child webviews (ADR 0013, ADR 0017, ADR 0018, ADR 0031, ADR 0032, ADR 0042). It names the main webview, not the window, so plugins' child webviews in the same window get none of it.",
+  "webviews": ["main"],
   "permissions": [
     "allow-bridge-connect",
     "allow-bridge-send",
@@ -32,6 +32,12 @@
     "allow-window-chrome",
     "allow-pick-attachments",
     "allow-open-external",
+    "allow-proxy-listen",
+    "allow-proxy-close",
+    "allow-webview-create",
+    "allow-webview-set-bounds",
+    "allow-webview-navigate",
+    "allow-webview-action",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",

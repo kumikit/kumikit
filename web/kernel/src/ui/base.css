@@ -199,3 +199,18 @@ kbd {
   scrollbar-width: thin;
   scrollbar-color: var(--kk-border-subtle, GrayText) transparent;
 }
+
+/* A plugin's web page while a popover, dialog, menu or the palette covers it: the native
+   webview is hidden, so the element shows its title instead (ADR 0042). */
+[data-kk-webview='covered'] {
+  background: var(--kk-surface-raised);
+  border: 1px solid var(--kk-border-subtle);
+  border-radius: var(--kk-radius-small);
+  display: grid;
+  place-items: center;
+}
+[data-kk-webview='covered']::after {
+  content: attr(data-kk-webview-title);
+  color: var(--kk-text-muted);
+  font: inherit;
+}

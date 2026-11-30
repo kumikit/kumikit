@@ -15,4 +15,9 @@ defaultHomeDir: string,
 /**
  * Whether paired remote connections (TLS/relay) may use PTY sessions (since 0.16; default false).
  */
-allowRemoteTerminals?: boolean, };
+allowRemoteTerminals?: boolean, 
+/**
+ * Whether paired remote connections (TLS/relay) may forward the core's loopback ports
+ * with `proxy.open` (since 0.17; default false).
+ */
+allowRemotePorts?: boolean, };

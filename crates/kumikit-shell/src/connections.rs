@@ -259,6 +259,51 @@ impl Connections {
         Ok(removed)
     }
 
+    /// How this machine reaches port proxy `id` opened on profile `name`'s core
+    /// (ADR 0042). TLS needs the proxy's ticket from `proxy.open`.
+    pub fn proxy_target(
+        &self,
+        name: &str,
+        id: &str,
+        ticket: Option<&str>,
+    ) -> Result<crate::proxy::Target, CommandError> {
+        if name == crate::profiles::LOCAL {
+            return Ok(crate::proxy::Target::Direct);
+        }
+        let profile = self
+            .profiles
+            .get(name)
+            .map_err(|_| CommandError::new("unknown_profile", format!("no core named {name}")))?;
+        match profile.kind {
+            Kind::Tls {
+                address,
+                fingerprint,
+                ..
+            } => {
+                let ticket = ticket.ok_or_else(|| {
+                    CommandError::new("invalid_params", "a remote core's proxy needs its ticket")
+                })?;
+                let token = self.secrets.get(name)?.ok_or_else(|| {
+                    CommandError::new(
+                        "unauthorized",
+                        "this computer has no token for the core; add it again",
+                    )
+                })?;
+                Ok(crate::proxy::Target::Tls {
+                    address,
+                    fingerprint,
+                    token,
+                    id: id.to_owned(),
+                    ticket: ticket.to_owned(),
+                })
+            }
+            Kind::Ssh { destination, .. } => Ok(crate::proxy::Target::Ssh {
+                program: self.ssh.clone(),
+                destination,
+            }),
+        }
+    }
+
     /// `bridge_connect` for a saved profile: connects and attaches it to the bridge.
     pub async fn connect(
         &self,

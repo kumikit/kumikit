@@ -243,6 +243,16 @@ methods! {
         PtyResize = "pty.resize" (PtyResizeParams) -> Empty;
         /// `pty.close`: terminates and removes a PTY session (since 0.16).
         PtyClose = "pty.close" (PtyCloseParams) -> Empty;
+        /// `proxy.open`: lets the client reach a loopback port on the core's machine
+        /// (since 0.17).
+        ProxyOpen = "proxy.open" (ProxyOpenParams) -> ProxyOpenResult;
+        /// `proxy.close`: ends a port proxy opened on this connection and its tunnels
+        /// (since 0.17).
+        ProxyClose = "proxy.close" (ProxyCloseParams) -> Empty;
+        /// `proxy.attach`: the first and only request on a `/proxy` WebSocket; carries
+        /// the device token and the proxy's ticket, then the socket carries raw bytes
+        /// (since 0.17).
+        ProxyAttach = "proxy.attach" (ProxyAttachParams) -> Empty;
     }
     notifications {
         /// `events.event`: one event on a subscribed topic.
@@ -1697,6 +1707,11 @@ pub struct CoreConfigResult {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub allow_remote_terminals: bool,
+    /// Whether paired remote connections (TLS/relay) may forward the core's loopback ports
+    /// with `proxy.open` (since 0.17; default false).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub allow_remote_ports: bool,
 }
 
 /// Params of `core.config.set`.
@@ -1711,6 +1726,10 @@ pub struct CoreConfigSetParams {
     /// Whether paired remote connections (TLS/relay) may use PTY sessions (since 0.16).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_remote_terminals: Option<bool>,
+    /// Whether paired remote connections (TLS/relay) may forward the core's loopback ports
+    /// (since 0.17).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_remote_ports: Option<bool>,
 }
 
 /// One managed Git worktree stored under `<homeDir>/worktrees/` (`core.worktrees.list`).
@@ -1960,9 +1979,71 @@ pub struct PtyCloseParams {
     pub id: String,
 }
 
+/// Params of `proxy.open` (since 0.17).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyOpenParams {
+    /// A TCP port on the core machine's loopback interface (`127.0.0.1` or `::1`).
+    pub port: u16,
+}
+
+/// Result of `proxy.open` (since 0.17).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct ProxyOpenResult {
+    /// Proxy id, for `proxy.close` and `proxy.attach`.
+    pub id: String,
+    /// The loopback port the proxy reaches.
+    pub port: u16,
+    /// On paired remote connections only: the secret a `/proxy` WebSocket presents in
+    /// `proxy.attach`. Local connections reach the port directly and get none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<String>,
+}
+
+/// Params of `proxy.close` (since 0.17).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyCloseParams {
+    /// Proxy id from `proxy.open`.
+    pub id: String,
+}
+
+/// Params of `proxy.attach` (since 0.17). Never logged.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyAttachParams {
+    /// The device token, as in `auth.token`.
+    pub token: String,
+    /// Proxy id from `proxy.open`.
+    pub id: String,
+    /// The proxy's ticket from `proxy.open`.
+    pub ticket: String,
+}
+
+impl std::fmt::Debug for ProxyAttachParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProxyAttachParams")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proxy_secrets_stay_out_of_debug_output() {
+        let p = ProxyAttachParams {
+            token: "tok-123".into(),
+            id: "p1".into(),
+            ticket: "tick-456".into(),
+        };
+        let shown = format!("{p:?}");
+        assert!(!shown.contains("tok-123") && !shown.contains("tick-456"));
+    }
 
     #[test]
     fn secret_values_stay_out_of_debug_output() {

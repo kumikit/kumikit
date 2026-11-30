@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-proxy-close"
+description = "Enables the proxy_close command without any pre-configured scope."
+commands.allow = ["proxy_close"]
+
+[[permission]]
+identifier = "deny-proxy-close"
+description = "Denies the proxy_close command without any pre-configured scope."
+commands.deny = ["proxy_close"]

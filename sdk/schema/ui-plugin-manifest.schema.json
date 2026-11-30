@@ -65,6 +65,14 @@
           "items": {
             "type": "string"
           }
+        },
+        "webview": {
+          "description": "Shows web pages in native child webviews (ctx.ui.webview, desktop app only; UI SDK 0.1.12).",
+          "type": "boolean"
+        },
+        "ports": {
+          "description": "Opens ports on a core's machine (ctx.ui.openPort; UI SDK 0.1.12).",
+          "type": "boolean"
         }
       }
     },

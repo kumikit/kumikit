@@ -4,6 +4,10 @@
 // No console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "linux")]
+#[path = "gtk_layer.rs"]
+mod gtk_layer;
+
 use std::borrow::Cow;
 use std::path::PathBuf;
 
@@ -19,6 +23,7 @@ use kumikit_shell::connections::{
 };
 use kumikit_shell::local::{self, LocalCore};
 use kumikit_shell::profiles::{LOCAL, ProfileInfo, Profiles};
+use kumikit_shell::proxy::LocalProxies;
 use kumikit_shell::secrets::TokenStore;
 use kumikit_shell::ssh_sync::{self, SshProbeResult, SshSyncResult, SshTargetRequest};
 use kumikit_shell::store::{Entry, Store};
@@ -26,9 +31,13 @@ use kumikit_shell::updater::{
     AppUpdater, UpdateApplyRequest, UpdateApplyResult, UpdateCheckResult, UpdateDownloadResult,
     UpdateInfo,
 };
+use kumikit_shell::webview::{self as plugin_web, Bounds, WebviewEvent, Webviews};
 use tauri::http::{Request, Response};
 use tauri::ipc::Channel;
-use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
+use tauri::{
+    AppHandle, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WebviewWindowBuilder,
+};
 
 /// What the commands share.
 struct Shell {
@@ -47,6 +56,21 @@ struct Shell {
     client_dir: PathBuf,
     /// The UI kernel's files.
     ui: PathBuf,
+    /// Plugins' child webviews (ADR 0042).
+    webviews: Webviews,
+    /// Local ends of port proxies (ADR 0042).
+    proxies: LocalProxies,
+    /// The profile of each bridge connection, for port proxies.
+    conn_profiles: std::sync::Mutex<std::collections::HashMap<String, String>>,
+}
+
+impl Shell {
+    fn conn_profiles(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, String>> {
+        // The map stays consistent even if a holder panicked.
+        self.conn_profiles.lock().unwrap_or_else(|p| p.into_inner())
+    }
 }
 
 /// Who a response is for.
@@ -104,10 +128,12 @@ async fn bridge_connect(
         let _ = channel.send(m);
     };
     if profile != LOCAL {
-        return shell
+        let id = shell
             .connections
             .connect(&shell.bridge, &profile, sink)
-            .await;
+            .await?;
+        shell.conn_profiles().insert(id.clone(), profile);
+        return Ok(id);
     }
     let (stream, found) =
         local::connect_or_start(&shell.local)
@@ -125,7 +151,9 @@ async fn bridge_connect(
     }
     #[cfg(not(feature = "test-hooks"))]
     let _ = found;
-    Ok(shell.bridge.attach(stream, sink))
+    let id = shell.bridge.attach(stream, sink);
+    shell.conn_profiles().insert(id.clone(), LOCAL.to_owned());
+    Ok(id)
 }
 
 /// The profiles the webview may connect to: names, labels and kinds only.
@@ -258,7 +286,253 @@ async fn bridge_send(
 /// Closes a connection.
 #[tauri::command]
 fn bridge_close(shell: State<'_, Shell>, connection: String) -> bool {
+    shell.conn_profiles().remove(&connection);
+    shell.proxies.close_prefix(&format!("{connection}/"));
     shell.bridge.close(&connection)
+}
+
+/// Serves a port proxy the UI kernel opened with `proxy.open` on `connection` (ADR 0042);
+/// returns the URL to load on this machine. Device tokens stay in the shell.
+#[tauri::command]
+async fn proxy_listen(
+    shell: State<'_, Shell>,
+    connection: String,
+    id: String,
+    port: u16,
+    ticket: Option<String>,
+) -> Result<String, CommandError> {
+    let profile = shell
+        .conn_profiles()
+        .get(&connection)
+        .cloned()
+        .ok_or_else(|| CommandError::new("not_found", format!("no connection {connection}")))?;
+    let target = shell
+        .connections
+        .proxy_target(&profile, &id, ticket.as_deref())?;
+    shell
+        .proxies
+        .listen(format!("{connection}/{id}"), port, target)
+        .await
+        .map_err(|e| CommandError::new("internal", e.to_string()))
+}
+
+/// Stops serving a port proxy.
+#[tauri::command]
+fn proxy_close(shell: State<'_, Shell>, connection: String, id: String) -> bool {
+    shell.proxies.close(&format!("{connection}/{id}"))
+}
+
+fn web_err(e: plugin_web::WebviewError) -> CommandError {
+    let code = match e {
+        plugin_web::WebviewError::Unknown(_) => "not_found",
+        plugin_web::WebviewError::TooMany => "limit",
+        _ => "invalid",
+    };
+    CommandError::new(code, e.to_string())
+}
+
+fn tauri_err(e: tauri::Error) -> CommandError {
+    CommandError::new("internal", e.to_string())
+}
+
+/// A plugin's child webview by label; never the app's own.
+fn plugin_webview(
+    app: &AppHandle,
+    shell: &Shell,
+    label: &str,
+) -> Result<tauri::Webview, CommandError> {
+    shell.webviews.get(label).map_err(web_err)?;
+    app.get_webview(label)
+        .ok_or_else(|| CommandError::new("not_found", format!("no webview {label}")))
+}
+
+#[cfg(feature = "test-hooks")]
+fn report_bounds(label: &str, b: Bounds) {
+    #[allow(clippy::print_stdout)]
+    {
+        println!(
+            "report webview-bounds {label} {} {} {} {}",
+            b.x, b.y, b.width, b.height
+        );
+    }
+}
+
+/// Opens a page for a UI plugin granted `webview` in a child webview over `bounds`
+/// (`ctx.ui.webview`, ADR 0042). The page gets no Kumikit IPC and its own data store;
+/// what it does comes back on `events`.
+#[tauri::command]
+async fn webview_create(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    plugin: String,
+    url: String,
+    bounds: Bounds,
+    visible: bool,
+    events: Channel<WebviewEvent>,
+) -> Result<String, CommandError> {
+    let url = plugin_web::check_url(&url).map_err(web_err)?;
+    let bounds = bounds.checked().map_err(web_err)?;
+    let label = shell.webviews.reserve(&plugin).map_err(web_err)?;
+    let window = app
+        .get_window("main")
+        .ok_or_else(|| CommandError::new("internal", "the main window is gone"))?;
+    let nav = events.clone();
+    let opened = events.clone();
+    let loads = events.clone();
+    let titles = events;
+    let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
+        .on_navigation(move |u| {
+            let ok = plugin_web::allowed(u);
+            if !ok {
+                let _ = nav.send(WebviewEvent::Blocked { url: u.to_string() });
+            }
+            ok
+        })
+        .on_new_window(move |u, _| {
+            let _ = opened.send(WebviewEvent::NewWindow { url: u.to_string() });
+            NewWindowResponse::Deny
+        })
+        .on_page_load(move |_, payload| {
+            let url = payload.url().to_string();
+            let _ = loads.send(match payload.event() {
+                PageLoadEvent::Started => WebviewEvent::Loading { url },
+                PageLoadEvent::Finished => WebviewEvent::Loaded { url },
+            });
+        })
+        .on_document_title_changed(move |_, title| {
+            let _ = titles.send(WebviewEvent::Title { title });
+        })
+        // Downloads are not part of a plugin's page.
+        .on_download(|_, _| false)
+        .focused(false);
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        builder = builder.data_store_identifier(plugin_web::data_store_id(&plugin));
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
+    {
+        builder = builder.data_directory(plugin_web::data_dir(&shell.client_dir, &plugin));
+    }
+    // WebView2 shares one browser process per storage folder, and refuses a second
+    // webview in a folder with different browser arguments. Under msedgedriver the
+    // folder is fixed for the whole process, so a page joins the app's with the same
+    // arguments; otherwise each plugin gets its own folder.
+    #[cfg(windows)]
+    {
+        if driven_webview2() {
+            if let Some(args) = env("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
+                builder = builder.additional_browser_args(&args);
+            }
+        } else {
+            builder = builder.data_directory(plugin_web::data_dir(&shell.client_dir, &plugin));
+        }
+    }
+    let created = window.add_child(
+        builder,
+        LogicalPosition::new(bounds.x, bounds.y),
+        LogicalSize::new(bounds.width, bounds.height),
+    );
+    let webview = match created {
+        Ok(w) => w,
+        Err(e) => {
+            shell.webviews.remove(&label);
+            return Err(tauri_err(e));
+        }
+    };
+    // With a second webview in it, the window no longer sizes the app's own one.
+    if let Some(main) = app.get_webview("main") {
+        let _ = main.set_auto_resize(true);
+    }
+    #[cfg(target_os = "linux")]
+    webview
+        .with_webview(move |pw| {
+            gtk_layer::adopt(&pw.inner(), bounds.x, bounds.y, bounds.width, bounds.height);
+        })
+        .map_err(tauri_err)?;
+    if !visible {
+        webview.hide().map_err(tauri_err)?;
+    }
+    #[cfg(feature = "test-hooks")]
+    report_bounds(&label, bounds);
+    Ok(label)
+}
+
+/// Moves and sizes a plugin's webview to follow its slot.
+#[tauri::command]
+fn webview_set_bounds(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    label: String,
+    bounds: Bounds,
+) -> Result<(), CommandError> {
+    let bounds = bounds.checked().map_err(web_err)?;
+    let w = plugin_webview(&app, &shell, &label)?;
+    #[cfg(target_os = "linux")]
+    w.with_webview(move |pw| {
+        gtk_layer::place(&pw.inner(), bounds.x, bounds.y, bounds.width, bounds.height);
+    })
+    .map_err(tauri_err)?;
+    #[cfg(not(target_os = "linux"))]
+    {
+        w.set_position(LogicalPosition::new(bounds.x, bounds.y))
+            .map_err(tauri_err)?;
+        w.set_size(LogicalSize::new(bounds.width, bounds.height))
+            .map_err(tauri_err)?;
+    }
+    #[cfg(feature = "test-hooks")]
+    report_bounds(&label, bounds);
+    Ok(())
+}
+
+/// Loads another page in a plugin's webview.
+#[tauri::command]
+fn webview_navigate(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    label: String,
+    url: String,
+) -> Result<(), CommandError> {
+    let url = plugin_web::check_url(&url).map_err(web_err)?;
+    plugin_webview(&app, &shell, &label)?
+        .navigate(url)
+        .map_err(tauri_err)
+}
+
+/// Back, forward, reload, show, hide or close a plugin's webview.
+#[tauri::command]
+fn webview_action(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    label: String,
+    action: String,
+) -> Result<(), CommandError> {
+    let w = plugin_webview(&app, &shell, &label)?;
+    match action.as_str() {
+        // The page's own history; nothing else is run in it.
+        "back" => w.eval("history.back()"),
+        "forward" => w.eval("history.forward()"),
+        "reload" => w.reload(),
+        "show" => w.show(),
+        "hide" => w.hide(),
+        "close" => {
+            shell.webviews.remove(&label);
+            #[cfg(feature = "test-hooks")]
+            {
+                #[allow(clippy::print_stdout)]
+                {
+                    println!("report webview-closed {label}");
+                }
+            }
+            w.close()
+        }
+        other => {
+            return Err(CommandError::new(
+                "invalid",
+                format!("unknown webview action {other}"),
+            ));
+        }
+    }
+    .map_err(tauri_err)
 }
 
 /// The UI plugins and themes on this client.
@@ -556,6 +830,14 @@ fn keepalive() -> Keepalive {
     Keepalive::default()
 }
 
+/// Whether msedgedriver set up WebView2 for this process: it names the storage folder
+/// (which then applies to every webview here) and passes its own browser arguments.
+fn driven_webview2() -> bool {
+    env("WEBVIEW2_USER_DATA_FOLDER").is_some()
+        || env("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
+            .is_some_and(|a| a.contains("--user-data-dir") || a.contains("--remote-debugging"))
+}
+
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
@@ -606,6 +888,12 @@ fn main() {
         window_chrome,
         pick_attachments,
         open_external,
+        proxy_listen,
+        proxy_close,
+        webview_create,
+        webview_set_bounds,
+        webview_navigate,
+        webview_action,
         test_report
     ]);
     #[cfg(not(feature = "test-hooks"))]
@@ -637,6 +925,12 @@ fn main() {
         app_update_apply,
         window_chrome,
         open_external,
+        proxy_listen,
+        proxy_close,
+        webview_create,
+        webview_set_bounds,
+        webview_navigate,
+        webview_action,
         pick_attachments
     ]);
     let result = builder
@@ -701,6 +995,9 @@ fn main() {
                 chrome,
                 client_dir: client.clone(),
                 ui,
+                webviews: Webviews::default(),
+                proxies: LocalProxies::default(),
+                conn_profiles: Default::default(),
             });
             let query = if safe { "?safe" } else { "" };
             let mut window = WebviewWindowBuilder::new(
@@ -711,7 +1008,19 @@ fn main() {
                 ),
             )
             .title("Kumikit")
-            .inner_size(1100.0, 760.0);
+            .inner_size(1100.0, 760.0)
+            // A reloaded app page has lost its plugins' webviews' handles: close them.
+            .on_page_load(|webview, payload| {
+                if payload.event() == PageLoadEvent::Started {
+                    let app = webview.app_handle();
+                    let shell = app.state::<Shell>();
+                    for label in shell.webviews.drain() {
+                        if let Some(w) = app.get_webview(&label) {
+                            let _ = w.close();
+                        }
+                    }
+                }
+            });
             #[cfg(target_os = "macos")]
             {
                 window = window
@@ -725,9 +1034,7 @@ fn main() {
             // The webview's storage lives in the client data directory, unless WebView2 was
             // told where to keep it: msedgedriver does that (through these variables) and
             // then waits for a file in that folder.
-            let driven = env("WEBVIEW2_USER_DATA_FOLDER").is_some()
-                || env("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
-                    .is_some_and(|a| a.contains("--user-data-dir") || a.contains("--remote-debugging"));
+            let driven = driven_webview2();
             #[cfg(feature = "test-hooks")]
             {
                 #[allow(clippy::print_stderr)]
@@ -747,7 +1054,12 @@ fn main() {
             if !driven {
                 window = window.data_directory(client.join("webview"));
             }
-            window.build()?;
+            let window = window.build()?;
+            // Plugins' pages go into an overlay over the app's webview (ADR 0042).
+            #[cfg(target_os = "linux")]
+            gtk_layer::install(&window.default_vbox()?);
+            #[cfg(not(target_os = "linux"))]
+            let _ = window;
             Ok(())
         })
         .run(tauri::generate_context!());

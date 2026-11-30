@@ -4,7 +4,17 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod local_core;
+mod proxy;
 mod registry;
+
+#[test]
+fn the_web_test_plugin_passes_the_store_checks() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-plugins/ui-web");
+    let (id, _, manifest) = kumikit_shell::store::check(&dir).unwrap();
+    assert_eq!(id, "test.ui-web");
+    let needs = kumikit_shell::store::ui_needs(&manifest);
+    assert!(needs.webview && needs.ports, "{needs:?}");
+}
 
 #[test]
 fn main_capability_allows_every_non_test_command() {

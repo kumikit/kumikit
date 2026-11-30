@@ -43,6 +43,39 @@ Two more facts shape the decision:
    webview while a popover, dialog, menu or the command palette covers its rectangle, and
    shows a screenshot placeholder until it closes.
 
+## Implementation notes
+
+Found while building it; the spec sections linked below are the source of truth.
+
+- **Tauri's `unstable` feature.** Child webviews (`Window::add_child`) are behind it. No new
+  crate comes with it.
+- **The capability names the main webview.** Tauri grants a window's capability to every
+  webview in that window, so `capabilities/main.json` lists `webviews: ["main"]` instead
+  of `windows: ["main"]`. Otherwise a plugin page would get every app command. The
+  desktop e2e suite has a page try three of them.
+- **Linux.** Tauri packs a window's child webviews into its `gtk::Box` and cannot place
+  them, so the shell wraps the app's webview in a `gtk::Overlay` and moves each plugin
+  webview into it, placed with margins and a size request.
+- **Covered pages.** No platform API takes a webview screenshot across WebKitGTK,
+  WKWebView and WebView2. While covered, the element shows the page's title on a plain
+  surface instead of a screenshot.
+- **The commands.** They are `webview_create` (with an event channel instead of global
+  events), `webview_set_bounds`, `webview_navigate` and `webview_action` (`back`,
+  `forward`, `reload`, `show`, `hide`, `close`). Downloads are refused, and new windows
+  are reported to the plugin and not opened.
+- **Grants.** A UI plugin needs `[ui] webview = true` for pages and `[ui] ports = true`
+  for ports. Both are shown at install, copied into the registry index, and an update
+  that adds one asks again. The "ports grant on the connection" is a per-core setting,
+  **Allow port forwarding over remote access** (`allowRemotePorts`), like terminals.
+- **The tunnel.** The client does not multiplex TCP over its JSON-RPC connection. For
+  each TCP connection the shell opens its own `/proxy` WebSocket to the core and sends
+  `proxy.attach` with the device token and the proxy's 256-bit ticket. After that, binary
+  frames carry the raw bytes, so HTTP and WebSocket both pass and neither side parses
+  them. For a core over SSH, the shell runs `ssh -W 127.0.0.1:<port>` per TCP connection
+  instead. For the local core, the URL is the port itself.
+- **Only inline plugins.** `ctx.ui.webview` takes an element of the plugin's own DOM.
+  Sandboxed panels can't use it in this version; they can still use `openExternal`.
+
 ## Consequences
 
 - Real browsing works in the desktop app on all three platforms (WebKitGTK, WKWebView,

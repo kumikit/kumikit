@@ -97,13 +97,17 @@ pub fn ui_needs(manifest: &serde_json::Value) -> UiNeeds {
         isolation: (!ui.is_null()).then(|| ui["isolation"].as_str().unwrap_or("inline").to_owned()),
         network: strings(&ui["network"]),
         requires_core: strings(&manifest["requires"]["core"]),
+        webview: ui["webview"].as_bool() == Some(true),
+        ports: ui["ports"].as_bool() == Some(true),
     }
 }
 
-/// Whether `new` needs more than `old` (10-distribution, Updates): a new network host, or
-/// inline code where there was none.
+/// Whether `new` needs more than `old` (10-distribution, Updates): a new network host,
+/// inline code where there was none, or web pages or core ports where there were none.
 pub fn widens(old: &UiNeeds, new: &UiNeeds) -> bool {
     new.network.iter().any(|h| !old.network.contains(h))
+        || (new.webview && !old.webview)
+        || (new.ports && !old.ports)
         || (new.isolation.as_deref() == Some("inline")
             && old.isolation.as_deref() != Some("inline"))
 }
@@ -533,6 +537,25 @@ slots = [{ slot = "inspector.tab", id = "p", title = "P" }]
     }
 
     #[test]
+    fn webview_and_ports_grants_are_read_and_widen_updates() {
+        let manifest = serde_json::json!({
+            "ui": { "entry": "dist/index.js", "webview": true, "ports": true }
+        });
+        let needs = ui_needs(&manifest);
+        assert!(needs.webview && needs.ports);
+        let plain = ui_needs(&serde_json::json!({ "ui": { "entry": "dist/index.js" } }));
+        assert!(!plain.webview && !plain.ports);
+        assert!(widens(&plain, &needs), "new grants ask again");
+        assert!(!widens(&needs, &plain), "dropping them does not");
+        let web_only = UiNeeds {
+            webview: true,
+            ..plain.clone()
+        };
+        assert!(widens(&web_only, &needs), "ports added");
+        assert!(!widens(&needs, &needs));
+    }
+
+    #[test]
     fn installs_lists_serves_and_removes() {
         let root = tempfile::tempdir().unwrap();
         let s = store(root.path());
@@ -706,7 +729,7 @@ slots = [{ slot = "inspector.tab", id = "p", title = "P" }]
             (
                 "api",
                 &UI.replace("^0.1", "^1.0"),
-                "does not accept the UI SDK 0.1.11",
+                "does not accept the UI SDK 0.1.12",
             ),
             ("bundled", BASE_UI, "bundled with the app"),
         ];

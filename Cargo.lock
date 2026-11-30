@@ -3079,6 +3079,7 @@ dependencies = [
  "base64 0.22.1",
  "flate2",
  "futures-util",
+ "gtk",
  "keyring-core",
  "kumikit-assets",
  "kumikit-package",
@@ -3103,6 +3104,7 @@ dependencies = [
  "tokio-tungstenite",
  "toml 1.2.1+spec-1.1.0",
  "url",
+ "webkit2gtk",
  "windows-native-keyring-store",
 ]
 

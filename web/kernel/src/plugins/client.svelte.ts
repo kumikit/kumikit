@@ -51,7 +51,8 @@ export interface ClientManifest {
   description?: string;
   repository?: string;
   kind: ['ui'];
-  ui?: { entry: string; isolation?: string; network?: string[] };
+  /** `webview` and `ports` are grants for `ctx.ui.webview` and `ctx.ui.openPort` (ADR 0042). */
+  ui?: { entry: string; isolation?: string; network?: string[]; webview?: boolean; ports?: boolean };
   contributes?: {
     settings?: string;
     slots?: {

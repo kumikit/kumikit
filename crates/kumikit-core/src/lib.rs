@@ -9,6 +9,7 @@ pub mod logwriter;
 pub mod messages;
 pub mod paths;
 pub mod plugins;
+pub mod proxy;
 pub mod registry;
 pub mod remote;
 pub mod rpc;

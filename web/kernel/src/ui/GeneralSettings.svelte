@@ -77,6 +77,8 @@
   let allowRemoteTerminals = $state(false);
   let savingRemoteTerminals = $state(false);
   let remoteTerminalsError = $state<string | null>(null);
+  let allowRemotePorts = $state(false);
+  let savingRemotePorts = $state(false);
   let loadingHome = $state(false);
   let savingHome = $state(false);
   let homeError = $state<string | null>(null);
@@ -97,6 +99,7 @@
         defaultHome = res.defaultHomeDir;
         homeInput = res.homeDir;
         allowRemoteTerminals = res.allowRemoteTerminals === true;
+        allowRemotePorts = res.allowRemotePorts === true;
       },
       (e) => {
         if (!alive) return;
@@ -161,6 +164,19 @@
       homeError = e instanceof Error ? e.message : String(e);
     } finally {
       savingHome = false;
+    }
+  }
+
+  async function toggleRemotePorts(next: boolean) {
+    savingRemotePorts = true;
+    remoteTerminalsError = null;
+    try {
+      const res = await conn.call('core.config.set', { allowRemotePorts: next });
+      allowRemotePorts = res.allowRemotePorts === true;
+    } catch (e) {
+      remoteTerminalsError = e instanceof Error ? e.message : String(e);
+    } finally {
+      savingRemotePorts = false;
     }
   }
 
@@ -291,6 +307,18 @@
         <div class="opt-body">
           <span class="opt-title">Allow terminals over remote access</span>
           <span class="opt-desc">Let paired devices open and type into interactive terminal sessions on this core.</span>
+        </div>
+      </label>
+      <label class="option" class:selected={allowRemotePorts}>
+        <input
+          type="checkbox"
+          checked={allowRemotePorts}
+          disabled={!conn.ready || loadingHome || savingRemotePorts}
+          onchange={(e) => void toggleRemotePorts(e.currentTarget.checked)}
+        />
+        <div class="opt-body">
+          <span class="opt-title">Allow port forwarding over remote access</span>
+          <span class="opt-desc">Let paired devices reach web servers that listen on this computer’s loopback, such as a dev server an agent started.</span>
         </div>
       </label>
     </div>

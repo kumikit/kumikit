@@ -29,7 +29,7 @@ webviews; [plan](docs/plans/2026-11-29-m10-plugin-surfaces.md)) is next. Done so
 `kumikit:usage@0.1.0` and `kumikit:session@0.1.0`) with permissions, secrets, settings, plugin methods, core
 commands, outgoing HTTP, client interface, schedules and MCP tool gateway, bundled
 `provider-acp` and `threads` core plugins, `kumikit plugin`, the desktop app (Tauri shell,
-Svelte UI kernel, UI SDK 0.1.11, ui-chat, ui-settings, ui-usage, bundled JSON themes), remote cores over TLS
+Svelte UI kernel, UI SDK 0.1.12, ui-chat, ui-settings, ui-usage, bundled JSON themes), remote cores over TLS
 with pairing and device tokens or through SSH, the browser client served by a core, signed
 packages, plugin registries with installs by id, updates and lockfiles, sandboxed UI panels,
 `kumikit theme check`, plugin templates, and the external first-party plugin repositories
@@ -113,7 +113,8 @@ From M2 (npm commands run at the repository root, an npm workspace):
   depend on `kumikit-kernel`. Respect the dependency rules in
   [01-architecture](docs/spec/01-architecture.md#dependency-rules).
 - **The shell has no feature commands.** Features go in the core or in plugins. Its
-  commands are the connection bridge and the client plugin store ([ADR 0013](docs/decisions/0013-desktop-shell.md)).
+  commands are the connection bridge and the client plugin store ([ADR 0013](docs/decisions/0013-desktop-shell.md)),
+  plus plugins' child webviews and port proxy ends ([ADR 0042](docs/decisions/0042-native-browser-webview-and-local-port-proxy.md)).
 - **Core plugins contribute declarative UI only**; UI code comes from client-installed UI
   plugins. ([ADR 0007](docs/decisions/0007-core-plugins-declarative-ui.md))
 - **Default deny.** Every host import checks the plugin's granted permissions. Never add

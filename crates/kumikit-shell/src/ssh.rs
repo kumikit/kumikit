@@ -81,6 +81,28 @@ pub fn args(destination: &str, command: &str) -> Result<Vec<String>, SshError> {
     .collect())
 }
 
+/// The arguments given to `ssh` to forward its stdio to `127.0.0.1:<port>` on the
+/// destination (`ssh -W`, for port proxies; ADR 0042).
+pub fn forward_args(destination: &str, port: u16) -> Result<Vec<String>, SshError> {
+    check_destination(destination)?;
+    Ok(vec![
+        "-T".into(),
+        "-o".into(),
+        "BatchMode=yes".into(),
+        "-W".into(),
+        format!("127.0.0.1:{port}"),
+        "--".into(),
+        destination.into(),
+    ])
+}
+
+/// Starts `ssh -W` to `127.0.0.1:<port>` on `destination`; like [`spawn`].
+pub fn spawn_forward(program: &Path, destination: &str, port: u16) -> std::io::Result<SshStream> {
+    let args = forward_args(destination, port)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+    spawn_args(program, args)
+}
+
 /// A running `ssh`: its stdio as one stream, and what it wrote on stderr.
 #[derive(Debug)]
 pub struct SshStream {
@@ -134,6 +156,10 @@ pub(crate) fn configure_no_window(cmd: &mut Command) {
 pub fn spawn(program: &Path, destination: &str, command: &str) -> std::io::Result<SshStream> {
     let args = args(destination, command)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+    spawn_args(program, args)
+}
+
+fn spawn_args(program: &Path, args: Vec<String>) -> std::io::Result<SshStream> {
     let mut cmd = Command::new(program);
     cmd.args(args)
         .stdin(Stdio::piped())
@@ -243,6 +269,23 @@ mod tests {
             ]
         );
         assert!(args("-x", DEFAULT_COMMAND).is_err());
+    }
+
+    #[test]
+    fn port_forwarding_arguments_are_exact() {
+        assert_eq!(
+            forward_args("devbox", 5173).unwrap(),
+            [
+                "-T",
+                "-o",
+                "BatchMode=yes",
+                "-W",
+                "127.0.0.1:5173",
+                "--",
+                "devbox"
+            ]
+        );
+        assert!(forward_args("-oProxyCommand=x", 80).is_err());
     }
 
     #[test]

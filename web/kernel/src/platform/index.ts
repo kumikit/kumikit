@@ -24,6 +24,43 @@ export class ConnectError extends Error {
 export interface LineConnection {
   send(line: string): Promise<void>;
   close(): void;
+  /** Serves a core's port proxy (`proxy.open`) on this machine and returns the URL to
+   * load (ADR 0042). Absent where nothing can listen (a browser). */
+  proxy?: {
+    listen(id: string, port: number, ticket?: string): Promise<string>;
+    close(id: string): Promise<void>;
+  };
+}
+
+/** A rectangle in the app page's CSS pixels. */
+export interface WebviewBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** What a page in a plugin's child webview did (the shell's `WebviewEvent`). */
+export type WebviewPageEvent =
+  | { kind: 'loading'; url: string }
+  | { kind: 'loaded'; url: string }
+  | { kind: 'title'; title: string }
+  | { kind: 'new_window'; url: string }
+  | { kind: 'blocked'; url: string };
+
+/** Native child webviews over the app page (ADR 0042), desktop only. */
+export interface PlatformWebviews {
+  /** Opens `url` for `plugin` over `bounds`; resolves with the webview's label. */
+  create(
+    plugin: string,
+    url: string,
+    bounds: WebviewBounds,
+    visible: boolean,
+    on: (e: WebviewPageEvent) => void,
+  ): Promise<string>;
+  setBounds(label: string, bounds: WebviewBounds): Promise<void>;
+  navigate(label: string, url: string): Promise<void>;
+  action(label: string, action: 'back' | 'forward' | 'reload' | 'show' | 'hide' | 'close'): Promise<void>;
 }
 
 /** A UI plugin or theme as the client plugin store lists it. */
@@ -43,6 +80,10 @@ export interface UiNeeds {
   isolation?: string;
   network?: string[];
   requiresCore?: string[];
+  /** Shows web pages in child webviews (ADR 0042). */
+  webview?: boolean;
+  /** Opens ports on a core's machine (ADR 0042). */
+  ports?: boolean;
 }
 
 /** A UI plugin or theme a registry offers (the shell's `client_registry_search`). */
@@ -267,6 +308,8 @@ export interface Platform {
   /** Opens a checked `https` (or loopback `http`) link outside the app: the system browser,
    * or a new browser tab. Absent where links cannot be opened. */
   openExternal?(url: string): Promise<void>;
+  /** Native child webviews for UI plugins granted `webview` (desktop only). */
+  readonly webviews?: PlatformWebviews;
   clientPlugins: {
     list(): Promise<ClientPluginEntry[]>;
     install(path: string): Promise<ClientPluginEntry>;

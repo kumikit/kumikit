@@ -7,6 +7,9 @@ pub const DEFAULT_PORT: u16 = 7463;
 /// The WebSocket path of the protocol.
 pub const RPC_PATH: &str = "/rpc";
 
+/// The WebSocket path of port proxy tunnels (`proxy.attach`, since protocol 0.17).
+pub const PROXY_PATH: &str = "/proxy";
+
 /// WebSocket close code sent when the connection's device was revoked.
 pub const CLOSE_REVOKED: u16 = 4001;
 

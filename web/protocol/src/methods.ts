@@ -38,6 +38,10 @@ import type { ProviderLimits } from "./ProviderLimits";
 import type { ProviderListResult } from "./ProviderListResult";
 import type { ProviderModelsParams } from "./ProviderModelsParams";
 import type { ProviderModelsResult } from "./ProviderModelsResult";
+import type { ProxyAttachParams } from "./ProxyAttachParams";
+import type { ProxyCloseParams } from "./ProxyCloseParams";
+import type { ProxyOpenParams } from "./ProxyOpenParams";
+import type { ProxyOpenResult } from "./ProxyOpenResult";
 import type { PtyCloseParams } from "./PtyCloseParams";
 import type { PtyListParams } from "./PtyListParams";
 import type { PtyListResult } from "./PtyListResult";
@@ -98,7 +102,7 @@ import type { WorktreeDeleteParams } from "./WorktreeDeleteParams";
 import type { WorktreeListResult } from "./WorktreeListResult";
 
 /** Protocol version spoken by this package, `MAJOR.MINOR`. */
-export const PROTOCOL_VERSION = "0.16";
+export const PROTOCOL_VERSION = "0.17";
 
 /** Every request method with its params and result types. */
 export type Methods = {
@@ -181,6 +185,9 @@ export type Methods = {
   "pty.write": { params: PtyWriteParams; result: Empty };
   "pty.resize": { params: PtyResizeParams; result: Empty };
   "pty.close": { params: PtyCloseParams; result: Empty };
+  "proxy.open": { params: ProxyOpenParams; result: ProxyOpenResult };
+  "proxy.close": { params: ProxyCloseParams; result: Empty };
+  "proxy.attach": { params: ProxyAttachParams; result: Empty };
 };
 
 /** Every notification the core sends, with its params type. */
