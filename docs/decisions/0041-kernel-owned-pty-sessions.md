@@ -29,22 +29,31 @@ Two designs were considered:
    owning plugin, a workspace, a size, a title and a bounded scrollback (default 1 MiB).
    It lives until the program exits, its owner closes it, or the owner is disabled. It does
    not end when a turn ends, and it is not killed when a client disconnects.
-2. **Opening.** `kumikit:host@0.3.0` adds `pty.open(program, args, cwd, size)`. It needs a
+2. **Opening.** `kumikit:host@0.4.0` adds `pty.open(req)` (`program`, `args`, `cwd`, `cols`,
+   `rows`, `title`, `env`; added as `0.4.0` because `0.3.0` shipped in Phase B). It needs a
    new `pty` permission listing the programs allowed, like `spawn`: for example
-   `pty = ["$SHELL", "bash", "zsh", "pwsh"]`, where `$SHELL` means the user's login shell.
+   `pty = ["$SHELL", "bash", "zsh", "pwsh"]`, where `$SHELL` means the user's login shell
+   (`$SHELL` / `/bin/sh` on Unix, `COMSPEC` / `cmd.exe` on Windows).
    The working folder must be in a workspace the plugin acts for. The environment is the
-   supervisor's allow-list plus `TERM`, `COLORTERM` and the variables the user sets in the
-   plugin's settings. The core never adds secrets to a PTY.
-3. **Protocol.** `pty.list`, `pty.write` (UTF-8 or base64 bytes), `pty.resize`, and
-   `pty.close`, with output on a `pty:<id>` topic. Output events have a log only as long as
+   supervisor's allow-list plus `TERM` (default `xterm-256color`), `COLORTERM` and the
+   variables the plugin sets (still refusing `LD_*` / `DYLD_*`). The core never adds
+   secrets to a PTY.
+3. **Protocol.** `pty.list`, `pty.write` (UTF-8 `text` or standard base64 `bytes`),
+   `pty.resize`, and `pty.close`, with base64-encoded `pty.output` and `pty.exited` events
+   on a `pty:<id>` topic (protocol `0.16`). Output events have a log only as long as
    the scrollback, so `after` reattaches where the client stopped while that is still kept.
    Every call checks that the connection may see the session's workspace. A sandboxed panel
-   may use only the sessions its own plugin owns, through the bridge.
+   may use only the sessions owned by a plugin in its `requires.core` within the tab's
+   workspace, through the bridge. View tabs can claim global shortcuts via
+   `ViewHandle.setCaptureKeys(true)` (UI SDK `0.1.11`) with `Ctrl+Shift+Escape` as the
+   documented escape chord.
 4. **Remote cores.** A PTY is a shell on the core's machine. On a remote core, any paired
    device that can reach the plugin's workspace can type into it. So the `pty` grant is
-   shown at install as "can run an interactive shell", and remote access (TLS or relay)
-   refuses `pty.*` unless the user turns on **Allow terminals over remote access** for
-   that core. Connections over SSH are allowed, because the user already has a shell there.
+   shown at install as "can run an interactive shell (`<program>`), which runs with your
+   full user access, outside the sandbox", and remote access (TLS or relay) refuses `pty.*`
+   and `pty:<id>` subscriptions unless the user turns on **Allow terminals over remote
+   access** (`core.config.set { allowRemoteTerminals: true }`) for that core. Connections
+   over SSH are allowed, because the user already has a shell there.
 5. **Budgets.** An idle core with no sessions pays nothing. Each session's memory is its
    scrollback plus the program. `core.stats` counts sessions with the other processes.
 

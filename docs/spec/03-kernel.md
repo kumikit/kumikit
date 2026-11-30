@@ -233,6 +233,17 @@ Decided in [ADR 0035](../decisions/0035-usage-statistics-and-plan-limits.md).
 - The host reads children's stdout and stderr into bounded buffers, so a plugin that reads
   one stream cannot deadlock on the other.
 - Every refused spawn is logged with the plugin id and the reason.
+- **PTY sessions** ([ADR 0041](../decisions/0041-kernel-owned-pty-sessions.md)): the
+  supervisor also opens interactive pseudo-terminal sessions via `portable-pty` (Unix PTYs
+  and Windows ConPTY) when a plugin calls `kumikit:host/pty@0.4.0.open`. Each session is
+  checked against `permissions.pty` (`"$SHELL"` for the user's login shell or a bare
+  program name) and the acting workspace, builds its environment from the supervisor
+  allow-list plus `TERM` (default `xterm-256color`), `COLORTERM` and plugin-supplied
+  non-refused variables (never secrets), and keeps a bounded 1 MiB scrollback ring buffer
+  keyed by monotonic `seq`. Sessions are owned by plugin id rather than WASM instance so
+  they outlive idle instance unloads and client disconnects; they end when the program
+  exits, `pty.close` is called, the owning plugin is disabled/removed, or the core stops.
+  Live PTY sessions are counted in `core.stats` `processes`.
 
 ## Client interface
 

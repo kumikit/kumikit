@@ -134,6 +134,7 @@ pub fn version_entry(facts: &Facts, url: &str, sha256: &str) -> VersionFile {
         Some(p) => (
             Some(PermissionsFile {
                 spawn: p.spawn.clone(),
+                pty: p.pty.clone(),
                 network: p.network.clone(),
                 files: Some(
                     match p.files {

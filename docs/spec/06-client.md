@@ -223,9 +223,15 @@ has a key (`view-1`, `view-2`, …), the core and workspace it was opened for, a
   pane, or a layout change that rebuilds its pane mounts it again, so a view keeps what
   must survive in its `args` or on the core.
 - **Handle.** A mounted view gets a handle to set its tab's title (saved), a status light
-  (`idle`, `running`, `attention`, drawn like thread status lights), a dirty flag, and its
-  saved `args`; and to close its tab. None of these remounts it. Closing a dirty view asks
-  first; **Close other tabs** leaves dirty views open.
+  (`idle`, `running`, `attention`, drawn like thread status lights), a dirty flag, its
+  saved `args`, and keyboard capture (`setCaptureKeys`); and to close its tab. None of
+  these remounts it. Closing a dirty view asks first; **Close other tabs** leaves dirty
+  views open.
+- **Keyboard capture.** A view tab (such as a terminal) can call `view.setCaptureKeys(true)`
+  so that while focus is inside the view, global Kumikit shortcuts (command palette,
+  sidebars, tab switching) are bypassed and keys go straight to the view. Pressing
+  **`Ctrl+Shift+Escape`** (outside IME composition, including inside a sandboxed panel
+  iframe) always releases capture and opens the command palette.
 - **Scope.** A view acts for the core and workspace it was opened for, not the active tab.
   The top bar shows the workspace's name and the view's title. A view tab without a
   workspace does not enable workspace commands (`workspace.open` in `when` clauses);
@@ -284,7 +290,8 @@ default `false`), opt-in SSH remote core auto-sync (`autoSyncSsh`, default `fals
 borderless window button visibility (`windowButtons`: `auto` | `show` | `hide`, default
 `auto`) live in the webview's storage, inside the client data directory. Nothing secret is
 stored there. Core-level settings such as the Kumikit home folder (`~/.kumikit` by default
-on Linux/macOS, `%USERPROFILE%\.kumikit` on Windows) live on each core and are edited under
+on Linux/macOS, `%USERPROFILE%\.kumikit` on Windows) and **Allow terminals over remote
+access** (default off) live on each core and are edited under
 Settings → General. Managed Git worktrees under `<homeDir>/worktrees/` can be inspected
 (with disk usage and linked thread counts) and deleted under Settings → Worktrees.
 

@@ -138,6 +138,7 @@ pub fn widens(old: &Permissions, new: &Permissions) -> bool {
     };
     let (ol, nl) = (old.limits.unwrap_or(none), new.limits.unwrap_or(none));
     adds(&old.spawn, &new.spawn)
+        || adds(&old.pty, &new.pty)
         || adds(&old.network, &new.network)
         || adds(&old.secrets, &new.secrets)
         || files_rank(new.files) > files_rank(old.files)

@@ -13,6 +13,7 @@ programs as the user, and the conversation history.
 | A plugin performs a destructive action from a UI click unnoticed | Destructive plugin methods call `kumikit:host/confirm`, which asks the calling connection's user via a UI kernel dialog and fails with `cancelled` when no client is attached |
 | A plugin exfiltrates data | No network unless `network` lists hosts; the host enforces the list for `wasi:http` |
 | A plugin escapes through a spawned program | `spawn` is an explicit, prominently explained permission; only listed executables; cwd limited to workspaces; minimal environment |
+| A remote client runs shell commands through a terminal plugin | `pty` permission is explicit ("can run an interactive shell") and never injects secrets; paired remote connections (TLS/relay) are refused all `pty.*` methods and `pty:<id>` subscriptions until the user enables **Allow terminals over remote access** for that core; sandboxed panels can access only sessions owned by their `requires.core` plugins in the tab's workspace |
 | A plugin exhausts the core | Memory limits, epoch interruption, restart with backoff, per-plugin process accounting |
 | A remote core runs code in the user's webview | Core plugins have declarative UI only; UI plugins are installed on the client by the user |
 | A UI plugin reads other tabs or the core | Third-party UI plugins run as sandboxed panels: an opaque-origin iframe, a bridge limited to the tab's connection, read-only kernel methods in the tab's workspace and the `requires.core` plugins' methods; inline only when trusted |

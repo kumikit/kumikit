@@ -6,6 +6,8 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use base64::Engine as _;
+use kumikit_kernel::process::{ProcessError, PtySession, PtySessionInfo, PtyStreamEvent};
 use kumikit_kernel::{Kernel, KernelError, PluginTopicMessage, ThreadSubscription};
 use kumikit_plugin_host::lifecycle::PluginHost;
 use kumikit_plugin_host::manifest::Scope as ManifestScope;
@@ -20,7 +22,7 @@ use kumikit_protocol::methods::{
 };
 use kumikit_protocol::model::WorkspaceId;
 use kumikit_protocol::{ErrorCode, PROTOCOL_VERSION, ProtocolVersion, RpcError, Topic};
-use kumikit_protocol::{UsageEvent, WorkspaceEvent};
+use kumikit_protocol::{PtyEvent, UsageEvent, WorkspaceEvent};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -48,6 +50,7 @@ pub const CAPABILITIES: &[&str] = &[
     "gateway",
     "plugin_topics",
     "confirm",
+    "pty",
 ];
 
 /// What `core.hello` says about this core.
@@ -265,6 +268,10 @@ enum Deferred {
         name: String,
         workspace: Option<WorkspaceId>,
         rx: broadcast::Receiver<PluginTopicMessage>,
+    },
+    Pty {
+        session: Arc<PtySession>,
+        after: u64,
     },
 }
 
@@ -633,7 +640,7 @@ impl Conn {
             }
             m::CoreConfigSet::NAME => {
                 let p = parse::<m::CoreConfigSet>(params)?;
-                let config = k.set_core_config(p.home_dir).await.map_err(kernel_err)?;
+                let config = k.set_core_config_params(p).await.map_err(kernel_err)?;
                 reply::<m::CoreConfigSet>(config)
             }
             m::CoreWorktreesList::NAME => {
@@ -983,6 +990,26 @@ impl Conn {
                             0,
                         )
                     }
+                    Topic::Pty(id) => {
+                        self.require_pty_access().await?;
+                        let session = k.supervisor().get_pty(id).ok_or_else(|| {
+                            RpcError::new(
+                                ErrorCode::NotFound,
+                                format!("PTY session `{id}` not found"),
+                            )
+                        })?;
+                        k.workspace_require(session.workspace())
+                            .await
+                            .map_err(kernel_err)?;
+                        let head = session.info().last_seq;
+                        (
+                            Deferred::Pty {
+                                session,
+                                after: p.after,
+                            },
+                            head,
+                        )
+                    }
                     Topic::Reserved(name) => {
                         return Err(RpcError::new(
                             ErrorCode::Unsupported,
@@ -1310,6 +1337,98 @@ impl Conn {
                 }
                 reply::<m::ConfirmRespond>(Empty {})
             }
+            m::PtyList::NAME => {
+                self.require_pty_access().await?;
+                let p = parse::<m::PtyList>(params)?;
+                if let Some(ws) = &p.workspace {
+                    k.workspace_require(ws).await.map_err(kernel_err)?;
+                }
+                let open_ws: std::collections::HashSet<WorkspaceId> = k
+                    .workspace_list()
+                    .await
+                    .map_err(kernel_err)?
+                    .into_iter()
+                    .map(|w| w.id)
+                    .collect();
+                let sessions = k
+                    .supervisor()
+                    .list_ptys()
+                    .into_iter()
+                    .filter(|s| open_ws.contains(&s.workspace))
+                    .filter(|s| p.workspace.as_ref().is_none_or(|w| &s.workspace == w))
+                    .filter(|s| p.plugin.as_deref().is_none_or(|pl| s.plugin == pl))
+                    .map(pty_info)
+                    .collect();
+                reply::<m::PtyList>(m::PtyListResult { sessions })
+            }
+            m::PtyWrite::NAME => {
+                self.require_pty_access().await?;
+                let p = parse::<m::PtyWrite>(params)?;
+                let data = match (p.text, p.bytes) {
+                    (Some(text), None) => text.into_bytes(),
+                    (None, Some(b64)) => base64::engine::general_purpose::STANDARD
+                        .decode(&b64)
+                        .map_err(|e| {
+                            RpcError::new(
+                                ErrorCode::InvalidParams,
+                                format!("bytes is not valid base64: {e}"),
+                            )
+                        })?,
+                    _ => {
+                        return Err(RpcError::new(
+                            ErrorCode::InvalidParams,
+                            "give exactly one of text and bytes",
+                        ));
+                    }
+                };
+                let session = k.supervisor().get_pty(&p.id).ok_or_else(|| {
+                    RpcError::new(
+                        ErrorCode::NotFound,
+                        format!("PTY session `{}` not found", p.id),
+                    )
+                })?;
+                k.workspace_require(session.workspace())
+                    .await
+                    .map_err(kernel_err)?;
+                session.write(data).await.map_err(process_rpc_err)?;
+                reply::<m::PtyWrite>(Empty {})
+            }
+            m::PtyResize::NAME => {
+                self.require_pty_access().await?;
+                let p = parse::<m::PtyResize>(params)?;
+                let session = k.supervisor().get_pty(&p.id).ok_or_else(|| {
+                    RpcError::new(
+                        ErrorCode::NotFound,
+                        format!("PTY session `{}` not found", p.id),
+                    )
+                })?;
+                k.workspace_require(session.workspace())
+                    .await
+                    .map_err(kernel_err)?;
+                session
+                    .resize(p.cols, p.rows)
+                    .await
+                    .map_err(process_rpc_err)?;
+                reply::<m::PtyResize>(Empty {})
+            }
+            m::PtyClose::NAME => {
+                self.require_pty_access().await?;
+                let p = parse::<m::PtyClose>(params)?;
+                let session = k.supervisor().get_pty(&p.id).ok_or_else(|| {
+                    RpcError::new(
+                        ErrorCode::NotFound,
+                        format!("PTY session `{}` not found", p.id),
+                    )
+                })?;
+                k.workspace_require(session.workspace())
+                    .await
+                    .map_err(kernel_err)?;
+                k.supervisor()
+                    .close_pty(&p.id)
+                    .await
+                    .map_err(process_rpc_err)?;
+                reply::<m::PtyClose>(Empty {})
+            }
             other => match other.split_once('/') {
                 Some((plugin, name)) => {
                     run_plugin_method(&self.kernel, &self.host, plugin, name, params, None).await
@@ -1351,8 +1470,58 @@ impl Conn {
                 topic.clone(),
                 self.tx.clone(),
             )),
+            Deferred::Pty { session, after } => tokio::spawn(pump_pty(
+                self.kernel.clone(),
+                session,
+                after,
+                topic.clone(),
+                self.tx.clone(),
+            )),
         };
         self.subs.insert(topic, task);
+    }
+
+    /// Refuses PTY operations over paired remote connections (TLS/relay) unless the user
+    /// turned on **Allow terminals over remote access** for this core (ADR 0041). Local
+    /// and SSH connections (`self.device.is_none()`) are always allowed.
+    async fn require_pty_access(&self) -> Result<(), RpcError> {
+        if self.device.is_some()
+            && !self
+                .kernel
+                .allow_remote_terminals()
+                .await
+                .map_err(kernel_err)?
+        {
+            return Err(RpcError::new(
+                ErrorCode::PermissionDenied,
+                "terminals are disabled over remote access; enable \"Allow terminals over remote access\" for this core",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn pty_info(s: PtySessionInfo) -> m::PtyInfo {
+    m::PtyInfo {
+        id: s.id,
+        plugin: s.plugin,
+        workspace: s.workspace,
+        program: s.program,
+        title: s.title,
+        cols: s.cols,
+        rows: s.rows,
+        running: s.running,
+        exit_code: s.exit_code,
+        last_seq: s.last_seq,
+    }
+}
+
+fn process_rpc_err(e: ProcessError) -> RpcError {
+    match e {
+        ProcessError::PermissionDenied(m) => RpcError::new(ErrorCode::PermissionDenied, m),
+        ProcessError::NotFound(m) => RpcError::new(ErrorCode::NotFound, m),
+        ProcessError::InvalidArgument(m) => RpcError::new(ErrorCode::InvalidParams, m),
+        ProcessError::Io(m) => RpcError::new(ErrorCode::Internal, m),
     }
 }
 
@@ -1602,6 +1771,51 @@ async fn pump_plugin_topic(
             .is_err()
         {
             return;
+        }
+    }
+}
+
+/// Replays retained scrollback after `after` and streams live output/exit events on a
+/// `pty:<id>` topic (ADR 0041).
+async fn pump_pty(
+    kernel: Kernel,
+    session: Arc<PtySession>,
+    mut cursor: u64,
+    topic: String,
+    tx: mpsc::Sender<String>,
+) {
+    while let Some(events) = session.poll_after(&mut cursor).await {
+        for ev in events {
+            let (seq, event) = match ev {
+                PtyStreamEvent::Output { seq, data } => (
+                    seq,
+                    PtyEvent::Output {
+                        data: base64::engine::general_purpose::STANDARD.encode(data),
+                    }
+                    .into(),
+                ),
+                PtyStreamEvent::Exited { seq, code } => (seq, PtyEvent::Exited { code }.into()),
+            };
+            let params = EventNotification {
+                topic: topic.clone(),
+                seq,
+                time: kernel.now(),
+                event,
+            };
+            let params = match serde_json::to_value(params) {
+                Ok(v) => v,
+                Err(err) => {
+                    tracing::error!(%topic, error = %err, "failed to encode a PTY event");
+                    return;
+                }
+            };
+            if tx
+                .send(encode(&Notification::new(m::EventsEvent::NAME, params)))
+                .await
+                .is_err()
+            {
+                return;
+            }
         }
     }
 }

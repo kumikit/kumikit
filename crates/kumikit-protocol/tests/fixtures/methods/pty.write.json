@@ -1,0 +1,25 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "pty.write",
+    "params": {
+      "id": "01JPTY00000000000000000001",
+      "text": "ls -la\n"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "method": "pty.write",
+    "params": {
+      "id": "01JPTY00000000000000000001",
+      "bytes": "Aw=="
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "result": {}
+  }
+]

@@ -1,0 +1,39 @@
+package kumikit:host@0.4.0;
+
+/// Kernel-owned interactive PTY sessions (ADR 0041).
+/// Gated by `permissions.pty` (bare program names or `"$SHELL"`).
+interface pty {
+  use kumikit:host/types@0.2.0.{error};
+
+  /// Parameters for opening a new PTY session.
+  record open-request {
+    /// `"$SHELL"` (the user's login shell) or a bare program name listed in
+    /// `permissions.pty`.
+    program: string,
+    /// Arguments passed to the program.
+    args: list<string>,
+    /// Optional working directory inside the acting workspace (defaults to workspace root).
+    cwd: option<string>,
+    /// Initial columns (`1..=1000`).
+    cols: u16,
+    /// Initial rows (`1..=1000`).
+    rows: u16,
+    /// Optional display title; defaults to `program`.
+    title: option<string>,
+    /// Extra environment variables (e.g. from plugin settings). Never carries secrets.
+    env: list<tuple<string, string>>,
+  }
+
+  /// Metadata of an opened PTY session.
+  record session-info {
+    id: string,
+    workspace: string,
+    program: string,
+    title: string,
+    cols: u16,
+    rows: u16,
+  }
+
+  /// Opens a kernel-owned PTY session in the acting workspace.
+  open: func(req: open-request) -> result<session-info, error>;
+}

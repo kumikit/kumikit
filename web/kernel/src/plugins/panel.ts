@@ -49,12 +49,24 @@ export function panelMethodParams(params: unknown, workspace: string | undefined
   return p;
 }
 
+/** PTY methods a panel may call for sessions owned by a plugin in `requires.core`
+ * within the tab's workspace (ADR 0041). */
+const PTY_METHODS = new Set(['pty.list', 'pty.write', 'pty.resize', 'pty.close']);
+
 /** Whether a panel may make this core call: `null` if it may, otherwise why not. */
 export function panelRefusal(method: string, params: unknown, scope: PanelScope): string | null {
   const p = (typeof params === 'object' && params !== null ? params : {}) as Record<string, unknown>;
   const slash = method.indexOf('/');
   if (slash > 0) {
     return scope.requires.includes(method.slice(0, slash)) ? null : `${method}: the panel does not require ${method.slice(0, slash)}`;
+  }
+  if (PTY_METHODS.has(method)) {
+    if (scope.requires.length === 0) return `${method}: panels need a required core plugin to use PTY sessions`;
+    if (scope.workspace === undefined) return `${method}: only the tab’s workspace`;
+    if (method !== 'pty.list' && (typeof p.id !== 'string' || p.id.length === 0)) {
+      return `${method}: missing PTY session id`;
+    }
+    return null;
   }
   if (!READS.has(method)) return `${method}: panels may only read`;
   const inTab = (thread: unknown) => typeof thread === 'string' && scope.workspace !== undefined && scope.threadWorkspace(thread) === scope.workspace;
@@ -97,6 +109,13 @@ export function topicRefusal(topic: string, scope: PanelScope): string | null {
     if (parts.length === 3 && scope.workspace === undefined) {
       return 'only the tab’s workspace';
     }
+    return null;
+  }
+  if (topic.startsWith('pty:')) {
+    const id = topic.slice('pty:'.length);
+    if (!id) return `${topic}: malformed PTY topic`;
+    if (scope.requires.length === 0) return `${topic}: panels need a required core plugin to follow PTY topics`;
+    if (scope.workspace === undefined) return 'only the tab’s workspace';
     return null;
   }
   return `${topic}: not a topic panels may follow`;
@@ -176,6 +195,7 @@ export function mountPanel(
   frame.className = 'kk-panel';
   const cleanups: (() => void)[] = [];
   const subs = new Map<number, () => void>();
+  const ownedPtys = new Set<string>();
   let port: MessagePort | undefined;
   let loads = 0;
   let inFlight = 0;
@@ -202,6 +222,29 @@ export function mountPanel(
     if (!closed) port?.postMessage(m);
   };
 
+  const ensureOwnedPty = async (
+    conn: ReturnType<Kernel['pluginConnection']>,
+    workspace: string | undefined,
+    id: string,
+  ) => {
+    if (workspace === undefined || scope.requires.length === 0) {
+      throw { code: 'permission_denied', message: 'only PTY sessions of the tab’s workspace' };
+    }
+    if (ownedPtys.has(id)) return;
+    const listed = (await conn.call('pty.list', { workspace })) as {
+      sessions: { id: string; plugin: string; workspace: string }[];
+    };
+    for (const s of listed.sessions) {
+      if (s.workspace === workspace && scope.requires.includes(s.plugin)) ownedPtys.add(s.id);
+    }
+    if (!ownedPtys.has(id)) {
+      throw {
+        code: 'permission_denied',
+        message: 'only PTY sessions owned by a required plugin in this tab’s workspace',
+      };
+    }
+  };
+
   const answer = async (r: Request): Promise<unknown> => {
     const p = r.params ?? {};
     const { connectionId, workspace } = here();
@@ -211,6 +254,27 @@ export function mountPanel(
         const method = String(p.method);
         const why = panelRefusal(method, p.params, scope);
         if (why) throw { code: 'permission_denied', message: why };
+        if (method === 'pty.list') {
+          const reqParams = typeof p.params === 'object' && p.params !== null ? (p.params as Record<string, unknown>) : {};
+          const pluginFilter = typeof reqParams.plugin === 'string' ? reqParams.plugin : undefined;
+          if (pluginFilter !== undefined && !scope.requires.includes(pluginFilter)) {
+            return { sessions: [] };
+          }
+          const result = (await conn.call('pty.list', {
+            ...(workspace !== undefined ? { workspace } : {}),
+            ...(pluginFilter !== undefined ? { plugin: pluginFilter } : {}),
+          })) as { sessions: { id: string; plugin: string; workspace: string }[] };
+          const sessions = result.sessions.filter((s) => s.workspace === workspace && scope.requires.includes(s.plugin));
+          for (const s of sessions) ownedPtys.add(s.id);
+          return { sessions };
+        }
+        if (method === 'pty.write' || method === 'pty.resize' || method === 'pty.close') {
+          const reqParams = p.params as { id: string };
+          await ensureOwnedPty(conn, workspace, reqParams.id);
+          const result = (await conn.call(method as never, p.params as never)) as unknown;
+          if (method === 'pty.close') ownedPtys.delete(reqParams.id);
+          return result;
+        }
         const params = method.includes('/') ? panelMethodParams(p.params, workspace) : p.params;
         const result = (await conn.call(method as never, params as never)) as unknown;
         if (method === 'workspace.list') {
@@ -224,6 +288,9 @@ export function mountPanel(
         const rawTopic = String(p.topic);
         const why = topicRefusal(rawTopic, scope);
         if (why) throw { code: 'permission_denied', message: why };
+        if (rawTopic.startsWith('pty:')) {
+          await ensureOwnedPty(conn, workspace, rawTopic.slice('pty:'.length));
+        }
         const topic = panelTopic(rawTopic, workspace);
         const sub = ++nextSub;
         subs.set(sub, conn.subscribe(topic, Number(p.after ?? 0), (event) => send({ type: 'event', sub, event })));
@@ -264,6 +331,8 @@ export function mountPanel(
       case 'view.setStatus':
       case 'view.setDirty':
       case 'view.setArgs':
+      case 'view.setCaptureKeys':
+      case 'view.escape':
       case 'view.close': {
         if (!view) throw { code: 'method_not_found', message: `${r.method}: the panel is not in a view tab` };
         const h = view.view;
@@ -271,6 +340,8 @@ export function mountPanel(
         else if (r.method === 'view.setStatus') h.setStatus(p.status as 'idle');
         else if (r.method === 'view.setDirty') h.setDirty(p.dirty === true);
         else if (r.method === 'view.setArgs') h.setArgs(p.args);
+        else if (r.method === 'view.setCaptureKeys') h.setCaptureKeys(p.capture === true);
+        else if (r.method === 'view.escape') k.releaseKeyCapture();
         else h.close();
         return {};
       }

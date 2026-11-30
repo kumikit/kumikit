@@ -200,7 +200,12 @@ impl Expected {
         }
         if let Some(requested) = &self.requested {
             let mut want = requested.clone();
-            for v in [&mut want.spawn, &mut want.network, &mut want.secrets] {
+            for v in [
+                &mut want.spawn,
+                &mut want.pty,
+                &mut want.network,
+                &mut want.secrets,
+            ] {
                 v.sort();
                 v.dedup();
             }
@@ -223,6 +228,7 @@ pub fn protocol_permissions(
     use kumikit_protocol::methods::{FilesAccess, Permissions};
     Permissions {
         spawn: g.spawn.iter().cloned().collect(),
+        pty: g.pty.iter().cloned().collect(),
         network: g.network.iter().cloned().collect(),
         files: match g.files {
             FilesGrant::None => FilesAccess::None,

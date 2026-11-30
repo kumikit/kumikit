@@ -194,6 +194,9 @@ pub struct PermissionsFile {
     /// Programs.
     #[serde(default)]
     pub spawn: Vec<String>,
+    /// Interactive PTY programs (`"$SHELL"` or bare names).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pty: Vec<String>,
     /// Hosts.
     #[serde(default)]
     pub network: Vec<String>,
@@ -275,6 +278,7 @@ impl VersionFile {
             });
             Some(normalized(Permissions {
                 spawn: p.spawn,
+                pty: p.pty,
                 network: p.network,
                 files: files_access(p.files.as_deref())?,
                 secrets: p.secrets,
@@ -311,6 +315,7 @@ fn sorted(mut v: Vec<String>) -> Vec<String> {
 /// Lists sorted and deduplicated, so two copies of the same permissions compare equal.
 pub fn normalized(mut p: Permissions) -> Permissions {
     p.spawn = sorted(p.spawn);
+    p.pty = sorted(p.pty);
     p.network = sorted(p.network);
     p.secrets = sorted(p.secrets);
     p

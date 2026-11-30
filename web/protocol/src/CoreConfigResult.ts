@@ -11,4 +11,8 @@ homeDir: string,
 /**
  * Platform default Kumikit home directory (for example `~/.kumikit`).
  */
-defaultHomeDir: string, };
+defaultHomeDir: string, 
+/**
+ * Whether paired remote connections (TLS/relay) may use PTY sessions (since 0.16; default false).
+ */
+allowRemoteTerminals?: boolean, };

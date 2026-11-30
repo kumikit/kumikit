@@ -29,7 +29,7 @@
     <p><button type="button" class="kk-button" onclick={() => kernel.closeView(key)}>Close the tab</button></p>
   </div>
 {:else if entry}
-  <section class="view" aria-label={title} data-view={`${tab.plugin}/${tab.view}`}>
+  <section class="view" aria-label={title} data-view={`${tab.plugin}/${tab.view}`} data-view-key={key}>
     {#key entry}
       <SlotHost plugin={entry.plugin} contribution={entry.contribution} props={viewProps} slots={kernel.slots} label={title} />
     {/key}

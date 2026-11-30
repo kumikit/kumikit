@@ -231,6 +231,10 @@ export interface ViewHandle {
   setDirty(dirty: boolean): void;
   /** Replaces the saved `args` the view is restored from (JSON only). Does not remount. */
   setArgs(args: unknown): void;
+  /** While true and focus is inside this view, global Kumikit shortcuts (palette, sidebar,
+   * tab switching) are bypassed so the view receives keys such as `Tab` and `Ctrl+…`.
+   * Pressing `Ctrl+Shift+Escape` always releases capture back to Kumikit (since 0.1.11). */
+  setCaptureKeys(capture: boolean): void;
   /** Closes the tab, without asking even when dirty. */
   close(): void;
 }

@@ -1,0 +1,15 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "method": "events.event",
+    "params": {
+      "topic": "pty:01JPTY00000000000000000001",
+      "seq": 2,
+      "time": "2026-11-29T12:00:01.000Z",
+      "kind": "pty.exited",
+      "data": {
+        "code": 0
+      }
+    }
+  }
+]

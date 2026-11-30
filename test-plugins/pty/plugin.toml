@@ -1,0 +1,16 @@
+# Test plugin exercising kumikit:host@0.4.0 (pty.open; ADR 0041).
+id = "test.pty"
+name = "PTY test"
+version = "0.1.0"
+kind = ["integration"]
+api = "^0.2"
+[runtime]
+wasm = "plugin.wasm"
+worlds = ["kumikit:plugin/plugin@0.2.0"]
+[permissions]
+pty = ["$SHELL", "sh", "cmd.exe"]
+[contributes]
+methods = [
+  { name = "open", scope = "workspace" },
+  { name = "open-no-ws", scope = "core" },
+]

@@ -114,6 +114,21 @@
         "in every workspace",
         "can run on a schedule, even when you are not using Kumikit"
       ]
+    },
+    {
+      "permissions": {
+        "spawn": [],
+        "pty": [
+          "$SHELL"
+        ],
+        "network": [],
+        "files": "none",
+        "secrets": [],
+        "tools": false
+      },
+      "lines": [
+        "can run an interactive shell (`$SHELL`), which runs with your full user access, outside the sandbox"
+      ]
     }
   ]
 }

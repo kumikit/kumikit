@@ -218,6 +218,27 @@ and both sides ignore fields they do not know.
 | `usage.limits` | `provider?` | `providers`: `{ provider, limits?, observed? }` for every available provider in `provider.list` order, or the one asked for (`not_found` if unknown). `limits` is the latest snapshot (`{ plan?, account?, accountUrl?, windows }`, each window `{ id, label, group?, usedPercent (0–100), resetsAt?, model? }`); absent when none was reported or the provider said it has none. `observed` is when it was taken. |
 | `usage.refresh` | `provider` | `{ provider, limits?, observed }`. Asks the provider to read its plan limits now ([05](05-providers.md#usage-and-limits)). Within 60 s of the last refresh of that provider it returns the stored snapshot instead. `unsupported` for a provider without a reader (`ProviderInfo.readsLimits` absent), `plugin_failed` when the reader fails, `not_found` for an unknown provider. |
 
+### Additions in 0.16
+
+Kernel-owned PTY sessions for terminals
+([ADR 0041](../decisions/0041-kernel-owned-pty-sessions.md)), with capability `pty`:
+
+- `pty.list { workspace?, plugin? }` → `{ sessions }` (`PtyInfo`: `{ id, plugin, workspace,
+  program, title, cols, rows, running, exitCode?, lastSeq }`), filtered to open workspaces.
+- `pty.write { id, text?, bytes? }` → `{}`: writes UTF-8 `text` or standard base64 `bytes`
+  (exactly one, capped at 256 KiB).
+- `pty.resize { id, cols, rows }` → `{}` (`1..=1000` each).
+- `pty.close { id }` → `{}`: terminates and removes the session.
+- `pty:<id>` topic: `events.subscribe { topic: "pty:<id>", after }` replays retained chunks
+  from the session's scrollback buffer (default 1 MiB) with `seq > after` and then streams
+  live `pty.output` (`{ data }` base64 bytes) and `pty.exited` (`{ code? }`) events.
+- `Permissions` gains optional `pty?: string[]`.
+- `CoreConfigResult` gains `allowRemoteTerminals?` (default false) and `core.config.set`
+  accepts `allowRemoteTerminals?` (leaving `homeDir` unchanged when only boolean flags are
+  sent). Paired remote connections (TLS/relay) are refused all `pty.*` calls and `pty:<id>`
+  subscriptions with `permission_denied` while `allowRemoteTerminals` is false; local and
+  SSH connections are always allowed.
+
 ### Additions in 0.15
 
 Plugin topics and confirmations outside a turn

@@ -101,6 +101,9 @@ export interface PanelContext {
     setStatus(status: ViewStatus): Promise<void>;
     setDirty(dirty: boolean): Promise<void>;
     setArgs(args: unknown): Promise<void>;
+    /** Claims global shortcuts while focused inside this view; `Ctrl+Shift+Escape` always
+     * releases capture back to Kumikit (since 0.1.11). */
+    setCaptureKeys(capture: boolean): Promise<void>;
     close(): Promise<void>;
   };
 }
@@ -156,12 +159,32 @@ function start(port: MessagePort, win: Window, ready: (ctx: PanelContext) => voi
   const views = new Map<number, (v: ThreadView) => void>();
   const themeListeners = new Set<() => void>();
   let theme: PanelHello['theme'] = { tokens: {}, appearance: 'light' };
+  let captureKeys = false;
+  let escapeInstalled = false;
   const request = (method: string, params: unknown): Promise<unknown> =>
     new Promise((resolve, reject) => {
       const id = ++next;
       pending.set(id, { resolve, reject });
       port.postMessage({ id, method, params });
     });
+
+  const installEscape = () => {
+    if (escapeInstalled) return;
+    escapeInstalled = true;
+    win.addEventListener(
+      'keydown',
+      (e: KeyboardEvent) => {
+        if (!captureKeys) return;
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          void request('view.escape', {});
+        }
+      },
+      true,
+    );
+  };
 
   port.onmessage = (e: MessageEvent<Message>) => {
     const m = e.data;
@@ -256,6 +279,11 @@ function start(port: MessagePort, win: Window, ready: (ctx: PanelContext) => voi
             setStatus: async (status: ViewStatus) => void (await request('view.setStatus', { status })),
             setDirty: async (dirty: boolean) => void (await request('view.setDirty', { dirty })),
             setArgs: async (args: unknown) => void (await request('view.setArgs', { args })),
+            setCaptureKeys: async (capture: boolean) => {
+              captureKeys = capture === true;
+              if (captureKeys) installEscape();
+              await request('view.setCaptureKeys', { capture: captureKeys });
+            },
             close: async () => void (await request('view.close', {})),
           },
         }

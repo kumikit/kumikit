@@ -5,6 +5,11 @@
  */
 export type CoreConfigSetParams = { 
 /**
- * Custom Kumikit home directory; omit or set to an empty string to reset to the platform default.
+ * Custom Kumikit home directory; omit or set to an empty string to reset to the platform default
+ * (when no other fields are provided, `{}` resets `homeDir`).
  */
-homeDir?: string, };
+homeDir?: string, 
+/**
+ * Whether paired remote connections (TLS/relay) may use PTY sessions (since 0.16).
+ */
+allowRemoteTerminals?: boolean, };

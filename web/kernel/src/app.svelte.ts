@@ -105,6 +105,7 @@ export type ViewPane = 'active' | 'split' | { pane: string };
 export interface ViewState {
   status?: ViewStatus;
   dirty?: boolean;
+  captureKeys?: boolean;
 }
 
 /** The home profile before the shell lists profiles. */
@@ -1026,8 +1027,28 @@ export class Kernel {
           return a === undefined ? rest : { ...rest, args: a };
         });
       },
+      setCaptureKeys: (capture) => this.#setViewState(key, { captureKeys: capture === true }),
       close: () => this.closeView(key),
     };
+  }
+
+  /** Whether a keyboard event should bypass global Kumikit shortcuts because a view tab
+   * with `setCaptureKeys(true)` currently holds focus (ADR 0041). */
+  isCapturingKeys(target?: EventTarget | null): boolean {
+    if (this.main.kind !== 'tab' || this.dialog) return false;
+    const el = target instanceof Element ? target : this.#doc?.activeElement ?? null;
+    const host = el?.closest?.('[data-view-key]');
+    const key = host?.getAttribute('data-view-key');
+    if (!key) return false;
+    return this.viewState[key]?.captureKeys === true;
+  }
+
+  /** Escape chord (`Ctrl+Shift+Escape`): blurs any capturing view (including an iframe)
+   * and opens the command palette so keyboard users always have a way back to Kumikit. */
+  releaseKeyCapture(): void {
+    const active = this.#doc?.activeElement;
+    if (active instanceof HTMLElement) active.blur();
+    this.dialog = { kind: 'palette' };
   }
 
   /** The props a view tab is mounted with. Built once per mount, so the view's own calls

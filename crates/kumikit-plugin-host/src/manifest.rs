@@ -210,6 +210,9 @@ pub struct Permissions {
     /// Programs it may start (bare names).
     #[serde(default)]
     pub spawn: Vec<String>,
+    /// Programs it may open in an interactive PTY (bare names or `"$SHELL"`).
+    #[serde(default)]
+    pub pty: Vec<String>,
     /// Hosts it may connect to.
     #[serde(default)]
     pub network: Vec<String>,
@@ -265,6 +268,7 @@ impl Permissions {
     pub fn to_grants(&self) -> Grants {
         Grants {
             spawn: self.spawn.iter().cloned().collect(),
+            pty: self.pty.iter().cloned().collect(),
             network: self.network.iter().cloned().collect(),
             files: match self.files {
                 Files::None => FilesGrant::None,
@@ -559,6 +563,7 @@ impl Manifest {
         let l = self.limits;
         P {
             spawn: sorted(&self.permissions.spawn),
+            pty: sorted(&self.permissions.pty),
             network: sorted(&self.permissions.network),
             files: match self.permissions.files {
                 Files::None => FilesAccess::None,
@@ -902,6 +907,13 @@ impl Manifest {
             if !is_program_name(prog) {
                 p.push(format!(
                     "permissions.spawn entry `{prog}` must be a bare program name, not a path"
+                ));
+            }
+        }
+        for prog in &self.permissions.pty {
+            if prog != "$SHELL" && !is_program_name(prog) {
+                p.push(format!(
+                    "permissions.pty entry `{prog}` must be `$SHELL` or a bare program name, not a path"
                 ));
             }
         }

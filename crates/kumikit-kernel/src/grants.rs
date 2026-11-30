@@ -37,6 +37,8 @@ pub enum WorkspacesGrant {
 pub struct Grants {
     /// Program names it may start.
     pub spawn: BTreeSet<String>,
+    /// Program names (or `"$SHELL"`) it may open in an interactive PTY.
+    pub pty: BTreeSet<String>,
     /// Hosts it may connect to.
     pub network: BTreeSet<String>,
     /// Workspace file access.
@@ -57,6 +59,11 @@ impl Grants {
     /// Whether `program` (a bare name) may be started.
     pub fn may_spawn(&self, program: &str) -> bool {
         self.spawn.contains(program)
+    }
+
+    /// Whether `program` (a bare name or `"$SHELL"`) may be opened in a PTY.
+    pub fn may_pty(&self, program: &str) -> bool {
+        self.pty.contains(program)
     }
 
     /// Whether the client operation `op` (`threads.send`, …) is granted.
