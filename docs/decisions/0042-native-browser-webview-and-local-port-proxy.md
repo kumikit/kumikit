@@ -1,6 +1,6 @@
 # 0042 — Native browser webviews in the shell and a local port proxy in the core
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-29
 
 ## Context

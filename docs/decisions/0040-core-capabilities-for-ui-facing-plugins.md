@@ -1,6 +1,6 @@
 # 0040 — Core capabilities for UI-facing plugins: topics, files and confirmations
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-29
 
 ## Context

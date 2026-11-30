@@ -8,7 +8,7 @@
   [ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md),
   [ADR 0041](../decisions/0041-kernel-owned-pty-sessions.md),
   [ADR 0042](../decisions/0042-native-browser-webview-and-local-port-proxy.md)).
-- **Status:** active (phases A and B verified; phase C next)
+- **Status:** done (all four phases merged and released as `v0.1.0-m10.1`)
 
 ## What each future plugin needs
 
@@ -103,7 +103,7 @@ Each phase ends with its verify step passing. Phases A and B can be released on 
   by default. README privacy section.
 - [x] **D.4 — Tests.** Desktop e2e webview suite (navigation, no IPC from the page, bounds
   while resizing a split), proxy tests through a remote test core.
-- [ ] **D.5 — Verify.** As B.8, plus the desktop e2e on Linux and Windows.
+- [x] **D.5 — Verify.** As B.8, plus the desktop e2e on Linux and Windows.
 
 ## Notes
 
