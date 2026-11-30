@@ -1,6 +1,6 @@
 # 0041 — Kernel-owned PTY sessions for terminals
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-29
 
 ## Context

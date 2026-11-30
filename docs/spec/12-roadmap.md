@@ -313,7 +313,10 @@ themselves are not part of this milestone.
   native child webviews in the desktop shell, an exception to the shell rule, and a core
   proxy for the core's loopback ports.
 
-**Status:** next (M9 is closed). Plan:
+Released: `v0.1.0-m10.1` (all four phases: UI surfaces, core capabilities, terminals and
+browser webviews with the port proxy; protocol 0.17, UI SDK 0.1.12, `kumikit:host@0.4.0`).
+
+**Status:** done. Plan:
 [M10 — Plugin surfaces and capabilities](../plans/2026-11-29-m10-plugin-surfaces.md).
 
 **Exit:**
