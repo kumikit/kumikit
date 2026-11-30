@@ -233,7 +233,10 @@ test('a plugin page in a native webview: isolated, kept on http(s), following it
 
     step('a page that tries to load the app');
     await go(b, `http://127.0.0.1:${port}/escape`);
-    await b.until(async () => (await pageText(b)).startsWith('blocked:'), 'the app URL to be blocked');
+    await b.until(
+      async () => /kumikit-app/.test(await b.execute('return document.querySelector(\'output[aria-label="Page"]\')?.dataset.blocked ?? ""')),
+      'the app URL to be blocked',
+    );
 
     step('a file URL from the plugin');
     await go(b, 'file:///etc/hostname');

@@ -38,6 +38,8 @@ export default {
           handle.onEvent((e) => {
             out.textContent = e.kind === 'title' ? `title: ${e.title}` : `${e.kind}: ${e.url}`;
             out.dataset.url = handle.url;
+            // Kept apart: WebView2 reports a stopped navigation as a finished load too.
+            if (e.kind === 'blocked') out.dataset.blocked = e.url;
           });
         };
         form.addEventListener('submit', (ev) => {
