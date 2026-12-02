@@ -89,6 +89,12 @@ enum Command {
         /// The core's socket (Linux, macOS) or pipe (Windows). Default: per platform.
         #[arg(long)]
         socket: Option<String>,
+        /// The core's data directory, used when --start starts a core. Default: per platform.
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        /// Start the core detached if none is running on this machine, then bridge to it.
+        #[arg(long)]
+        start: bool,
     },
     /// Serve the tool gateway to an agent over stdin/stdout (agents start it; it needs
     /// KUMIKIT_MCP_TOKEN).
@@ -367,9 +373,11 @@ fn main() -> Result<()> {
                 }
             }
         }),
-        Command::Bridge { socket } => {
-            runtime.block_on(async { cli::bridge(&target(socket, None)?).await })
-        }
+        Command::Bridge {
+            socket,
+            data_dir,
+            start,
+        } => runtime.block_on(async { cli::bridge(&target(socket, data_dir)?, start).await }),
         Command::Mcp { socket } => {
             runtime.block_on(async { cli::mcp(&target(socket, None)?).await })
         }

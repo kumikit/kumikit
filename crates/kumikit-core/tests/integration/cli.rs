@@ -444,6 +444,70 @@ async fn bridge_copies_lines_to_the_local_core() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn bridge_with_start_launches_a_detached_core_and_reuses_it() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    within(async {
+        let dirs = Dirs::new();
+
+        // No core running: `bridge --start` starts it detached and bridges immediately.
+        let mut first = tokio::process::Command::new(env!("CARGO_BIN_EXE_kumikit"))
+            .args([
+                "bridge",
+                "--start",
+                "--socket",
+                &dirs.address,
+                "--data-dir",
+                dirs.data().to_str().unwrap(),
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut stdin = first.stdin.take().unwrap();
+        let mut lines = BufReader::new(first.stdout.take().unwrap()).lines();
+        stdin
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"core.hello\",\"params\":{\"protocol\":\"0.18\",\"client\":{\"name\":\"t\",\"version\":\"0\"}}}\n")
+            .await
+            .unwrap();
+        let hello: serde_json::Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        assert_eq!(hello["result"]["protocol"], "0.18");
+        drop(stdin);
+        assert!(first.wait().await.unwrap().success());
+
+        // The started core outlives the bridge: a plain `bridge` (without --start) reaches it,
+        // and shuts it down cleanly so the test leaves no background process behind.
+        let mut second = tokio::process::Command::new(env!("CARGO_BIN_EXE_kumikit"))
+            .args(["bridge", "--socket", &dirs.address])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut stdin = second.stdin.take().unwrap();
+        let mut lines = BufReader::new(second.stdout.take().unwrap()).lines();
+        stdin
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"core.hello\",\"params\":{\"protocol\":\"0.18\",\"client\":{\"name\":\"t\",\"version\":\"0\"}}}\n")
+            .await
+            .unwrap();
+        let hello: serde_json::Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        assert_eq!(hello["result"]["protocol"], "0.18");
+        stdin
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"core.shutdown\",\"params\":{\"ifIdle\":true}}\n")
+            .await
+            .unwrap();
+        let shutdown: serde_json::Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        assert!(shutdown.get("error").is_none(), "{shutdown}");
+        drop(stdin);
+        assert!(second.wait().await.unwrap().success());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn theme_check_explains_problems_for_files_and_directories() {
     within(async {
         let dirs = Dirs::new();

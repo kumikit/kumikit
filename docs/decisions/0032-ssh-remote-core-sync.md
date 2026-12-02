@@ -52,8 +52,9 @@ At the same time, an SSH sync must never kill active agent turns on the remote m
   release mirror or has the archive cached locally.
 - Zero remote `curl | sh`; every byte written to the remote host is Ed25519- and SHA-256-verified
   before transmission.
-- Non-interactive SSH shells often omit `~/.local/bin` from `PATH`; when `ssh_sync` installs to
-  `~/.local/bin/kumikit` for a profile with no custom command, the shell records
-  `$HOME/.local/bin/kumikit bridge` so subsequent reconnects always find it.
+- Non-interactive SSH shells often omit `~/.local/bin` from `PATH`; both the default SSH
+  command and `ssh_sync` (`$HOME/.local/bin/kumikit bridge --start`) check
+  `$HOME/.local/bin/kumikit` and pass `--start` so subsequent connects and syncs start
+  `kumikit serve` detached in a single SSH round trip without tripping `ufw limit 22/tcp`.
 - [06-client](../spec/06-client.md), [10-distribution](../spec/10-distribution.md), and
   `docs/remote.md` are updated in the same change.

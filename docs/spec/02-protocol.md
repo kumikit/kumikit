@@ -82,8 +82,10 @@ Decided in [ADR 0016](../decisions/0016-remote-transport-and-pairing.md).
 
 `kumikit bridge` connects to the local socket (or pipe) of the machine it runs on and
 copies newline-delimited messages between it and its stdin and stdout, with the 8 MiB
-limit. The desktop shell runs it through the system `ssh`; the core sees an ordinary local
-connection.
+limit. With `--start`, if no core is running on that socket, it starts `kumikit serve`
+detached in its own session (`setsid` on Unix, detached process flags on Windows, `/dev/null`
+stdio so SSH never hangs) and waits until the socket answers before bridging. The desktop
+shell runs it through the system `ssh`; the core sees an ordinary local connection.
 
 ### Pairing
 

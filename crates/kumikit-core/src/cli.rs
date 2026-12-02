@@ -668,12 +668,86 @@ pub async fn mcp(target: &Target) -> Result<()> {
 
 /// `kumikit bridge`: copies JSON-RPC lines between stdin/stdout and the core on this
 /// machine (`docs/spec/02-protocol.md#stdio-over-ssh`). The desktop app runs it over SSH.
-pub async fn bridge(target: &Target) -> Result<()> {
-    let stream = crate::transport::connect(&target.address)
-        .await
-        .map_err(|_| anyhow!("no core is running on this machine (at {})", target.address))?;
+/// When `start` is true and no core is running, starts `kumikit serve` detached first.
+pub async fn bridge(target: &Target, start: bool) -> Result<()> {
+    let stream = match crate::transport::connect(&target.address).await {
+        Ok(stream) => stream,
+        Err(_) if start => {
+            let exe = std::env::current_exe().context("locating the kumikit binary")?;
+            let mut child = spawn_detached_serve(&exe, target).context("starting kumikit serve")?;
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                if let Ok(stream) = crate::transport::connect(&target.address).await {
+                    break stream;
+                }
+                if let Ok(Some(status)) = child.try_wait() {
+                    // A concurrent `bridge --start` may have won the data-dir lock and still be
+                    // binding the socket; give it a moment before failing.
+                    for _ in 0..40 {
+                        if let Ok(stream) = crate::transport::connect(&target.address).await {
+                            let (core_read, core_write) = tokio::io::split(stream);
+                            return copy_lines(core_read, core_write).await;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                    }
+                    bail!(
+                        "the core exited before accepting connections at {} ({status})",
+                        target.address
+                    );
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    bail!(
+                        "started the core, but it did not accept connections at {} within 10 s",
+                        target.address
+                    );
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+        Err(_) => bail!("no core is running on this machine (at {})", target.address),
+    };
     let (core_read, core_write) = tokio::io::split(stream);
     copy_lines(core_read, core_write).await
+}
+
+fn spawn_detached_serve(exe: &Path, target: &Target) -> std::io::Result<std::process::Child> {
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new(exe);
+    cmd.arg("serve")
+        .arg("--socket")
+        .arg(&target.address)
+        .arg("--data-dir")
+        .arg(&target.data_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Start a new session so closing the SSH channel (SIGHUP) never stops the core,
+        // and no stdio pipe stays open to keep ssh waiting.
+        // SAFETY: `setsid(2)` is async-signal-safe (POSIX) and makes no allocations.
+        #[allow(unsafe_code)]
+        unsafe {
+            cmd.pre_exec(|| {
+                rustix::process::setsid().map_err(std::io::Error::from)?;
+                Ok(())
+            });
+        }
+        cmd.spawn()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        let base = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
+        match cmd.creation_flags(base | CREATE_BREAKAWAY_FROM_JOB).spawn() {
+            Ok(c) => Ok(c),
+            Err(_) => cmd.creation_flags(base).spawn(),
+        }
+    }
 }
 
 /// Copies lines between stdin/stdout and a core connection until either side ends.
