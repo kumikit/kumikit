@@ -218,8 +218,8 @@ Decided in [ADR 0035](../decisions/0035-usage-statistics-and-plan-limits.md).
   login shell has. The supervisor reads them in the background once the core is ready
   (when an enabled plugin may start programs), or else the first time it needs them, by
   running `$SHELL` (else `/bin/sh`) as `-l -i -c` with a command that prints the
-  environment between two markers, with no terminal, in its own process group and within
-  10 s; it caches the answer until the setting changes. If the shell fails, times out or
+  environment between two markers, in its own session (`setsid`, no controlling terminal)
+  and within 10 s; it caches the answer until the setting changes. If the shell fails, times out or
   prints no `PATH`, the core's own is used and a warning is logged. A program found on the
   core's own `PATH` never waits for the shell: until it has answered, such a program starts
   with the core's `PATH`. Once it has, children get the search `PATH` as their `PATH`. The core setting `loginShellPath` (default on) turns this

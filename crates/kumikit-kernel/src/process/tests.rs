@@ -470,3 +470,49 @@ async fn a_program_on_the_core_path_does_not_wait_for_the_login_shell() {
         "{out}"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_login_shell_starts_its_own_session_without_a_controlling_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let ready = dir.path().join("ready.fifo");
+    let done = dir.path().join("done.fifo");
+    for fifo in [&ready, &done] {
+        let status = std::process::Command::new("mkfifo")
+            .arg(fifo)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    let shell = fake_shell(
+        dir.path(),
+        &format!(
+            "echo $$ > '{}'\nread _ < '{}'\necho __KUMIKIT_ENV_BEGIN__\necho PATH={}\necho __KUMIKIT_ENV_END__",
+            ready.display(),
+            done.display(),
+            agent_dir().display()
+        ),
+    );
+    let f = fixture_without_agent(Some(&shell), Duration::from_secs(10));
+    let ready_r = ready.clone();
+    let done_w = done.clone();
+    let check = tokio::task::spawn_blocking(move || {
+        let pid_str = std::fs::read_to_string(&ready_r).unwrap();
+        let raw: i32 = pid_str.trim().parse().unwrap();
+        let pid = rustix::process::Pid::from_raw(raw).unwrap();
+        let sid = rustix::process::getsid(Some(pid)).unwrap();
+        // Release the shell before asserting so it exits cleanly even on failure.
+        let _ = std::fs::write(&done_w, "\n");
+        (pid, sid)
+    });
+    let search = f.supervisor.search_path().await;
+    let (pid, sid) = check.await.unwrap();
+    assert_eq!(
+        sid, pid,
+        "login shell must lead its own session (setsid) so an interactive shell never stops on SIGTTIN/SIGTTOU"
+    );
+    assert!(
+        std::env::split_paths(&search).any(|p| p == agent_dir()),
+        "{search:?}"
+    );
+}

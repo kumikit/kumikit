@@ -108,10 +108,19 @@ async fn read_login_path(env: &[(OsString, OsString)], timeout: Duration) -> Opt
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        // No terminal, and its own process group, so an interactive shell does not try
-        // to take over the core's terminal.
-        .process_group(0)
         .kill_on_drop(true);
+    // Start a new session so the child has no controlling terminal and leads its own
+    // process group. With only `.process_group(0)`, an interactive shell (`bash -l -i`)
+    // inherits the core's controlling terminal in a background process group and stops on
+    // SIGTTIN/SIGTTOU when initializing job control, hanging until the timeout.
+    // SAFETY: `setsid(2)` is async-signal-safe (POSIX) and makes no allocations.
+    #[allow(unsafe_code)]
+    unsafe {
+        cmd.pre_exec(|| {
+            rustix::process::setsid().map_err(std::io::Error::from)?;
+            Ok(())
+        });
+    }
     let child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -119,6 +128,10 @@ async fn read_login_path(env: &[(OsString, OsString)], timeout: Duration) -> Opt
             return None;
         }
     };
+    let pgid = child
+        .id()
+        .and_then(|id| i32::try_from(id).ok())
+        .and_then(rustix::process::Pid::from_raw);
     let out = match tokio::time::timeout(timeout, child.wait_with_output()).await {
         Ok(Ok(out)) => out,
         Ok(Err(e)) => {
@@ -126,6 +139,9 @@ async fn read_login_path(env: &[(OsString, OsString)], timeout: Duration) -> Opt
             return None;
         }
         Err(_) => {
+            if let Some(pgid) = pgid {
+                let _ = rustix::process::kill_process_group(pgid, rustix::process::Signal::KILL);
+            }
             tracing::warn!(shell = %shell.display(), "the login shell took too long; using the core's PATH");
             return None;
         }
