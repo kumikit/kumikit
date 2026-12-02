@@ -228,7 +228,13 @@ impl Supervisor {
         scrollback_limit: usize,
     ) -> Result<PtySessionInfo, ProcessError> {
         check_size(req.cols, req.rows)?;
-        let checked = self.check_pty(ctx, &req).inspect_err(|e| {
+        let program = if req.program == "$SHELL" {
+            "sh"
+        } else {
+            req.program.as_str()
+        };
+        let path = self.path_for(ctx.plugin, program).await;
+        let checked = self.check_pty(ctx, &req, &path).inspect_err(|e| {
             if let ProcessError::PermissionDenied(reason) = e {
                 tracing::warn!(plugin = ctx.plugin, op = "pty.open", %reason, "permission denied");
             }
@@ -389,6 +395,7 @@ impl Supervisor {
         &self,
         ctx: &PtyContext<'_>,
         req: &PtyOpenRequest,
+        path: &OsString,
     ) -> Result<CheckedPty, ProcessError> {
         let program = req.program.as_str();
         let is_shell_alias = program == "$SHELL";
@@ -464,11 +471,13 @@ impl Supervisor {
             set_env(&mut env, k, v.into());
         }
 
-        let path = self.core_env("PATH").cloned().unwrap_or_default();
+        if !path.is_empty() {
+            set_env(&mut env, "PATH", path.clone());
+        }
         let resolved = if is_shell_alias {
-            self.resolve_login_shell(&path, &cwd)?
+            self.resolve_login_shell(path, &cwd)?
         } else {
-            which::which_in(program, Some(&path), &cwd)
+            which::which_in(program, Some(path), &cwd)
                 .map_err(|_| ProcessError::NotFound(format!("`{program}` was not found on PATH")))?
         };
         Ok(CheckedPty { resolved, cwd, env })

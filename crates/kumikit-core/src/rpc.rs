@@ -653,6 +653,27 @@ impl Conn {
                 let config = k.set_core_config_params(p).await.map_err(kernel_err)?;
                 reply::<m::CoreConfigSet>(config)
             }
+            m::PluginPrograms::NAME => {
+                let p = parse::<m::PluginPrograms>(params)?;
+                reply::<m::PluginPrograms>(self.plugin_programs(&p.plugin).await?)
+            }
+            m::PluginProgramsSet::NAME => {
+                let p = parse::<m::PluginProgramsSet>(params)?;
+                let current = self.plugin_programs(&p.plugin).await?;
+                if !current.programs.iter().any(|x| x.name == p.program) {
+                    return Err(RpcError::new(
+                        ErrorCode::InvalidParams,
+                        format!(
+                            "`{}` is not in the permissions.spawn of {}",
+                            p.program, p.plugin
+                        ),
+                    ));
+                }
+                k.set_program_path(&p.plugin, &p.program, p.path.as_deref())
+                    .await
+                    .map_err(kernel_err)?;
+                reply::<m::PluginProgramsSet>(self.plugin_programs(&p.plugin).await?)
+            }
             m::CoreWorktreesList::NAME => {
                 parse::<m::CoreWorktreesList>(params)?;
                 let list = k.list_managed_worktrees().await.map_err(kernel_err)?;
@@ -1549,6 +1570,50 @@ impl Conn {
 }
 
 impl Conn {
+    /// A plugin's programs (`permissions.spawn`, granted, else requested), each with the
+    /// user's path for it and where it is found now (ADR 0043).
+    async fn plugin_programs(&self, plugin: &str) -> Result<m::PluginProgramsResult, RpcError> {
+        let info = crate::plugins::list(&self.host)
+            .await
+            .into_iter()
+            .find(|p| p.id == plugin)
+            .ok_or_else(|| {
+                RpcError::new(
+                    ErrorCode::NotFound,
+                    format!("plugin `{plugin}` is not installed"),
+                )
+            })?;
+        let names = info
+            .granted
+            .as_ref()
+            .unwrap_or(&info.requested)
+            .spawn
+            .clone();
+        let paths = self
+            .kernel
+            .program_paths(plugin)
+            .await
+            .map_err(kernel_err)?;
+        let sup = self.kernel.supervisor();
+        let mut programs = Vec::with_capacity(names.len());
+        for name in names {
+            let (resolved, error) = match sup.locate(plugin, &name).await {
+                Ok(p) => (Some(p.display().to_string()), None),
+                Err(e) => (None, Some(e.to_string())),
+            };
+            programs.push(m::ProgramInfo {
+                path: paths.get(&name).cloned(),
+                name,
+                resolved,
+                error,
+            });
+        }
+        Ok(m::PluginProgramsResult {
+            programs,
+            search_path: sup.search_path().await.to_string_lossy().into_owned(),
+        })
+    }
+
     /// Refuses port proxies over paired remote connections (TLS/relay) unless the user
     /// turned on **Allow port forwarding over remote access** for this core (ADR 0042).
     async fn require_ports_access(&self) -> Result<(), RpcError> {

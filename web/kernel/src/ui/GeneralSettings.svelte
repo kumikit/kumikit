@@ -78,6 +78,9 @@
   let savingRemoteTerminals = $state(false);
   let remoteTerminalsError = $state<string | null>(null);
   let allowRemotePorts = $state(false);
+  /** Absent on cores before protocol 0.18. */
+  let loginShellPath = $state<boolean | undefined>();
+  let savingLoginShell = $state(false);
   let savingRemotePorts = $state(false);
   let loadingHome = $state(false);
   let savingHome = $state(false);
@@ -100,6 +103,7 @@
         homeInput = res.homeDir;
         allowRemoteTerminals = res.allowRemoteTerminals === true;
         allowRemotePorts = res.allowRemotePorts === true;
+        loginShellPath = res.loginShellPath;
       },
       (e) => {
         if (!alive) return;
@@ -164,6 +168,19 @@
       homeError = e instanceof Error ? e.message : String(e);
     } finally {
       savingHome = false;
+    }
+  }
+
+  async function toggleLoginShell(next: boolean) {
+    savingLoginShell = true;
+    homeError = null;
+    try {
+      const res = await conn.call('core.config.set', { loginShellPath: next });
+      loginShellPath = res.loginShellPath;
+    } catch (e) {
+      homeError = e instanceof Error ? e.message : String(e);
+    } finally {
+      savingLoginShell = false;
     }
   }
 
@@ -290,6 +307,27 @@
       <p class="err" role="alert">{homeError}</p>
     {/if}
   </section>
+
+  {#if loginShellPath !== undefined}
+    <section class="section" aria-labelledby="kk-programs-heading">
+      <h3 id="kk-programs-heading">Programs</h3>
+      <p class="hint">How <strong>{conn.label}</strong> finds agents and other programs plugins start.</p>
+      <div class="options">
+        <label class="option" class:selected={loginShellPath}>
+          <input
+            type="checkbox"
+            checked={loginShellPath}
+            disabled={!conn.ready || loadingHome || savingLoginShell}
+            onchange={(e) => void toggleLoginShell(e.currentTarget.checked)}
+          />
+          <div class="opt-body">
+            <span class="opt-title">Find programs through the login shell</span>
+            <span class="opt-desc">Also search the PATH your login shell sets up (for example <code>~/.local/bin</code>, mise or nvm), as in a terminal. Linux and macOS cores only. Set a path for a single program in Settings → Agents.</span>
+          </div>
+        </label>
+      </div>
+    </section>
+  {/if}
 
   <section class="section" aria-labelledby="kk-remote-access-heading">
     <h3 id="kk-remote-access-heading">Remote access</h3>

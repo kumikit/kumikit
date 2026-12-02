@@ -22,6 +22,7 @@ mod host_v3;
 mod http;
 mod permission_wording;
 mod plugins;
+mod programs;
 mod proxy;
 mod pty;
 mod queue;

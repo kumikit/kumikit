@@ -192,6 +192,7 @@ impl Kernel {
             }),
         };
         kernel.recover().await?;
+        kernel.apply_program_settings().await?;
         if let Err(e) = kernel.inner.secrets.preload().await {
             tracing::warn!(error = %e, "cannot read the secret store");
         }
@@ -298,14 +299,15 @@ impl Kernel {
     /// terminal policy).
     pub async fn core_config(&self) -> KernelResult<CoreConfigResult> {
         let default_home = self.inner.default_home_dir.to_string_lossy().into_owned();
-        let (saved_home, saved_pty, saved_ports) = self
+        let (saved_home, saved_pty, saved_ports, saved_login) = self
             .inner
             .store
             .read(|c| {
                 let h = repo::core_setting_get(c, "home_dir")?;
                 let p = repo::core_setting_get(c, "allow_remote_terminals")?;
                 let f = repo::core_setting_get(c, "allow_remote_ports")?;
-                Ok::<_, KernelError>((h, p, f))
+                let l = repo::core_setting_get(c, LOGIN_SHELL_PATH)?;
+                Ok::<_, KernelError>((h, p, f, l))
             })
             .await?;
         let home_dir = saved_home.unwrap_or_else(|| default_home.clone());
@@ -314,6 +316,7 @@ impl Kernel {
             default_home_dir: default_home,
             allow_remote_terminals: saved_pty.as_deref() == Some("true"),
             allow_remote_ports: saved_ports.as_deref() == Some("true"),
+            login_shell_path: Some(saved_login.as_deref() != Some("false")),
         })
     }
 
@@ -326,6 +329,80 @@ impl Kernel {
             .read(|c| repo::core_setting_get(c, "allow_remote_terminals"))
             .await?;
         Ok(saved.as_deref() == Some("true"))
+    }
+
+    /// Applies the saved program settings to the supervisor (ADR 0043).
+    async fn apply_program_settings(&self) -> KernelResult<()> {
+        let (login, paths) = self
+            .inner
+            .store
+            .read(|c| {
+                let l = repo::core_setting_get(c, LOGIN_SHELL_PATH)?;
+                let p = repo::core_setting_get(c, PROGRAM_PATHS)?;
+                Ok::<_, KernelError>((l, p))
+            })
+            .await?;
+        if login.as_deref() == Some("false") {
+            self.inner.supervisor.set_login_shell(false);
+        }
+        self.inner
+            .supervisor
+            .set_program_paths(flatten_program_paths(&parse_program_paths(
+                paths.as_deref(),
+            )));
+        Ok(())
+    }
+
+    /// The program paths the user set for `plugin`'s programs (ADR 0043).
+    pub async fn program_paths(&self, plugin: &str) -> KernelResult<BTreeMap<String, String>> {
+        let all = self.read_program_paths().await?;
+        Ok(all.get(plugin).cloned().unwrap_or_default())
+    }
+
+    async fn read_program_paths(&self) -> KernelResult<ProgramPaths> {
+        let saved = self
+            .inner
+            .store
+            .read(|c| repo::core_setting_get(c, PROGRAM_PATHS))
+            .await?;
+        Ok(parse_program_paths(saved.as_deref()))
+    }
+
+    /// Sets (or with `None` clears) the user's path for `program` of `plugin`. The caller
+    /// checks that the plugin may start `program`; this checks the path.
+    pub async fn set_program_path(
+        &self,
+        plugin: &str,
+        program: &str,
+        path: Option<&str>,
+    ) -> KernelResult<()> {
+        let path = path.map(str::trim).filter(|p| !p.is_empty());
+        if let Some(p) = path {
+            let file = expand_tilde(p);
+            crate::process::check_program_path(program, Path::new(&file))
+                .map_err(KernelError::InvalidParams)?;
+        }
+        let mut all = self.read_program_paths().await?;
+        let entry = all.entry(plugin.to_owned()).or_default();
+        match path {
+            Some(p) => {
+                entry.insert(program.to_owned(), expand_tilde(p));
+            }
+            None => {
+                entry.remove(program);
+            }
+        }
+        all.retain(|_, m| !m.is_empty());
+        let text = serde_json::to_string(&all)
+            .map_err(|e| KernelError::Io(format!("program paths: {e}")))?;
+        self.inner
+            .store
+            .write(move |c| repo::core_setting_set(c, PROGRAM_PATHS, &text))
+            .await?;
+        self.inner
+            .supervisor
+            .set_program_paths(flatten_program_paths(&all));
+        Ok(())
     }
 
     /// Whether paired remote connections (TLS/relay) may forward the core's loopback ports
@@ -359,7 +436,9 @@ impl Kernel {
         params: kumikit_protocol::methods::CoreConfigSetParams,
     ) -> KernelResult<CoreConfigResult> {
         let touch_home = params.home_dir.is_some()
-            || (params.allow_remote_terminals.is_none() && params.allow_remote_ports.is_none());
+            || (params.allow_remote_terminals.is_none()
+                && params.allow_remote_ports.is_none()
+                && params.login_shell_path.is_none());
         if touch_home {
             let cleaned = params
                 .home_dir
@@ -399,6 +478,14 @@ impl Kernel {
                 .store
                 .write(move |c| repo::core_setting_set(c, "allow_remote_terminals", val))
                 .await?;
+        }
+        if let Some(on) = params.login_shell_path {
+            let val = if on { "true" } else { "false" };
+            self.inner
+                .store
+                .write(move |c| repo::core_setting_set(c, LOGIN_SHELL_PATH, val))
+                .await?;
+            self.inner.supervisor.set_login_shell(on);
         }
         if let Some(allow) = params.allow_remote_ports {
             let val = if allow { "true" } else { "false" };
@@ -1372,3 +1459,25 @@ fn is_ignored(rel: &str, name: &str, is_dir: bool, patterns: &[String]) -> bool 
 
 #[cfg(test)]
 mod tests;
+
+/// Core setting: whether programs are also searched for on the login shell's `PATH`.
+const LOGIN_SHELL_PATH: &str = "login_shell_path";
+/// Core setting: the user's program paths, `{ plugin: { program: path } }` as JSON.
+const PROGRAM_PATHS: &str = "program_paths";
+
+type ProgramPaths = BTreeMap<String, BTreeMap<String, String>>;
+
+fn parse_program_paths(saved: Option<&str>) -> ProgramPaths {
+    saved
+        .and_then(|t| serde_json::from_str(t).ok())
+        .unwrap_or_default()
+}
+
+fn flatten_program_paths(all: &ProgramPaths) -> HashMap<(String, String), PathBuf> {
+    all.iter()
+        .flat_map(|(plugin, m)| {
+            m.iter()
+                .map(move |(prog, path)| ((plugin.clone(), prog.clone()), PathBuf::from(path)))
+        })
+        .collect()
+}

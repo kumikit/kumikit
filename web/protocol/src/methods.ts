@@ -25,6 +25,9 @@ import type { PluginEnableParams } from "./PluginEnableParams";
 import type { PluginInstallParams } from "./PluginInstallParams";
 import type { PluginListResult } from "./PluginListResult";
 import type { PluginLockResult } from "./PluginLockResult";
+import type { PluginProgramsParams } from "./PluginProgramsParams";
+import type { PluginProgramsResult } from "./PluginProgramsResult";
+import type { PluginProgramsSetParams } from "./PluginProgramsSetParams";
 import type { PluginRef } from "./PluginRef";
 import type { PluginResult } from "./PluginResult";
 import type { PluginSetWorkspacesParams } from "./PluginSetWorkspacesParams";
@@ -102,7 +105,7 @@ import type { WorktreeDeleteParams } from "./WorktreeDeleteParams";
 import type { WorktreeListResult } from "./WorktreeListResult";
 
 /** Protocol version spoken by this package, `MAJOR.MINOR`. */
-export const PROTOCOL_VERSION = "0.17";
+export const PROTOCOL_VERSION = "0.18";
 
 /** Every request method with its params and result types. */
 export type Methods = {
@@ -188,6 +191,8 @@ export type Methods = {
   "proxy.open": { params: ProxyOpenParams; result: ProxyOpenResult };
   "proxy.close": { params: ProxyCloseParams; result: Empty };
   "proxy.attach": { params: ProxyAttachParams; result: Empty };
+  "plugin.programs": { params: PluginProgramsParams; result: PluginProgramsResult };
+  "plugin.programs.set": { params: PluginProgramsSetParams; result: PluginProgramsResult };
 };
 
 /** Every notification the core sends, with its params type. */

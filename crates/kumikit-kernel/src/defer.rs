@@ -872,6 +872,7 @@ impl Kernel {
         let no_secret = |_: &str| None;
         let ctx = SpawnContext {
             plugin: &plugin_label,
+            grants_from: &plugin_label,
             owner: &owner,
             grants: &grants,
             workspaces: &workspaces,

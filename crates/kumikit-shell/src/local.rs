@@ -139,11 +139,14 @@ pub async fn connect_or_start(core: &LocalCore) -> Result<(Stream, Found), Local
         })
 }
 
-/// Returns `true` if `running` is a strictly older semver version than `bundled`.
+/// Returns `true` if `running` is a strictly older version than `bundled` (milestone
+/// numbers compare as numbers, see `compare_versions`).
 fn is_older_version(running: &str, bundled: &str) -> bool {
     let parse = |s: &str| semver::Version::parse(s.trim().trim_start_matches('v')).ok();
     match (parse(running), parse(bundled)) {
-        (Some(r), Some(b)) => r < b,
+        (Some(r), Some(b)) => {
+            kumikit_registry::release::compare_versions(&r, &b) == std::cmp::Ordering::Less
+        }
         _ => false,
     }
 }
@@ -394,6 +397,9 @@ mod tests {
         assert!(is_older_version("v0.1.0-m8", "0.1.0-m8.1"));
         assert!(!is_older_version("0.1.0-m8.1", "0.1.0-m8.1"));
         assert!(!is_older_version("0.1.0-m9", "0.1.0-m8.1"));
+        // An m9 core is older than an m10 desktop app (milestones compare as numbers).
+        assert!(is_older_version("0.1.0-m9.3", "0.1.0-m10.1"));
+        assert!(!is_older_version("0.1.0-m10.1", "0.1.0-m9.3"));
         assert!(!is_older_version("not-a-version", "0.1.0-m8.1"));
     }
 }

@@ -34,10 +34,12 @@ mod windows;
 use windows::Tree;
 
 pub mod pty;
+mod search_path;
 pub use pty::{
     PTY_MAX_COLS, PTY_MAX_ROWS, PTY_MAX_WRITE, PTY_SCROLLBACK_DEFAULT, PtyContext, PtyOpenRequest,
     PtySession, PtySessionInfo, PtyStreamEvent,
 };
+pub use search_path::{LOGIN_SHELL_TIMEOUT, check_program_path};
 
 #[cfg(test)]
 mod tests;
@@ -134,6 +136,9 @@ pub struct SpawnRequest {
 pub struct SpawnContext<'a> {
     /// The plugin, for logs.
     pub plugin: &'a str,
+    /// The plugin whose grants apply (differs from `plugin` for a delegated session); the
+    /// user's program paths are kept per this plugin.
+    pub grants_from: &'a str,
     /// Whose process this is.
     pub owner: &'a OwnerId,
     /// The grants that apply (for a delegated session, the contributing plugin's).
@@ -183,6 +188,11 @@ pub struct SupervisorConfig {
     pub env: Vec<(OsString, OsString)>,
     /// Time between asking a tree to stop (SIGTERM) and killing it.
     pub kill_grace: Duration,
+    /// Whether to add the login shell's `PATH` (Linux and macOS; ADR 0043). The core
+    /// setting changes it at run time.
+    pub login_shell: bool,
+    /// How long the login shell may take.
+    pub login_shell_timeout: Duration,
 }
 
 impl SupervisorConfig {
@@ -191,6 +201,8 @@ impl SupervisorConfig {
         SupervisorConfig {
             env: std::env::vars_os().collect(),
             kill_grace: Duration::from_secs(2),
+            login_shell: true,
+            login_shell_timeout: LOGIN_SHELL_TIMEOUT,
         }
     }
 }
@@ -206,6 +218,7 @@ struct SupervisorInner {
     config: SupervisorConfig,
     table: Mutex<HashMap<OwnerId, Vec<Entry>>>,
     ptys: Mutex<HashMap<String, Arc<PtySession>>>,
+    search: search_path::SearchPath,
 }
 
 #[derive(Debug)]
@@ -222,13 +235,89 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 impl Supervisor {
     /// A supervisor with these settings.
     pub fn new(config: SupervisorConfig) -> Self {
+        let search = search_path::SearchPath::new(config.login_shell_timeout);
+        search.set_enabled(config.login_shell);
         Supervisor {
             inner: Arc::new(SupervisorInner {
                 config,
                 table: Mutex::new(HashMap::new()),
                 ptys: Mutex::new(HashMap::new()),
+                search,
             }),
         }
+    }
+
+    /// Turns adding the login shell's `PATH` on or off (the core setting; ADR 0043).
+    pub fn set_login_shell(&self, on: bool) {
+        self.inner.search.set_enabled(on);
+    }
+
+    /// Replaces the user's program paths: (granting plugin, program) -> file.
+    pub fn set_program_paths(&self, paths: HashMap<(String, String), PathBuf>) {
+        self.inner.search.set_programs(paths);
+    }
+
+    /// The `PATH` programs are found on and started with: the core's own, then the
+    /// directories only the login shell has (asked once, the first time).
+    pub async fn search_path(&self) -> OsString {
+        let own = self.core_env("PATH").cloned().unwrap_or_default();
+        match self.inner.search.login_path(&self.inner.config.env).await {
+            Some(login) => merge_paths(&own, &login),
+            None => own,
+        }
+    }
+
+    /// Asks the login shell for its `PATH` in the background, so the first program
+    /// started later does not wait for it. The core calls it once it is ready, when an
+    /// enabled plugin may start programs.
+    pub fn prefetch_search_path(&self) {
+        let me = self.clone();
+        tokio::spawn(async move {
+            let _ = me.search_path().await;
+        });
+    }
+
+    /// The `PATH` to start `program` with: the search `PATH` once the login shell has
+    /// answered; before that, the core's own if `program` is found there (so a program the
+    /// core already finds never waits for the shell), else the search `PATH`.
+    async fn path_for(&self, plugin: &str, program: &str) -> OsString {
+        let own = self.core_env("PATH").cloned().unwrap_or_default();
+        match self.inner.search.login_path_now() {
+            Some(Some(login)) => merge_paths(&own, &login),
+            Some(None) => own,
+            None if self.inner.search.program(plugin, program).is_some()
+                || which::which_in(program, Some(&own), Path::new(".")).is_ok() =>
+            {
+                own
+            }
+            None => self.search_path().await,
+        }
+    }
+
+    /// Where `program` of `plugin` (the plugin whose grants apply) would be started from:
+    /// the user's path for it, or a search of [`Self::search_path`].
+    pub async fn locate(&self, plugin: &str, program: &str) -> Result<PathBuf, ProcessError> {
+        let path = self.search_path().await;
+        self.locate_in(plugin, program, &path, Path::new("."))
+    }
+
+    fn locate_in(
+        &self,
+        plugin: &str,
+        program: &str,
+        path: &OsString,
+        cwd: &Path,
+    ) -> Result<PathBuf, ProcessError> {
+        if let Some(file) = self.inner.search.program(plugin, program) {
+            check_program_path(program, &file).map_err(|why| {
+                ProcessError::NotFound(format!(
+                    "the path set for `{program}` cannot be used: {why}"
+                ))
+            })?;
+            return Ok(file);
+        }
+        which::which_in(program, Some(path), cwd)
+            .map_err(|_| ProcessError::NotFound(format!("`{program}` was not found on PATH")))
     }
 
     fn core_env(&self, name: &str) -> Option<&OsString> {
@@ -247,7 +336,8 @@ impl Supervisor {
         ctx: &SpawnContext<'_>,
         req: SpawnRequest,
     ) -> Result<Child, ProcessError> {
-        let checked = self.check(ctx, &req).inspect_err(|e| {
+        let path = self.path_for(ctx.grants_from, &req.program).await;
+        let checked = self.check(ctx, &req, &path).inspect_err(|e| {
             if let ProcessError::PermissionDenied(reason) = e {
                 tracing::warn!(plugin = ctx.plugin, op = "process.spawn", %reason, "permission denied");
             }
@@ -310,7 +400,12 @@ impl Supervisor {
         Ok(Child { inner })
     }
 
-    fn check(&self, ctx: &SpawnContext<'_>, req: &SpawnRequest) -> Result<Checked, ProcessError> {
+    fn check(
+        &self,
+        ctx: &SpawnContext<'_>,
+        req: &SpawnRequest,
+        path: &OsString,
+    ) -> Result<Checked, ProcessError> {
         let program = req.program.as_str();
         if !is_bare_name(program) {
             return Err(ProcessError::PermissionDenied(format!(
@@ -385,9 +480,11 @@ impl Supervisor {
             set_env(&mut env, k, value.into());
         }
 
-        let path = self.core_env("PATH").cloned().unwrap_or_default();
-        let resolved = which::which_in(program, Some(path), &cwd)
-            .map_err(|_| ProcessError::NotFound(format!("`{program}` was not found on PATH")))?;
+        // Children get the PATH they were found on, so what they start is found too.
+        if !path.is_empty() {
+            set_env(&mut env, "PATH", path.clone());
+        }
+        let resolved = self.locate_in(ctx.grants_from, program, path, &cwd)?;
         Ok(Checked { resolved, cwd, env })
     }
 
@@ -495,6 +592,17 @@ fn env_allowed(name: &str) -> bool {
             && ENV_ALLOWLIST_WINDOWS
                 .iter()
                 .any(|p| pattern_matches(p, name)))
+}
+
+/// `first`, then the entries of `more` that `first` does not have.
+fn merge_paths(first: &OsString, more: &OsString) -> OsString {
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(first).collect();
+    for d in std::env::split_paths(more) {
+        if !d.as_os_str().is_empty() && !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    std::env::join_paths(dirs).unwrap_or_else(|_| first.clone())
 }
 
 fn set_env(env: &mut Vec<(OsString, OsString)>, name: &str, value: OsString) {

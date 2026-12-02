@@ -20,4 +20,9 @@ allowRemoteTerminals?: boolean,
  * Whether paired remote connections (TLS/relay) may forward the core's loopback ports
  * with `proxy.open` (since 0.17; default false).
  */
-allowRemotePorts?: boolean, };
+allowRemotePorts?: boolean, 
+/**
+ * Whether programs are also searched for on the `PATH` of the user's login shell
+ * (Linux and macOS; since 0.18, default true). Absent from older cores.
+ */
+loginShellPath?: boolean, };

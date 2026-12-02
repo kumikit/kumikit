@@ -48,6 +48,8 @@ fn fixture(extra_env: &[(&str, &str)]) -> Fixture {
         supervisor: Supervisor::new(SupervisorConfig {
             env,
             kill_grace: Duration::from_secs(2),
+            login_shell: false,
+            login_shell_timeout: Duration::from_secs(10),
         }),
         workspace: tempfile::tempdir().unwrap(),
         grants,
@@ -64,6 +66,7 @@ impl Fixture {
         let roots = [self.workspace.path().to_path_buf()];
         let ctx = SpawnContext {
             plugin: "test.plugin",
+            grants_from: "test.plugin",
             owner: &self.owner,
             grants: &self.grants,
             workspaces: &roots,
@@ -145,6 +148,7 @@ async fn no_workspace_means_no_spawn() {
     let f = fixture(&[]);
     let ctx = SpawnContext {
         plugin: "test.plugin",
+        grants_from: "test.plugin",
         owner: &f.owner,
         grants: &f.grants,
         workspaces: &[],
@@ -330,4 +334,185 @@ fn env_patterns() {
     assert!(!env_allowed("LC"));
     assert!(is_bare_name("claude"));
     assert!(!is_bare_name("bin/claude"));
+}
+
+/// A fixture whose own `PATH` lacks the agent, with `shell` as `$SHELL` (ADR 0043).
+fn fixture_without_agent(shell: Option<&Path>, timeout: Duration) -> Fixture {
+    let mut f = fixture(&[]);
+    // The empty workspace directory serves as a PATH without the agent.
+    let empty = f.workspace.path().as_os_str().to_owned();
+    let mut env: Vec<(OsString, OsString)> = f
+        .supervisor
+        .inner
+        .config
+        .env
+        .iter()
+        .filter(|(k, _)| k != "PATH")
+        .cloned()
+        .collect();
+    env.push(("PATH".into(), empty));
+    if let Some(s) = shell {
+        env.push(("SHELL".into(), s.as_os_str().to_owned()));
+    }
+    f.supervisor = Supervisor::new(SupervisorConfig {
+        env,
+        kill_grace: Duration::from_secs(2),
+        login_shell: shell.is_some(),
+        login_shell_timeout: timeout,
+    });
+    f
+}
+
+#[cfg(unix)]
+fn fake_shell(dir: &Path, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join("fake-login-shell");
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_login_shell_path_finds_programs_the_core_path_lacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let shell = fake_shell(
+        dir.path(),
+        &format!(
+            "echo 'Welcome to a noisy shell'\necho __KUMIKIT_ENV_BEGIN__\necho PATH={}\necho __KUMIKIT_ENV_END__",
+            agent_dir().display()
+        ),
+    );
+    let f = fixture_without_agent(Some(&shell), Duration::from_secs(10));
+    let out = read_all(&f.spawn(req(&["env"])).await.unwrap()).await;
+    let path_line = out.lines().find(|l| l.starts_with("PATH=")).unwrap_or("");
+    // The core's own PATH stays first; the login shell only adds directories.
+    let dirs: Vec<PathBuf> = std::env::split_paths(path_line.trim_start_matches("PATH=")).collect();
+    assert_eq!(dirs.len(), 2, "{path_line}");
+    assert_eq!(dirs[1], agent_dir(), "{path_line}");
+
+    // Off: only the core's PATH, where the agent is not.
+    f.supervisor.set_login_shell(false);
+    assert!(matches!(
+        f.spawn(req(&["env"])).await,
+        Err(ProcessError::NotFound(_))
+    ));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_login_shell_that_hangs_falls_back_to_the_core_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let shell = fake_shell(dir.path(), "while :; do :; done");
+    let f = fixture_without_agent(Some(&shell), Duration::from_millis(300));
+    assert!(matches!(
+        f.spawn(req(&["env"])).await,
+        Err(ProcessError::NotFound(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_program_path_the_user_set_is_used_instead_of_path() {
+    let f = fixture_without_agent(None, Duration::from_secs(1));
+    assert!(matches!(
+        f.spawn(req(&["env"])).await,
+        Err(ProcessError::NotFound(_))
+    ));
+
+    let agent = PathBuf::from(kumikit_test_plugins::FAKE_ACP_AGENT);
+    f.supervisor.set_program_paths(HashMap::from([(
+        ("test.plugin".to_owned(), AGENT.to_owned()),
+        agent.clone(),
+    )]));
+    let child = f.spawn(req(&["hang"])).await.unwrap();
+    assert_eq!(f.supervisor.processes()[0].resolved, agent);
+    child.kill().await;
+    assert_eq!(
+        f.supervisor.locate("test.plugin", AGENT).await.unwrap(),
+        agent
+    );
+    assert!(
+        f.supervisor.locate("other.plugin", AGENT).await.is_err(),
+        "paths are per plugin"
+    );
+
+    // A path whose file is another program is not used.
+    let other = agent.with_file_name(if cfg!(windows) { "other.exe" } else { "other" });
+    f.supervisor.set_program_paths(HashMap::from([(
+        ("test.plugin".to_owned(), AGENT.to_owned()),
+        other,
+    )]));
+    match f.spawn(req(&["hang"])).await {
+        Err(ProcessError::NotFound(why)) => assert!(why.contains("cannot be used"), "{why}"),
+        other => panic!("expected NotFound, got {:?}", other.map(|_| ())),
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_program_on_the_core_path_does_not_wait_for_the_login_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let shell = fake_shell(dir.path(), "while :; do :; done");
+    let mut f = fixture(&[("SHELL", shell.to_str().unwrap())]);
+    f.supervisor = Supervisor::new(SupervisorConfig {
+        env: f.supervisor.inner.config.env.clone(),
+        kill_grace: Duration::from_secs(2),
+        login_shell: true,
+        // Far longer than the guard below: the start must not wait for the shell at all.
+        login_shell_timeout: Duration::from_secs(60),
+    });
+    let started = tokio::time::timeout(Duration::from_secs(20), f.spawn(req(&["env"])))
+        .await
+        .expect("the start waited for the login shell");
+    let out = read_all(&started.unwrap()).await;
+    assert!(
+        out.contains(&format!("PATH={}", agent_dir().display())),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_login_shell_starts_its_own_session_without_a_controlling_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let ready = dir.path().join("ready.fifo");
+    let done = dir.path().join("done.fifo");
+    for fifo in [&ready, &done] {
+        let status = std::process::Command::new("mkfifo")
+            .arg(fifo)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    let shell = fake_shell(
+        dir.path(),
+        &format!(
+            "echo $$ > '{}'\nread _ < '{}'\necho __KUMIKIT_ENV_BEGIN__\necho PATH={}\necho __KUMIKIT_ENV_END__",
+            ready.display(),
+            done.display(),
+            agent_dir().display()
+        ),
+    );
+    let f = fixture_without_agent(Some(&shell), Duration::from_secs(10));
+    let ready_r = ready.clone();
+    let done_w = done.clone();
+    let check = tokio::task::spawn_blocking(move || {
+        let pid_str = std::fs::read_to_string(&ready_r).unwrap();
+        let raw: i32 = pid_str.trim().parse().unwrap();
+        let pid = rustix::process::Pid::from_raw(raw).unwrap();
+        let sid = rustix::process::getsid(Some(pid)).unwrap();
+        // Release the shell before asserting so it exits cleanly even on failure.
+        let _ = std::fs::write(&done_w, "\n");
+        (pid, sid)
+    });
+    let search = f.supervisor.search_path().await;
+    let (pid, sid) = check.await.unwrap();
+    assert_eq!(
+        sid, pid,
+        "login shell must lead its own session (setsid) so an interactive shell never stops on SIGTTIN/SIGTTOU"
+    );
+    assert!(
+        std::env::split_paths(&search).any(|p| p == agent_dir()),
+        "{search:?}"
+    );
 }
