@@ -102,8 +102,10 @@ stdin/stdout to the remote core's local socket.
 1. Key-based, non-interactive SSH works from your local machine (`ssh <destination> true`
    succeeds without asking for a password or passphrase — use `ssh-agent` if your key has a
    passphrase).
-2. `kumikit serve` is running on the remote machine.
-3. `kumikit` is on the remote `PATH` (or you provide the full command path below).
+2. `kumikit` is on the remote `PATH` or at `~/.local/bin/kumikit` (or you let Kumikit
+   install it over SSH when adding the core). By default, SSH profiles run
+   `kumikit bridge --start`, which starts `kumikit serve` detached automatically if no core
+   is running on the remote host.
 
 ### Add an SSH core in the desktop app
 
@@ -113,11 +115,12 @@ stdin/stdout to the remote core's local socket.
    - **Label:** display name (optional; defaults to the destination).
    - **Destination:** SSH target (for example `devbox` from `~/.ssh/config`, or
      `alice@10.0.0.5`).
-   - **Command (optional):** leave blank to run `kumikit bridge` using the default socket, or
-     specify a custom command if the binary is not on `PATH` or uses a non-default socket,
-     for example:
+   - **Command (optional):** leave blank to find `kumikit` on `PATH` or in
+     `~/.local/bin/kumikit` and run `kumikit bridge --start` (auto-starting `kumikit serve`
+     when needed), or specify a custom command if the binary lives elsewhere or uses a
+     non-default socket, for example:
      ```text
-     /usr/local/bin/kumikit bridge --socket /path/to/s.sock
+     /usr/local/bin/kumikit bridge --start --socket /path/to/s.sock
      ```
 4. Click **Add**.
 

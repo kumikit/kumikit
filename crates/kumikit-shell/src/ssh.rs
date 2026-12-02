@@ -12,8 +12,18 @@ use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
 use tokio::process::{Child, Command};
 
-/// The remote command when a profile names none.
-pub const DEFAULT_COMMAND: &str = "kumikit bridge";
+/// The remote command when a profile names none: finds `kumikit` on `PATH` or in
+/// `$HOME/.local/bin/kumikit` and runs `bridge --start` so the remote core starts
+/// automatically when none is running. Wrapped in `sh -c '...'` with no embedded single
+/// quotes or globs so it works under any remote login shell (`bash`, `zsh`, `fish`, etc.).
+pub const DEFAULT_COMMAND: &str = concat!(
+    "sh -c '",
+    "BIN=$(command -v kumikit 2>/dev/null || true); ",
+    "if [ -z \"$BIN\" ] && [ -x \"$HOME/.local/bin/kumikit\" ]; then BIN=\"$HOME/.local/bin/kumikit\"; fi; ",
+    "if [ -z \"$BIN\" ]; then echo \"kumikit: command not found\" >&2; exit 127; fi; ",
+    "exec \"$BIN\" bridge --start",
+    "'"
+);
 
 /// The `ssh` program: `KUMIKIT_SSH`, or `ssh` found on `PATH` when started.
 pub fn program(env: impl Fn(&str) -> Option<String>) -> PathBuf {
@@ -265,7 +275,7 @@ mod tests {
                 "ServerAliveCountMax=3",
                 "--",
                 "devbox",
-                "kumikit bridge"
+                DEFAULT_COMMAND
             ]
         );
         assert!(args("-x", DEFAULT_COMMAND).is_err());

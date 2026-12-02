@@ -249,10 +249,11 @@ A failure in steps 2–5 installs nothing and is reported as untrusted
   remote access on.
 - `kumikit devices list` and `kumikit devices revoke <id>` manage paired devices, through
   the running core or, when none runs, on the data directory.
-- `kumikit bridge` copies JSON-RPC lines between stdin/stdout and the local core; the
-  desktop app runs it over SSH.
+- `kumikit bridge [--start]` copies JSON-RPC lines between stdin/stdout and the local
+  core; the desktop app runs it over SSH. `--start` starts `kumikit serve` detached first
+  when no core is running.
 
-All take `--socket` (and the device commands `--data-dir`).
+All take `--socket` (and `devices` and `bridge` take `--data-dir`).
 
 ## Updates
 

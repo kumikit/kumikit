@@ -153,7 +153,7 @@
         ifIdle: true,
       });
       const text = label.trim() || destination.trim();
-      const effectiveCmd = command.trim() || '$HOME/.local/bin/kumikit bridge';
+      const effectiveCmd = command.trim() || '$HOME/.local/bin/kumikit bridge --start';
       const info = await kernel.platform.profiles.addSsh({
         name: nameFor(text),
         label: text,
@@ -330,7 +330,7 @@
               <input class="kk-input" bind:value={destination} required data-autofocus autocomplete="off" spellcheck="false" />
             </label>
             <label>
-              <span>Remote command <span class="kk-muted">(optional; default <code>kumikit bridge</code>)</span></span>
+              <span>Remote command <span class="kk-muted">(optional; default <code>kumikit bridge --start</code>)</span></span>
               <input class="kk-input" bind:value={command} autocomplete="off" spellcheck="false" />
             </label>
             <label>

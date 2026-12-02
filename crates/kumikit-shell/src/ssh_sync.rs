@@ -22,7 +22,10 @@ use crate::profiles::{Kind, Profiles};
 use crate::ssh;
 
 /// Remote command for a user-installed binary in `$HOME/.local/bin`.
-pub const LOCAL_BIN_BRIDGE_COMMAND: &str = "$HOME/.local/bin/kumikit bridge";
+pub const LOCAL_BIN_BRIDGE_COMMAND: &str = "$HOME/.local/bin/kumikit bridge --start";
+
+/// Previous default command saved by older SSH sync runs before `bridge --start`.
+const LEGACY_LOCAL_BIN_BRIDGE_COMMAND: &str = "$HOME/.local/bin/kumikit bridge";
 
 /// Target of an `ssh_probe` or `ssh_sync` call: either a saved SSH profile name (so the
 /// webview never learns its destination) or a new destination being added.
@@ -123,8 +126,14 @@ const INSTALL_STREAM_SCRIPT: &str = concat!(
     "'"
 );
 
-const START_CORE_SCRIPT: &str =
-    "sh -c 'nohup \"$HOME/.local/bin/kumikit\" serve >/dev/null 2>&1 </dev/null &'";
+/// Removes standalone `--start` tokens so shutdown probes never start a stopped core.
+fn strip_bridge_start(command: &str) -> String {
+    command
+        .split_whitespace()
+        .filter(|tok| *tok != "--start")
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 struct ResolvedTarget {
     profile_name: Option<String>,
@@ -238,11 +247,14 @@ pub async fn sync(
         .map_err(|e| CommandError::new("internal", e.to_string()))?;
 
     // If an older remote binary exists, check if a core is running and shut it down cleanly
-    // (respecting `if_idle` so active remote agents are never interrupted).
+    // (respecting `if_idle` so active remote agents are never interrupted). Strip `--start`
+    // so we never launch an older core just to shut it down.
     if let Some(existing_bin) = probed.remote_binary.as_deref() {
         let bridge_cmd = resolved
             .command
-            .clone()
+            .as_deref()
+            .map(strip_bridge_start)
+            .filter(|c| !c.is_empty())
             .unwrap_or_else(|| format!("{existing_bin} bridge"));
         shutdown_remote_core_if_running(
             ssh_program,
@@ -276,39 +288,32 @@ pub async fn sync(
         }
     }
 
-    // Ensure a core is running on the remote host.
-    let mut started_core = false;
-    if check_remote_bridge(ssh_program, &resolved.destination, LOCAL_BIN_BRIDGE_COMMAND)
-        .await
-        .is_err()
-    {
-        let _ =
-            run_ssh_capture(ssh_program, &resolved.destination, START_CORE_SCRIPT, None).await?;
-        started_core = true;
-        let mut ready = false;
-        for _ in 0..20 {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            if check_remote_bridge(ssh_program, &resolved.destination, LOCAL_BIN_BRIDGE_COMMAND)
-                .await
-                .is_ok()
-            {
-                ready = true;
-                break;
+    // Ensure a core is running on the remote host and answers `core.hello` in a single SSH
+    // round trip via `bridge --start` (avoids tripping `ufw limit 22/tcp` rate limits).
+    let started_core =
+        match check_remote_bridge(ssh_program, &resolved.destination, LOCAL_BIN_BRIDGE_COMMAND)
+            .await
+        {
+            Ok(()) => true,
+            Err(why) => {
+                return Err(CommandError::new(
+                    "unreachable",
+                    format!(
+                        "installed kumikit on the remote host, but starting the core failed: {why}"
+                    ),
+                ));
             }
-        }
-        if !ready {
-            return Err(CommandError::new(
-                "unreachable",
-                "installed kumikit on the remote host, but `kumikit serve` did not become ready in time",
-            ));
-        }
-    }
+        };
 
     // Non-interactive SSH shells often omit `$HOME/.local/bin` from `PATH`. Update default
-    // command on saved profiles so reconnects always find the installed binary.
+    // (or legacy non-`--start`) commands on saved profiles so reconnects always find and
+    // auto-start the installed binary.
     let mut updated_command = None;
     if let Some(name) = resolved.profile_name.as_deref()
-        && resolved.command.is_none()
+        && matches!(
+            resolved.command.as_deref(),
+            None | Some(LEGACY_LOCAL_BIN_BRIDGE_COMMAND)
+        )
     {
         let cmd = LOCAL_BIN_BRIDGE_COMMAND.to_owned();
         let _ = profiles.update_ssh(name, Some(Some(cmd.clone())), None);
@@ -608,6 +613,9 @@ if [ "$1" = "serve" ]; then
   exit 0
 fi
 if [ "$1" = "bridge" ]; then
+  if [ "$2" = "--start" ]; then
+    touch "$HOME/.kumikit-served"
+  fi
   if [ -f "$HOME/.kumikit-served" ]; then
     read -r _line
     echo '{"jsonrpc":"2.0","id":0,"result":{"protocol":"0.18","core":{"version":"0.1.0-m8","name":"remote","os":"linux"},"plugins":[],"capabilities":[]}}'
@@ -662,16 +670,19 @@ fi
         std::fs::write(dir.path().join("release.json.sig"), &sig).unwrap();
 
         // Fake `ssh` executable: skips flags up to `--`, ignores destination, runs remote cmd in
-        // an isolated HOME with clean PATH (so host kumikit isn't found).
+        // an isolated HOME with clean PATH (so host kumikit isn't found) and counts invocations.
         let fake_ssh = dir.path().join("fake-ssh");
+        let ssh_count = dir.path().join("ssh-count");
         let ssh_script = format!(
             "#!/bin/sh\n\
+             echo 1 >> \"{}\"\n\
              while [ \"$#\" -gt 0 ]; do\n\
                if [ \"$1\" = \"--\" ]; then shift; break; fi\n\
                shift\n\
              done\n\
              shift\n\
              HOME=\"{}\" PATH=\"/usr/bin:/bin\" exec sh -c \"$1\"\n",
+            ssh_count.display(),
             remote_home.display()
         );
         std::fs::write(&fake_ssh, ssh_script).unwrap();
@@ -692,6 +703,7 @@ fi
 
         let before = probe(&fake_ssh, &profiles, "0.1.0-m8", &req).await.unwrap();
         assert_eq!(before.status, "missing");
+        let _ = std::fs::remove_file(&ssh_count);
 
         let synced = sync(
             &fake_ssh,
@@ -705,6 +717,11 @@ fi
         .unwrap();
         assert_eq!(synced.installed_version, "0.1.0-m8");
         assert!(synced.started_core);
+        let calls = std::fs::read_to_string(&ssh_count).unwrap().lines().count();
+        assert!(
+            calls <= 3,
+            "fresh sync should use at most 3 SSH connections (probe, install, bridge --start), used {calls}"
+        );
         assert!(remote_home.join(".local/bin/kumikit").is_file());
         assert_eq!(
             std::fs::read(remote_home.join(".local/share/kumikit/core-plugins/example-0.1.0.kkp"))
@@ -719,7 +736,7 @@ fi
 
     #[test]
     fn remote_scripts_are_shell_portable_and_glob_free() {
-        for script in [PROBE_SCRIPT, INSTALL_STREAM_SCRIPT, START_CORE_SCRIPT] {
+        for script in [ssh::DEFAULT_COMMAND, PROBE_SCRIPT, INSTALL_STREAM_SCRIPT] {
             assert!(
                 script.starts_with("sh -c '") && script.ends_with('\''),
                 "remote script must run via POSIX `sh -c '...'`: {script}"
@@ -738,5 +755,9 @@ fi
                 "remote script must satisfy ssh::check_command: {script}"
             );
         }
+        assert_eq!(
+            strip_bridge_start("$HOME/.local/bin/kumikit bridge --start"),
+            "$HOME/.local/bin/kumikit bridge"
+        );
     }
 }

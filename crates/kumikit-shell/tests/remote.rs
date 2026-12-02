@@ -427,6 +427,64 @@ async fn ssh_profiles_reach_the_core_through_the_bridge_command() {
     .await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn ssh_add_auto_starts_a_stopped_core_through_bridge_start() {
+    within(async {
+        let root = scratch();
+        let data = root.path().join("auto-core");
+        std::fs::create_dir_all(&data).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let socket = if cfg!(windows) {
+            format!(r"\\.\pipe\kumikit-ssh-autostart-{}", std::process::id())
+        } else {
+            root.path().join("auto.sock").to_string_lossy().into_owned()
+        };
+        let c = connections(root.path(), Keepalive::default());
+        let command = format!(
+            "{} bridge --start --socket {} --data-dir {}",
+            core_bin().display(),
+            socket,
+            data.display()
+        );
+
+        // No core is running before add_ssh; `bridge --start` launches it detached and connects.
+        let info = c
+            .add_ssh(SshRequest {
+                name: "auto-vm".into(),
+                label: "Auto VM".into(),
+                destination: "devbox".into(),
+                command: Some(command),
+                auto_sync: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(info.kind, "ssh");
+
+        let bridge = Bridge::default();
+        let (s, mut rx) = sink();
+        let id = c.connect(&bridge, "auto-vm", s).await.unwrap();
+        let result = hello(&bridge, &id, &mut rx).await;
+        assert_eq!(result["protocol"], "0.18");
+
+        // Shut down the auto-started core cleanly so no background process lingers.
+        bridge
+            .send(
+                &id,
+                r#"{"jsonrpc":"2.0","id":2,"method":"core.shutdown","params":{"ifIdle":true}}"#
+                    .into(),
+            )
+            .await
+            .unwrap();
+        let _ = rx.recv().await;
+        bridge.close(&id);
+    })
+    .await;
+}
+
 /// Live: the real `ssh` to `KK_SSH_DEST` (default `localhost`), where `kumikit` is on the
 /// `PATH` and a core runs. Manual: `cargo test -p kumikit-shell --test remote -- --ignored`.
 #[tokio::test(flavor = "multi_thread")]

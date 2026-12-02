@@ -55,7 +55,9 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   (`[a-z0-9-]{1,32}`) is its connection id in addresses. Kinds:
   - `tls`: address, pinned fingerprint, device id; the token is in the client secrets.
   - `ssh`: a destination as `ssh` understands it (a `~/.ssh/config` host, `user@host`)
-    and the remote command (default `kumikit bridge`). The shell runs the system `ssh`
+    and the remote command (default: a POSIX `sh -c` wrapper that locates `kumikit` on
+    `PATH` or `$HOME/.local/bin/kumikit` and runs `kumikit bridge --start`, starting the
+    remote core detached when none is running). The shell runs the system `ssh`
     (`KUMIKIT_SSH` overrides it) as `ssh -T -o BatchMode=yes -o ServerAliveInterval=15
     -o ServerAliveCountMax=3 -- <destination> <command>`, with no shell between. A
     destination that starts with `-` or holds whitespace or control characters is refused.
