@@ -66,4 +66,4 @@ Small, local choices do not need one; a clear commit message is enough.
 | [0040](0040-core-capabilities-for-ui-facing-plugins.md) | Core capabilities for UI-facing plugins: topics, files and confirmations | Accepted |
 | [0041](0041-kernel-owned-pty-sessions.md) | Kernel-owned PTY sessions for terminals | Accepted |
 | [0042](0042-native-browser-webview-and-local-port-proxy.md) | Native browser webviews in the shell and a local port proxy in the core | Accepted |
-| [0043](0043-login-shell-path-and-program-paths.md) | Programs found through the login shell, and per-program paths | Proposed |
+| [0043](0043-login-shell-path-and-program-paths.md) | Programs found through the login shell, and per-program paths | Accepted |

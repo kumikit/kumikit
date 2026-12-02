@@ -1,6 +1,6 @@
 # 0043 — Programs found through the login shell, and per-program paths
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
 
 ## Context
