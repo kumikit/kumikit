@@ -16,7 +16,9 @@ use std::time::Duration;
 /// How long the login shell may take to print its environment.
 pub const LOGIN_SHELL_TIMEOUT: Duration = Duration::from_secs(10);
 
+#[cfg(any(unix, test))]
 const BEGIN: &str = "__KUMIKIT_ENV_BEGIN__";
+#[cfg(any(unix, test))]
 const END: &str = "__KUMIKIT_ENV_END__";
 
 /// The cached login shell `PATH` and the user's program paths. Lives in the supervisor.
@@ -163,6 +165,7 @@ async fn read_login_path(_env: &[(OsString, OsString)], _timeout: Duration) -> O
 
 /// The `PATH=` line between the markers of the login shell's output. Text that start-up
 /// files print before or after is ignored.
+#[cfg(any(unix, test))]
 pub(super) fn parse_path(out: &str) -> Option<String> {
     let body = out.split_once(BEGIN)?.1;
     let body = body.split_once(END).map_or(body, |(b, _)| b);
