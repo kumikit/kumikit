@@ -178,13 +178,79 @@ pub fn normalize_version(version: &str) -> &str {
     trimmed.strip_prefix('v').unwrap_or(trimmed)
 }
 
-/// Returns `true` when `candidate` is strictly newer than `current` under semver rules.
+/// Returns `true` when `candidate` is strictly newer than `current` (see
+/// [`compare_versions`]).
 pub fn is_newer(current: &str, candidate: &str) -> Result<bool, ReleaseError> {
     let cur = semver::Version::parse(normalize_version(current))
         .map_err(|e| ReleaseError::Invalid(format!("bad current version `{current}`: {e}")))?;
     let next = semver::Version::parse(normalize_version(candidate))
         .map_err(|e| ReleaseError::Invalid(format!("bad release version `{candidate}`: {e}")))?;
-    Ok(next > cur)
+    Ok(compare_versions(&next, &cur) == std::cmp::Ordering::Greater)
+}
+
+/// Orders release versions like semver, except that numbers inside a pre-release
+/// identifier compare as numbers: `0.1.0-m10.1` is newer than `0.1.0-m9.3`. Plain semver
+/// compares `m10` and `m9` as text and would put `m9` (and `m8`) after `m10`. Build
+/// metadata is ignored.
+pub fn compare_versions(a: &semver::Version, b: &semver::Version) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    (a.major, a.minor, a.patch)
+        .cmp(&(b.major, b.minor, b.patch))
+        .then_with(|| match (a.pre.is_empty(), b.pre.is_empty()) {
+            // A release is newer than any of its pre-releases.
+            (true, true) => Ordering::Equal,
+            (true, false) => Ordering::Greater,
+            (false, true) => Ordering::Less,
+            (false, false) => {
+                let (mut xs, mut ys) = (a.pre.split('.'), b.pre.split('.'));
+                loop {
+                    match (xs.next(), ys.next()) {
+                        (None, None) => return Ordering::Equal,
+                        (None, Some(_)) => return Ordering::Less,
+                        (Some(_), None) => return Ordering::Greater,
+                        (Some(x), Some(y)) => match natural(x, y) {
+                            Ordering::Equal => {}
+                            other => return other,
+                        },
+                    }
+                }
+            }
+        })
+}
+
+/// Compares two pre-release identifiers run by run: digit runs as numbers, other runs as
+/// text, and a digit run before a text run (as semver puts numeric identifiers first).
+fn natural(x: &str, y: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    fn runs(s: &str) -> Vec<(bool, &str)> {
+        let mut out = Vec::new();
+        let mut start = 0;
+        let bytes = s.as_bytes();
+        for i in 1..=bytes.len() {
+            if i == bytes.len() || bytes[i].is_ascii_digit() != bytes[start].is_ascii_digit() {
+                out.push((bytes[start].is_ascii_digit(), &s[start..i]));
+                start = i;
+            }
+        }
+        out
+    }
+    let (rx, ry) = (runs(x), runs(y));
+    for ((dx, sx), (dy, sy)) in rx.iter().zip(&ry) {
+        let o = match (dx, dy) {
+            (true, true) => {
+                // Without leading zeros (semver forbids them), the longer number is larger.
+                let (tx, ty) = (sx.trim_start_matches('0'), sy.trim_start_matches('0'));
+                tx.len().cmp(&ty.len()).then_with(|| tx.cmp(ty))
+            }
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+            (false, false) => sx.cmp(sy),
+        };
+        if o != Ordering::Equal {
+            return o;
+        }
+    }
+    rx.len().cmp(&ry.len())
 }
 
 /// Sibling `.sig` URL for a `release.json` URL (inserted before any `?` or `#`).
@@ -797,6 +863,14 @@ mod tests {
         assert!(is_newer("v0.1.0", "v0.2.0").unwrap());
         assert!(!is_newer("0.1.0-m8", "0.1.0-m8").unwrap());
         assert!(!is_newer("0.1.0-m8", "0.1.0-m7.4").unwrap());
+        // Milestone numbers compare as numbers, not text: m10 comes after m9 and m8.
+        assert!(is_newer("0.1.0-m9.3", "0.1.0-m10.1").unwrap());
+        assert!(is_newer("0.1.0-m8.1", "0.1.0-m10.1").unwrap());
+        assert!(!is_newer("0.1.0-m10.1", "0.1.0-m8.1").unwrap());
+        assert!(is_newer("0.1.0-m10", "0.1.0-m10.1").unwrap());
+        assert!(is_newer("0.1.0-m10.1", "0.1.0-m10.2").unwrap());
+        assert!(is_newer("0.1.0-m99", "0.1.0-m100").unwrap());
+        assert!(is_newer("0.1.0-m10.1", "0.1.0").unwrap());
     }
 
     #[test]

@@ -314,6 +314,11 @@ Kumikit publishes a signed `release.json` manifest (with a sibling `release.json
   pinned Kumikit release public key (overridable via `KUMIKIT_UPDATE_KEY`) before reading any
   asset URL or SHA-256 hash, and verify every downloaded installer or archive against its hash in
   the signed manifest.
+- **Version order.** Versions compare as semver, except that numbers inside a
+  pre-release identifier compare as numbers: `0.1.0-m10.1` is newer than `0.1.0-m9.3` and
+  `0.1.0-m8.1`, and `0.1.0` is newer than any `0.1.0-m…`. Only a strictly newer version is
+  offered or installed. A downloaded update that is not newer than the running app (one left
+  from before an update) is deleted instead of offered.
 - **Desktop app (Settings → About).** Displays the build-stamped current version, checks for
   updates on demand, and downloads/installs verified updates (in-place on Linux AppImage, macOS
   `.app`, and Windows NSIS; downloads the verified package for system-managed `.deb`/`.rpm`

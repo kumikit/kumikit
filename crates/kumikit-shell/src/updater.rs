@@ -7,14 +7,15 @@
 //! in-place on AppImage, macOS `.app`, and Windows NSIS (or hands off the verified package
 //! path on `.deb`/`.rpm` system installs).
 
+use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use kumikit_protocol::{APP_VERSION, PROTOCOL_VERSION};
 use kumikit_registry::release::{
-    ReleaseAsset, ReleaseClient, ReleaseError, ReleaseManifest, current_target, normalize_version,
-    sha256_file_hex,
+    ReleaseAsset, ReleaseClient, ReleaseError, ReleaseManifest, compare_versions, current_target,
+    normalize_version, sha256_file_hex,
 };
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -447,6 +448,15 @@ impl AppUpdater {
     /// returns `code: "busy"` without stopping the core or touching the app.
     pub async fn apply(&self, req: UpdateApplyRequest) -> Result<UpdateApplyResult, CommandError> {
         let version = normalize_version(&req.version).to_owned();
+        if !kumikit_registry::release::is_newer(&self.current_version, &version).unwrap_or(false) {
+            return Err(CommandError::new(
+                "invalid",
+                format!(
+                    "{version} is not newer than this app ({}); only newer releases are installed",
+                    self.current_version
+                ),
+            ));
+        }
         let ver_dir = self.updates_dir.join(&version);
         let record_bytes = tokio::fs::read(ver_dir.join("staged.json"))
             .await
@@ -569,7 +579,11 @@ impl AppUpdater {
         manifest.desktop.get(key)
     }
 
+    /// The newest downloaded update that is newer than this app, if any. Downloads that
+    /// are not newer (left from before an update, or older releases) are deleted, so they
+    /// are never offered or installed over a newer app.
     fn latest_staged_version(&self) -> Option<String> {
+        let current = semver::Version::parse(normalize_version(&self.current_version)).ok();
         let entries = std::fs::read_dir(&self.updates_dir).ok()?;
         let mut best: Option<(semver::Version, String)> = None;
         for entry in entries.flatten() {
@@ -580,8 +594,20 @@ impl AppUpdater {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            if let Ok(ver) = semver::Version::parse(normalize_version(name))
-                && best.as_ref().is_none_or(|(b, _)| ver > *b)
+            let Ok(ver) = semver::Version::parse(normalize_version(name)) else {
+                continue;
+            };
+            if current
+                .as_ref()
+                .is_some_and(|c| compare_versions(&ver, c) != Ordering::Greater)
+            {
+                // Best effort: a file still in use is retried at the next start.
+                let _ = std::fs::remove_dir_all(&path);
+                continue;
+            }
+            if best
+                .as_ref()
+                .is_none_or(|(b, _)| compare_versions(&ver, b) == Ordering::Greater)
             {
                 best = Some((ver, name.to_owned()));
             }
@@ -767,10 +793,14 @@ fn spawn_relaunch_macos(app_bundle: &Path) {
     });
 }
 
+/// Arguments for Tauri's NSIS installer when updating, as Tauri's own updater passes
+/// them: silent, update mode, and restart the app once installed.
+pub const NSIS_UPDATE_ARGS: [&str; 3] = ["/S", "/UPDATE", "/R"];
+
 fn spawn_windows_nsis(setup_exe: &Path) -> std::io::Result<()> {
     let path = setup_exe.to_path_buf();
     std::process::Command::new(&path)
-        .arg("/S")
+        .args(NSIS_UPDATE_ARGS)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -799,6 +829,67 @@ mod tests {
         } else {
             format!("file:///{s}")
         }
+    }
+
+    /// A download left from an older release (here `m8.1`, staged before the app was
+    /// updated to `m10.1` another way) must never be offered or installed: plain semver
+    /// ordered `m8.1` after `m10.1`, so Windows offered and installed the old release.
+    #[tokio::test]
+    async fn older_staged_downloads_are_dropped_and_never_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, _) = SigningKey::generate().unwrap();
+        let client = ReleaseClient::with_config(
+            Fetcher::default(),
+            file_url(&dir.path().join("missing.json")),
+            key.public(),
+        );
+        let updater = AppUpdater::with_client(
+            &dir.path().join("client"),
+            dir.path()
+                .join("no-core.sock")
+                .to_string_lossy()
+                .into_owned(),
+            "0.1.0-m10.1",
+            DetectedInstall::WindowsNsis,
+            client,
+        );
+        let updates = dir.path().join("client/updates");
+        for v in [
+            "0.1.0-m8.1",
+            "0.1.0-m9.3",
+            "0.1.0-m10.1",
+            "0.1.0-m10.2",
+            "0.1.0-m11",
+        ] {
+            std::fs::create_dir_all(updates.join(v)).unwrap();
+            std::fs::write(updates.join(v).join("staged.json"), "{}").unwrap();
+        }
+        assert_eq!(
+            updater.info().staged_version.as_deref(),
+            Some("0.1.0-m11"),
+            "the newest download, with milestone numbers compared as numbers"
+        );
+        for gone in ["0.1.0-m8.1", "0.1.0-m9.3", "0.1.0-m10.1"] {
+            assert!(
+                !updates.join(gone).exists(),
+                "{gone} is not newer and is deleted"
+            );
+        }
+        assert!(updates.join("0.1.0-m10.2").exists());
+
+        let err = updater
+            .apply(UpdateApplyRequest {
+                version: "0.1.0-m8.1".into(),
+                if_idle: true,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "invalid", "{}", err.message);
+    }
+
+    #[test]
+    fn the_windows_installer_restarts_the_app() {
+        assert_eq!(NSIS_UPDATE_ARGS, ["/S", "/UPDATE", "/R"]);
     }
 
     #[tokio::test]

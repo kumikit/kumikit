@@ -85,7 +85,8 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   `app_update_download` (downloads and SHA-256-verifies the platform installer into
   `<client data>/updates/`), and `app_update_apply({ version, ifIdle? })` (stops the local core
   with `core.shutdown { ifIdle }`, replaces/launches the updated app on AppImage, macOS `.app` or
-  Windows NSIS, or stages the verified `.deb`/`.rpm` package for manual install on system-packaged
+  Windows NSIS (the installer runs with `/S /UPDATE /R`, so it restarts the app once
+  installed), or stages the verified `.deb`/`.rpm` package for manual install on system-packaged
   Linux installs). Overridable via `KUMIKIT_UPDATE_URL` and `KUMIKIT_UPDATE_KEY` for tests and
   mirrors.
 - **Client plugin store:** `client_plugins_list`, `client_plugins_install(path)` and
