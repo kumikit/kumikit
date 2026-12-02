@@ -10,6 +10,7 @@
   import type { Kernel } from '../app.svelte';
   import { isAgent, isInterthreadTool, updatesFor } from '../plugins/agents';
   import { describePermissions, shortKey } from '../plugins/permissions';
+  import AgentPrograms from './AgentPrograms.svelte';
   import CorePluginDialog, { type CorePluginAsk } from './CorePluginDialog.svelte';
   import CoreSettings from './CoreSettings.svelte';
   import LinkedWorkspaces from './LinkedWorkspaces.svelte';
@@ -179,6 +180,11 @@
               {#each describePermissions(p.granted ?? p.requested) as line (line)}<li>{line}</li>{/each}
             </ul>
           </details>
+          {#if target.ready && (p.granted ?? p.requested).spawn.length > 0}
+            {#key `${target.id}/${p.id}/${p.version}`}
+              <AgentPrograms connection={target} plugin={p.id} notify={(m) => kernel.notify(m, 'danger')} />
+            {/key}
+          {/if}
           {#if p.state === 'enabled' && hasSettings && p.contributes.settings}
             <details class="more settings">
               <summary>Settings</summary>

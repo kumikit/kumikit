@@ -194,6 +194,16 @@ npm run dev:browser -- --core https://<host>:<port> --fingerprint <SHA256:...>
 
 ---
 
+## When an agent is "not found on PATH"
+
+A core started over SSH, by a service manager or by the desktop app does not run your
+shell's start-up files, so its own `PATH` usually lacks `~/.local/bin` and tools from
+mise or nvm. On Linux and macOS the core therefore also searches the `PATH` your login
+shell sets up (**Settings → General → Find programs through the login shell**, on by
+default). If an agent is still not found, open **Settings → Agents**: the agent's card
+says which program is missing, and **Programs** shows the `PATH` searched and lets you set
+the program's full path on that core (the file must be named after the program).
+
 ## Testing all three modes on a single machine
 
 You can exercise TLS pairing, the browser client and SSH tunneling on one machine by

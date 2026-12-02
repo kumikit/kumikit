@@ -225,6 +225,23 @@ and both sides ignore fields they do not know.
 | `usage.limits` | `provider?` | `providers`: `{ provider, limits?, observed? }` for every available provider in `provider.list` order, or the one asked for (`not_found` if unknown). `limits` is the latest snapshot (`{ plan?, account?, accountUrl?, windows }`, each window `{ id, label, group?, usedPercent (0–100), resetsAt?, model? }`); absent when none was reported or the provider said it has none. `observed` is when it was taken. |
 | `usage.refresh` | `provider` | `{ provider, limits?, observed }`. Asks the provider to read its plan limits now ([05](05-providers.md#usage-and-limits)). Within 60 s of the last refresh of that provider it returns the stored snapshot instead. `unsupported` for a provider without a reader (`ProviderInfo.readsLimits` absent), `plugin_failed` when the reader fails, `not_found` for an unknown provider. |
 
+### Additions in 0.18
+
+Where programs are found ([ADR 0043](../decisions/0043-login-shell-path-and-program-paths.md)):
+
+- `plugin.programs { plugin }` → `{ programs, searchPath }`: the plugin's
+  `permissions.spawn` programs (granted, else requested), each `ProgramInfo { name, path?,
+  resolved?, error? }` with the user's path for it, where it would start from now, or why
+  it cannot be found; `searchPath` is the `PATH` searched. `not_found` for a plugin that
+  is not installed. The first call may wait for the login shell (up to 10 s).
+- `plugin.programs.set { plugin, program, path? }` → the same result after setting the
+  program's path; no or an empty `path` clears it. `invalid_params` for a program not in
+  the plugin's `permissions.spawn`, a relative path, a missing file, or a file not named
+  after the program.
+- `CoreConfigResult` gains `loginShellPath?` (true unless turned off; absent from older
+  cores) and `core.config.set` accepts `loginShellPath?`, with the same rule for
+  `homeDir` as the other flags.
+
 ### Additions in 0.17
 
 Port proxies ([ADR 0042](../decisions/0042-native-browser-webview-and-local-port-proxy.md)):

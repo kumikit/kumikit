@@ -7,19 +7,19 @@
 - **Status:** active
 
 ## Steps
-- [ ] **1. Login shell PATH (kernel).** `process/search_path.rs`: on Linux and macOS the
+- [x] **1. Login shell PATH (kernel).** `process/search_path.rs`: on Linux and macOS the
   supervisor reads `PATH` from `$SHELL -l -i -c 'echo …; env; echo …'` the first time it
   starts a program or PTY, with a timeout, and falls back to the core's own `PATH`. The
   result is cached; children get it as their `PATH`. A core setting turns it off. Tests
   with a fake shell (found, timeout, off).
-- [ ] **2. Program paths (kernel).** User-set absolute paths per (granting plugin,
+- [x] **2. Program paths (kernel).** User-set absolute paths per (granting plugin,
   program), stored in core settings; the supervisor uses one instead of a `PATH` search
   when its file name is the program's. `SpawnContext` gains `grants_from`. Tests for
   override, mismatched name, missing file.
-- [ ] **3. Protocol 0.18.** `core.config` gains `loginShellPath`; `plugin.programs` and
+- [x] **3. Protocol 0.18.** `core.config` gains `loginShellPath`; `plugin.programs` and
   `plugin.programs.set` list a plugin's granted programs with where each is found (or
   why not) and set or clear a path. Fixtures, regenerated `web/protocol`.
-- [ ] **4. Client.** Settings → General: **Find programs through the login shell**.
+- [x] **4. Client.** Settings → General: **Find programs through the login shell**.
   Settings → Agents: each agent's programs, where they were found, and a path field.
   Vitest.
 - [ ] **5. Docs and verify.** Spec 02, 03, 04, 06, 11; README privacy unaffected (no

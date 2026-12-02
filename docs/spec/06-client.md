@@ -284,7 +284,11 @@ tab's by default, with a core selector when several are connected), it shows:
   **Remove…** (not for bundled agents). An enabled agent with settings shows its settings
   form in the card, in a collapsed **Settings** section; they are core plugin settings
   (`settings.get` / `settings.set`), stored on the core, and the agent gets no separate
-  page in the Settings group. **Check for updates**, **Install from file…** and, on the
+  page in the Settings group. An agent that may start programs shows them in a
+  **Programs** section (`plugin.programs`): where the core finds each one, or that it does
+  not, with a path field to set one (`plugin.programs.set`) and **Use PATH** to clear it,
+  and the `PATH` searched. When a program is not found, the card says so and the section
+  opens. **Check for updates**, **Install from file…** and, on the
   local core, **Install from folder…** sit above the list.
 - **Available:** the agents the core's registries offer that are not installed, with
   name, publisher, key, description, permissions and **Install…**, which installs from the
@@ -316,7 +320,9 @@ borderless window button visibility (`windowButtons`: `auto` | `show` | `hide`, 
 `auto`) live in the webview's storage, inside the client data directory. Nothing secret is
 stored there. Core-level settings such as the Kumikit home folder (`~/.kumikit` by default
 on Linux/macOS, `%USERPROFILE%\.kumikit` on Windows), **Allow terminals over remote
-access** and **Allow port forwarding over remote access** (both default off) live on each core and are edited under
+access** and **Allow port forwarding over remote access** (both default off), and **Find
+programs through the login shell** (default on; shown for cores that report
+`loginShellPath`) live on each core and are edited under
 Settings → General. Managed Git worktrees under `<homeDir>/worktrees/` can be inspected
 (with disk usage and linked thread counts) and deleted under Settings → Worktrees.
 

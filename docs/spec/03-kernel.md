@@ -211,8 +211,24 @@ Decided in [ADR 0035](../decisions/0035-usage-statistics-and-plan-limits.md).
 - Plugins spawn processes through the host (`process.spawn`), never directly.
 - The program must be a bare name in the plugin's `spawn` permission list (a path such as
   `/tmp/x/claude` is refused even if `claude` is listed). The supervisor resolves it on
-  the core's `PATH` (with `PATHEXT` on Windows), logs the resolved path and keeps it in its
+  the search `PATH` (with `PATHEXT` on Windows), logs the resolved path and keeps it in its
   process table.
+- **Search `PATH`** ([ADR 0043](../decisions/0043-login-shell-path-and-program-paths.md)):
+  the core's own `PATH`, then, on Linux and macOS, the directories that only the user's
+  login shell has. The supervisor reads them the first time it starts a program or PTY by
+  running `$SHELL` (else `/bin/sh`) as `-l -i -c` with a command that prints the
+  environment between two markers, with no terminal, in its own process group and within
+  10 s; it caches the answer until the setting changes. If the shell fails, times out or
+  prints no `PATH`, the core's own is used and a warning is logged. Children get the
+  search `PATH` as their `PATH`. The core setting `loginShellPath` (default on) turns this
+  off. So an agent installed with mise or nvm, or into `~/.local/bin`, is found by a core
+  started over SSH or by a service manager.
+- **Program paths** (ADR 0043): the user can set an absolute path for a program in a
+  plugin's `permissions.spawn` (`plugin.programs.set`, kept per core under the plugin whose
+  grants apply, so a declarative agent's paths belong to it, not to its backend). The file
+  name must be the program's (on Windows also with `.exe`, `.cmd` or `.bat`). The
+  supervisor starts that file instead of searching; a path that no longer passes those
+  checks is reported as not found. Plugins cannot set paths.
 - The working directory must be inside a workspace the plugin is acting for (a session's
   thread workspace) and defaults to its root; paths are canonicalized before the check. A
   plugin acting for no workspace cannot spawn.
@@ -238,7 +254,7 @@ Decided in [ADR 0035](../decisions/0035-usage-statistics-and-plan-limits.md).
   and Windows ConPTY) when a plugin calls `kumikit:host/pty@0.4.0.open`. Each session is
   checked against `permissions.pty` (`"$SHELL"` for the user's login shell or a bare
   program name) and the acting workspace, builds its environment from the supervisor
-  allow-list plus `TERM` (default `xterm-256color`), `COLORTERM` and plugin-supplied
+  allow-list plus `TERM` (default `xterm-256color`), `COLORTERM`, the search `PATH`, and plugin-supplied
   non-refused variables (never secrets), and keeps a bounded 1 MiB scrollback ring buffer
   keyed by monotonic `seq`. Sessions are owned by plugin id rather than WASM instance so
   they outlive idle instance unloads and client disconnects; they end when the program
