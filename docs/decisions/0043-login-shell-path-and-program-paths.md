@@ -17,9 +17,14 @@ installed that way are "not found on PATH" although they work in the user's term
 
 1. **Login shell `PATH`.** On Linux and macOS the process supervisor reads `PATH` from the
    user's login shell (`$SHELL`, else `/bin/sh`) run as `-l -i -c` with a command that
-   prints the environment between two markers, the first time it starts a program or PTY.
-   It has a 10 s limit, no terminal and its own process group. The value is cached until
-   the setting changes, used to find programs and passed to them as their `PATH`. If the
+   prints the environment between two markers. It has a 10 s limit, no terminal and its
+   own process group. The value is cached until the setting changes, used to find programs
+   and passed to them as their `PATH`. Its directories come after the core's own, so it
+   only adds places to look. A core that has an enabled plugin able to start programs
+   asks the shell in the background once it is ready. A program found on the core's own
+   `PATH` never waits for the answer (it gets the core's `PATH` until the answer is in);
+   only one that is not found there waits for it. So the first agent start does not pay
+   for the user's shell start-up, which the activation budget would otherwise absorb. If the
    shell fails, times out or prints no `PATH`, the core's own `PATH` is used and a warning
    is logged. Only `PATH` is taken: the other variables a child gets still come from the
    core and the allowlist. A per-core setting (**Find programs through the login shell**,

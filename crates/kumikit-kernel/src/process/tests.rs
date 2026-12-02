@@ -447,3 +447,26 @@ async fn a_program_path_the_user_set_is_used_instead_of_path() {
         other => panic!("expected NotFound, got {:?}", other.map(|_| ())),
     }
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_program_on_the_core_path_does_not_wait_for_the_login_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let shell = fake_shell(dir.path(), "while :; do :; done");
+    let mut f = fixture(&[("SHELL", shell.to_str().unwrap())]);
+    f.supervisor = Supervisor::new(SupervisorConfig {
+        env: f.supervisor.inner.config.env.clone(),
+        kill_grace: Duration::from_secs(2),
+        login_shell: true,
+        // Far longer than the guard below: the start must not wait for the shell at all.
+        login_shell_timeout: Duration::from_secs(60),
+    });
+    let started = tokio::time::timeout(Duration::from_secs(20), f.spawn(req(&["env"])))
+        .await
+        .expect("the start waited for the login shell");
+    let out = read_all(&started.unwrap()).await;
+    assert!(
+        out.contains(&format!("PATH={}", agent_dir().display())),
+        "{out}"
+    );
+}

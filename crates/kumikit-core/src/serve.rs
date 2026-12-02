@@ -119,6 +119,17 @@ pub async fn serve(
             )
         }),
     });
+    // An enabled plugin that may start programs will likely start one: read the login
+    // shell's PATH now, in the background, so the first start does not wait (ADR 0043).
+    let starts_programs = host.manager().enabled().iter().any(|(record, _)| {
+        record
+            .granted
+            .as_ref()
+            .is_some_and(|g| !g.spawn.is_empty() || !g.pty.is_empty())
+    });
+    if starts_programs {
+        host.manager().kernel().supervisor().prefetch_search_path();
+    }
     // Schedules and deferred-message timers run only in a serving core; the first tick
     // handles runs missed while it was down.
     host.start_scheduler();

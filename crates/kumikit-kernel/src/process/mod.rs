@@ -267,6 +267,33 @@ impl Supervisor {
         }
     }
 
+    /// Asks the login shell for its `PATH` in the background, so the first program
+    /// started later does not wait for it. The core calls it once it is ready, when an
+    /// enabled plugin may start programs.
+    pub fn prefetch_search_path(&self) {
+        let me = self.clone();
+        tokio::spawn(async move {
+            let _ = me.search_path().await;
+        });
+    }
+
+    /// The `PATH` to start `program` with: the search `PATH` once the login shell has
+    /// answered; before that, the core's own if `program` is found there (so a program the
+    /// core already finds never waits for the shell), else the search `PATH`.
+    async fn path_for(&self, plugin: &str, program: &str) -> OsString {
+        let own = self.core_env("PATH").cloned().unwrap_or_default();
+        match self.inner.search.login_path_now() {
+            Some(Some(login)) => merge_paths(&own, &login),
+            Some(None) => own,
+            None if self.inner.search.program(plugin, program).is_some()
+                || which::which_in(program, Some(&own), Path::new(".")).is_ok() =>
+            {
+                own
+            }
+            None => self.search_path().await,
+        }
+    }
+
     /// Where `program` of `plugin` (the plugin whose grants apply) would be started from:
     /// the user's path for it, or a search of [`Self::search_path`].
     pub async fn locate(&self, plugin: &str, program: &str) -> Result<PathBuf, ProcessError> {
@@ -309,7 +336,7 @@ impl Supervisor {
         ctx: &SpawnContext<'_>,
         req: SpawnRequest,
     ) -> Result<Child, ProcessError> {
-        let path = self.search_path().await;
+        let path = self.path_for(ctx.grants_from, &req.program).await;
         let checked = self.check(ctx, &req, &path).inspect_err(|e| {
             if let ProcessError::PermissionDenied(reason) = e {
                 tracing::warn!(plugin = ctx.plugin, op = "process.spawn", %reason, "permission denied");

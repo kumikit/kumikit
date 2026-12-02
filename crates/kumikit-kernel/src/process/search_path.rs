@@ -71,6 +71,15 @@ impl SearchPath {
         found
     }
 
+    /// The login shell `PATH` if it was asked for already: `Some(None)` when it was
+    /// asked and gave nothing (or is off), `None` while it is unknown or being asked.
+    pub(super) fn login_path_now(&self) -> Option<Option<OsString>> {
+        if !self.enabled() || cfg!(windows) {
+            return Some(None);
+        }
+        self.login.try_lock().ok().and_then(|l| l.clone())
+    }
+
     pub(super) fn set_programs(&self, map: HashMap<(String, String), PathBuf>) {
         *super::lock(&self.programs) = map;
     }

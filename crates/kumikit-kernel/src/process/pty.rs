@@ -228,7 +228,12 @@ impl Supervisor {
         scrollback_limit: usize,
     ) -> Result<PtySessionInfo, ProcessError> {
         check_size(req.cols, req.rows)?;
-        let path = self.search_path().await;
+        let program = if req.program == "$SHELL" {
+            "sh"
+        } else {
+            req.program.as_str()
+        };
+        let path = self.path_for(ctx.plugin, program).await;
         let checked = self.check_pty(ctx, &req, &path).inspect_err(|e| {
             if let ProcessError::PermissionDenied(reason) = e {
                 tracing::warn!(plugin = ctx.plugin, op = "pty.open", %reason, "permission denied");
