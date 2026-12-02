@@ -43,6 +43,8 @@ async fn env() -> Env {
         supervisor: SupervisorConfig {
             env,
             kill_grace: Duration::from_secs(2),
+            login_shell: false,
+            login_shell_timeout: Duration::from_secs(10),
         },
         ..KernelConfig::new(dir.path().join("core.sqlite"))
     })

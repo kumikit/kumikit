@@ -253,6 +253,12 @@ methods! {
         /// the device token and the proxy's ticket, then the socket carries raw bytes
         /// (since 0.17).
         ProxyAttach = "proxy.attach" (ProxyAttachParams) -> Empty;
+        /// `plugin.programs`: the programs a plugin may start (`permissions.spawn`) and
+        /// where each is found on the core's machine (since 0.18).
+        PluginPrograms = "plugin.programs" (PluginProgramsParams) -> PluginProgramsResult;
+        /// `plugin.programs.set`: sets or clears the user's path for one of those programs
+        /// (since 0.18).
+        PluginProgramsSet = "plugin.programs.set" (PluginProgramsSetParams) -> PluginProgramsResult;
     }
     notifications {
         /// `events.event`: one event on a subscribed topic.
@@ -1712,6 +1718,11 @@ pub struct CoreConfigResult {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub allow_remote_ports: bool,
+    /// Whether programs are also searched for on the `PATH` of the user's login shell
+    /// (Linux and macOS; since 0.18, default true). Absent from older cores.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub login_shell_path: Option<bool>,
 }
 
 /// Params of `core.config.set`.
@@ -1730,6 +1741,9 @@ pub struct CoreConfigSetParams {
     /// (since 0.17).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_remote_ports: Option<bool>,
+    /// Whether programs are also searched for on the login shell's `PATH` (since 0.18).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_shell_path: Option<bool>,
 }
 
 /// One managed Git worktree stored under `<homeDir>/worktrees/` (`core.worktrees.list`).
@@ -1977,6 +1991,57 @@ pub struct PtyResizeParams {
 pub struct PtyCloseParams {
     /// Session id.
     pub id: String,
+}
+
+/// Params of `plugin.programs` (since 0.18).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginProgramsParams {
+    /// Plugin id.
+    pub plugin: String,
+}
+
+/// Params of `plugin.programs.set` (since 0.18).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct PluginProgramsSetParams {
+    /// Plugin id.
+    pub plugin: String,
+    /// A program in the plugin's `permissions.spawn`.
+    pub program: String,
+    /// An absolute path on the core's machine whose file name is the program's; absent or
+    /// empty clears it, so the program is searched for on `PATH` again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+/// One program a plugin may start, and where it is found (since 0.18).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct ProgramInfo {
+    /// The program name from `permissions.spawn`.
+    pub name: String,
+    /// The path the user set for it, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Where it would be started from now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<String>,
+    /// Why it cannot be found, when it cannot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Result of `plugin.programs` and `plugin.programs.set` (since 0.18).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginProgramsResult {
+    /// The plugin's programs, in `permissions.spawn` order (granted, else requested).
+    pub programs: Vec<ProgramInfo>,
+    /// The `PATH` programs are searched on (the core's, plus the login shell's when on).
+    pub search_path: String,
 }
 
 /// Params of `proxy.open` (since 0.17).

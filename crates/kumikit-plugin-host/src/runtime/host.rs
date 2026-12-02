@@ -362,6 +362,7 @@ impl wit_process::Host for HostState {
         let lookup = move |name: &str| values.get(name).cloned();
         let ctx = SpawnContext {
             plugin: &self.id.plugin,
+            grants_from: &self.id.grants_from,
             owner: &self.owner,
             grants: &self.id.grants,
             workspaces: &self.id.workspaces,

@@ -17,4 +17,8 @@ allowRemoteTerminals?: boolean,
  * Whether paired remote connections (TLS/relay) may forward the core's loopback ports
  * (since 0.17).
  */
-allowRemotePorts?: boolean, };
+allowRemotePorts?: boolean, 
+/**
+ * Whether programs are also searched for on the login shell's `PATH` (since 0.18).
+ */
+loginShellPath?: boolean, };
