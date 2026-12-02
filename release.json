@@ -1,0 +1,71 @@
+{
+  "format": 1,
+  "version": "0.1.0-m10.3",
+  "tag": "v0.1.0-m10.3",
+  "publishedAt": "2026-12-02T23:03:09.855859418Z",
+  "notesUrl": "https://github.com/kumikit/kumikit/releases/tag/v0.1.0-m10.3",
+  "core": {
+    "aarch64-apple-darwin": {
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.1.0-m10.3/kumikit-v0.1.0-m10.3-aarch64-apple-darwin.tar.gz",
+      "sha256": "1ed0bc227ebdc048311336365dd91ed596125a6091a0ade4cef5189e5aa2fa29",
+      "size": 10920270,
+      "format": "tar.gz"
+    },
+    "aarch64-unknown-linux-gnu": {
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.1.0-m10.3/kumikit-v0.1.0-m10.3-aarch64-unknown-linux-gnu.tar.gz",
+      "sha256": "7285f4a1e37b1951c94e1a03160a4a48362b08823c233590df302b5b415fd5f4",
+      "size": 9879698,
+      "format": "tar.gz"
+    },
+    "x86_64-pc-windows-msvc": {
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.1.0-m10.3/kumikit-v0.1.0-m10.3-x86_64-pc-windows-msvc.zip",
+      "sha256": "77dbffbc93115ed70b0e6ff56711aa1dc3970bd60dcb5a097bfc5a9389a66955",
+      "size": 10789633,
+      "format": "zip"
+    },
+    "x86_64-unknown-linux-gnu": {
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.1.0-m10.3/kumikit-v0.1.0-m10.3-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "d930b2af60c0dcfe26ca038f4abb18752756b0a48e61fc79607a68bb8b667756",
+      "size": 10856858,
+      "format": "tar.gz"
+    }
+  },
+  "desktop": {
+    "linux-x86_64-appimage": {
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.1.0-m10.3/Kumikit-v0.1.0-m10.3-x86_64.AppImage",
+      "sha256": "b9fecb612dade10dcd4b9ddd76f967f381ef7f15154435848ec66a7a32a09462",
+      "size": 93379064,
+      "format": "appimage"
+    },
+    "linux-x86_64-deb": {
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.1.0-m10.3/Kumikit-v0.1.0-m10.3-x86_64.deb",
+      "sha256": "7e08f806f41250fb2dd69485367499e37273ebe4b4cbea79f496cc51a31e3a10",
+      "size": 15169984,
+      "format": "deb"
+    },
+    "linux-x86_64-rpm": {
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.1.0-m10.3/Kumikit-v0.1.0-m10.3-x86_64.rpm",
+      "sha256": "9ab28816d276d8d989ad9213184ccf5b040d991ce4595654f10203b1319ce5b2",
+      "size": 15169835,
+      "format": "rpm"
+    },
+    "macos-aarch64-app": {
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.1.0-m10.3/Kumikit-v0.1.0-m10.3-aarch64.app.tar.gz",
+      "sha256": "0be7feebc24216df978dc34a80258675411b908c25d9f243ff4352ddda1cd998",
+      "size": 14969754,
+      "format": "app.tar.gz"
+    },
+    "macos-aarch64-dmg": {
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.1.0-m10.3/Kumikit-v0.1.0-m10.3-aarch64.dmg",
+      "sha256": "4cc93e8461494fe8f54238182861077b6bf69bba4c598f5469a128706c8d16fd",
+      "size": 15109329,
+      "format": "dmg"
+    },
+    "windows-x86_64-nsis": {
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.1.0-m10.3/Kumikit-v0.1.0-m10.3-x86_64-setup.exe",
+      "sha256": "391a851b951308d94b2fcb2daef86772bc49d82ce24130243f53383b81be40f7",
+      "size": 12639240,
+      "format": "nsis"
+    }
+  }
+}

@@ -1,0 +1,4 @@
+kumikit-signature 1
+key ed25519:00Ji-S866EV-IwRItk9Gk-M5N--4nvBzbbqvT6MRNNg
+file 48f143c58e9ca5e25c386afb3a464f208fd8421a8e8b80801866429bfec7b8d8 release.json
+sig lL4W-0DK7ql7dkVHqZQWP3_twOXTaf5uuJboxt_OosGN_UAx6w353wN8v31E0g6i1Wvbih1IRa7K2v8RmI2mDw
