@@ -5,6 +5,8 @@ use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use kumikit_kernel::{Kernel, KernelConfig};
 use kumikit_plugin_host::engine::EngineConfig;
@@ -28,6 +30,10 @@ pub struct ServeOptions {
     pub bundled_plugins: Option<PathBuf>,
     /// Remote access (`--listen`); off when `None`.
     pub remote: Option<RemoteOptions>,
+    /// When set (and remote access is off), exit cleanly after all clients have
+    /// disconnected for this grace period and no agent turns or ready queued messages
+    /// remain. Used by the desktop app so the local core stops when the last window closes.
+    pub exit_when_idle: Option<Duration>,
 }
 
 /// Remote access settings for one run (`docs/spec/02-protocol.md#remote-transport`).
@@ -90,7 +96,9 @@ pub async fn serve(
         }
     };
     let kernel = host.manager().kernel().clone();
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let mut info = ServerInfo::current();
+    info.stop_clients = stop_rx;
     info.registry = Some(Arc::new(crate::registry::CoreRegistry::new(
         &options.data_dir,
         &crate::paths::process_env,
@@ -151,6 +159,10 @@ pub async fn serve(
         .bundled_plugins
         .clone()
         .map(|dir| tokio::spawn(crate::bundled::seed(host.clone(), dir)));
+    let idle_watcher = options
+        .exit_when_idle
+        .filter(|_| options.remote.is_none())
+        .map(|grace| tokio::spawn(watch_idle_exit(kernel.clone(), Arc::clone(&info), grace)));
 
     tokio::pin!(shutdown);
     loop {
@@ -165,15 +177,124 @@ pub async fn serve(
             () = info.shutdown.notified() => break,
         }
     }
+    if let Some(task) = idle_watcher {
+        task.abort();
+    }
     if let Some(task) = seeding {
         task.abort();
     }
     if let Some(task) = remote_task {
         task.abort();
     }
+    // Stop accepting new connections and release the socket/named-pipe listener before
+    // closing the kernel, then ask every open client connection to close cleanly.
     listener.remove();
+    drop(listener);
+    let _ = stop_tx.send(true);
     kernel.close().await;
+    wait_clients_closed(&info, Duration::from_millis(500)).await;
     Ok(())
+}
+
+/// Waits briefly for active RPC connection tasks to finish dropping their transport handles
+/// before `serve` releases `core.lock`.
+async fn wait_clients_closed(info: &ServerInfo, timeout: Duration) {
+    let deadline = tokio::time::Instant::now() + timeout;
+    while info.active_clients.load(Ordering::Acquire) > 0 {
+        let notified = info.clients_changed.notified();
+        tokio::pin!(notified);
+        if info.active_clients.load(Ordering::Acquire) == 0 {
+            break;
+        }
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            break;
+        }
+        if tokio::time::timeout(deadline - now, notified)
+            .await
+            .is_err()
+        {
+            break;
+        }
+    }
+}
+
+/// Waits for `duration`, returning `true` early if a client connects.
+async fn wait_grace_or_client(info: &ServerInfo, duration: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + duration;
+    loop {
+        let notified = info.clients_changed.notified();
+        tokio::pin!(notified);
+        if info.active_clients.load(Ordering::Acquire) > 0 {
+            return true;
+        }
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        if tokio::time::timeout(deadline - now, notified)
+            .await
+            .is_err()
+        {
+            return info.active_clients.load(Ordering::Acquire) > 0;
+        }
+    }
+}
+
+/// Shuts the core down cleanly once all clients have disconnected for `grace` and no agent
+/// turns or ready queued messages remain.
+async fn watch_idle_exit(kernel: Kernel, info: Arc<ServerInfo>, grace: Duration) {
+    // Allow an initial startup window before expecting the first client (so an orphaned
+    // core whose launcher crashed before connecting still cleans itself up).
+    let initial_grace = grace.max(Duration::from_secs(15));
+    let _ = wait_grace_or_client(&info, initial_grace).await;
+
+    loop {
+        while info.active_clients.load(Ordering::Acquire) > 0 {
+            let notified = info.clients_changed.notified();
+            tokio::pin!(notified);
+            if info.active_clients.load(Ordering::Acquire) == 0 {
+                break;
+            }
+            notified.await;
+        }
+
+        // Wait the disconnect grace window so version probes, quick reconnects, and
+        // webview reloads reuse this core instead of restarting it.
+        if wait_grace_or_client(&info, grace).await {
+            continue;
+        }
+
+        // Keep running while any agent turn or ready queued message is active; shut down
+        // as soon as work finishes if no client has reconnected.
+        loop {
+            if info.active_clients.load(Ordering::Acquire) > 0 {
+                break;
+            }
+            match kernel.activity().await {
+                Ok(activity) if activity.idle => {
+                    if info.active_clients.load(Ordering::Acquire) == 0 {
+                        tracing::info!("all clients disconnected and core is idle; shutting down");
+                        info.shutdown.notify_one();
+                        return;
+                    }
+                    break;
+                }
+                Ok(_) => {
+                    let poll = grace.clamp(Duration::from_millis(50), Duration::from_millis(500));
+                    if wait_grace_or_client(&info, poll).await {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "idle-exit activity check failed");
+                    if wait_grace_or_client(&info, Duration::from_millis(500)).await {
+                        break;
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Binds the remote port and loads the certificate, if remote access is on.

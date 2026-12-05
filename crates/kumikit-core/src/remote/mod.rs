@@ -487,7 +487,14 @@ async fn serve<S>(
 {
     let limits = shared.remote.limits;
     let (reader, writer) = ws::split(ws, limits.ping, limits.idle);
-    let stop = revoked(kernel, device.clone(), revocations);
+    let stop_device = device.clone();
+    let stop_rx = shared.info.stop_clients.clone();
+    let stop = async move {
+        tokio::select! {
+            c = revoked(kernel, stop_device, revocations) => c,
+            c = rpc::wait_shutdown(stop_rx) => c,
+        }
+    };
     rpc::serve_messages(
         shared.host.clone(),
         Arc::clone(&shared.info),

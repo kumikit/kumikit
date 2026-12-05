@@ -20,6 +20,7 @@ mod gateway;
 mod handoff;
 mod host_v3;
 mod http;
+mod idle_exit;
 mod permission_wording;
 mod plugins;
 mod programs;

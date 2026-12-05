@@ -75,7 +75,8 @@ function makeConn(activity: { activeTurns: number; readyQueued: number; idle: bo
   return {
     ready: true,
     call: vi.fn().mockResolvedValue(activity),
-  } as unknown as CoreConnection & { call: ReturnType<typeof vi.fn> };
+    stop: vi.fn(),
+  } as unknown as CoreConnection & { call: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> };
 }
 
 describe('UpdateManager', () => {
@@ -107,7 +108,8 @@ describe('UpdateManager', () => {
     const conn = {
       ready: true,
       call: vi.fn().mockImplementation(async () => activity),
-    } as unknown as CoreConnection;
+      stop: vi.fn(),
+    } as unknown as CoreConnection & { stop: ReturnType<typeof vi.fn> };
 
     const mgr = new UpdateManager(platform, settings, () => conn, { timers });
     await mgr.start();
@@ -138,6 +140,7 @@ describe('UpdateManager', () => {
     expect(ok).toBe(true);
     expect(apply).toHaveBeenCalledWith('0.1.0-m8', true);
     expect(mgr.phase).toBe('applied');
+    expect(conn.stop).toHaveBeenCalledTimes(1);
   });
 
   it('returns to waiting_idle if the core races and refuses shutdown as busy', async () => {
@@ -152,6 +155,7 @@ describe('UpdateManager', () => {
     await mgr.download({ autoApplyWhenIdle: true });
     expect(busyApply).toHaveBeenCalledWith('0.1.0-m8', true);
     expect(mgr.phase).toBe('waiting_idle');
+    expect(conn.stop).not.toHaveBeenCalled();
     expect(timers.pending.size).toBeGreaterThan(0);
   });
 });

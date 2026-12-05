@@ -47,6 +47,11 @@ enum Command {
         /// Serve the browser client from this directory on the remote port (needs --listen).
         #[arg(long, requires = "listen", value_name = "DIR")]
         web: Option<PathBuf>,
+        /// Exit cleanly once all clients disconnect for this grace period (in milliseconds)
+        /// and no agent turns or ready queued messages remain. Used by the desktop app;
+        /// incompatible with --listen.
+        #[arg(long, value_name = "MS", conflicts_with = "listen")]
+        exit_when_idle_ms: Option<u64>,
         /// Test only: milliseconds to authenticate a remote connection.
         #[arg(long, hide = true)]
         pre_auth_ms: Option<u64>,
@@ -309,6 +314,7 @@ fn main() -> Result<()> {
             tls_cert,
             tls_key,
             web,
+            exit_when_idle_ms,
             pre_auth_ms,
             keepalive_ping_ms,
             keepalive_idle_ms,
@@ -337,7 +343,13 @@ fn main() -> Result<()> {
                     web,
                 }
             });
-            runtime.block_on(run_serve(socket, data_dir, bundled_plugins, remote))
+            runtime.block_on(run_serve(
+                socket,
+                data_dir,
+                bundled_plugins,
+                remote,
+                exit_when_idle_ms.map(std::time::Duration::from_millis),
+            ))
         }
         Command::Plugin {
             socket,
@@ -535,6 +547,7 @@ async fn run_serve(
     data_dir: Option<PathBuf>,
     bundled_plugins: Option<PathBuf>,
     remote: Option<RemoteOptions>,
+    exit_when_idle: Option<std::time::Duration>,
 ) -> Result<()> {
     let platform = Platform::current();
     let data_dir = match data_dir {
@@ -550,6 +563,7 @@ async fn run_serve(
         address,
         bundled_plugins,
         remote,
+        exit_when_idle,
     };
     serve(options, announce_ready, shutdown_signal())
         .await

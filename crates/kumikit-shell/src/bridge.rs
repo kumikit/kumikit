@@ -179,6 +179,14 @@ impl Bridge {
         self.inner.conns().remove(id).is_some()
     }
 
+    /// Closes every open connection; returns how many were closed.
+    pub fn close_all(&self) -> usize {
+        let mut conns = self.inner.conns();
+        let count = conns.len();
+        conns.clear();
+        count
+    }
+
     /// The number of open connections.
     pub fn len(&self) -> usize {
         self.inner.conns().len()
@@ -436,5 +444,32 @@ mod tests {
         assert!(bridge.close(&id));
         assert!(!bridge.close(&id));
         assert!(matches!(rx.recv().await.unwrap(), Incoming::Closed { .. }));
+    }
+
+    #[tokio::test]
+    async fn close_all_closes_every_connection() {
+        let (a1, a2) = tokio::io::duplex(64);
+        let (b1, b2) = tokio::io::duplex(64);
+        let bridge = Bridge::default();
+        let (sink_a, mut rx_a) = collect();
+        let (sink_b, mut rx_b) = collect();
+        bridge.attach(a1, sink_a);
+        bridge.attach(b1, sink_b);
+        for peer in [a2, b2] {
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(peer).lines();
+                while let Ok(Some(_)) = lines.next_line().await {}
+            });
+        }
+        assert_eq!(bridge.close_all(), 2);
+        assert!(bridge.is_empty());
+        assert!(matches!(
+            rx_a.recv().await.unwrap(),
+            Incoming::Closed { .. }
+        ));
+        assert!(matches!(
+            rx_b.recv().await.unwrap(),
+            Incoming::Closed { .. }
+        ));
     }
 }

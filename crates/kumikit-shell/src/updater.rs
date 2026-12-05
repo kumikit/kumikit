@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use kumikit_protocol::local::Platform;
 use kumikit_protocol::{APP_VERSION, PROTOCOL_VERSION};
 use kumikit_registry::release::{
     ReleaseAsset, ReleaseClient, ReleaseError, ReleaseManifest, compare_versions, current_target,
@@ -21,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::connections::CommandError;
+use crate::local::{self, LocalCore};
 use crate::transport;
 
 /// How the desktop app is installed on this computer.
@@ -262,6 +264,8 @@ struct StagedRecord {
 pub struct AppUpdater {
     updates_dir: PathBuf,
     local_core_address: String,
+    local_core_data_dir: Option<PathBuf>,
+    local_core_bin: Option<PathBuf>,
     current_version: String,
     target: String,
     detected: DetectedInstall,
@@ -277,7 +281,7 @@ impl AppUpdater {
     /// `KUMIKIT_UPDATE_KEY`, `KUMIKIT_UPDATE_INSTALL_KIND`). Does zero network I/O.
     pub fn from_env(
         client_dir: &Path,
-        local_core_address: String,
+        local: &LocalCore,
         env: &dyn Fn(&str) -> Option<String>,
         skip_relaunch: bool,
     ) -> Self {
@@ -291,9 +295,12 @@ impl AppUpdater {
             .filter(|s| !s.trim().is_empty())
             .map(|s| normalize_version(&s).to_owned())
             .unwrap_or_else(|| normalize_version(APP_VERSION).to_owned());
+        let local_core_data_dir = local.effective_data_dir(Platform::current(), env);
         AppUpdater {
             updates_dir: client_dir.join("updates"),
-            local_core_address,
+            local_core_address: local.address.clone(),
+            local_core_data_dir,
+            local_core_bin: Some(local.core_bin.clone()),
             current_version,
             target: current_target().to_owned(),
             detected,
@@ -315,6 +322,8 @@ impl AppUpdater {
         AppUpdater {
             updates_dir: client_dir.join("updates"),
             local_core_address,
+            local_core_data_dir: None,
+            local_core_bin: None,
             current_version: normalize_version(&current_version.into()).to_owned(),
             target: current_target().to_owned(),
             detected,
@@ -447,6 +456,17 @@ impl AppUpdater {
     /// When `if_idle` is true and any local agent turn or ready queued message is active,
     /// returns `code: "busy"` without stopping the core or touching the app.
     pub async fn apply(&self, req: UpdateApplyRequest) -> Result<UpdateApplyResult, CommandError> {
+        self.apply_with_hook(req, || {}).await
+    }
+
+    /// Like [`Self::apply`], invoking `on_core_stopping` right after the local core accepts
+    /// `core.shutdown` (so the shell can immediately close its local bridge handles before
+    /// waiting for the core process to exit).
+    pub async fn apply_with_hook(
+        &self,
+        req: UpdateApplyRequest,
+        on_core_stopping: impl FnOnce() + Send,
+    ) -> Result<UpdateApplyResult, CommandError> {
         let version = normalize_version(&req.version).to_owned();
         if !kumikit_registry::release::is_newer(&self.current_version, &version).unwrap_or(false) {
             return Err(CommandError::new(
@@ -514,7 +534,14 @@ impl AppUpdater {
         }
 
         // Stop the local core cleanly first (refuses with `busy` if `if_idle` and agents are working).
-        shutdown_local_core(&self.local_core_address, req.if_idle).await?;
+        shutdown_local_core_full(
+            &self.local_core_address,
+            req.if_idle,
+            self.local_core_data_dir.as_deref(),
+            self.local_core_bin.as_deref(),
+            on_core_stopping,
+        )
+        .await?;
 
         match &self.detected {
             DetectedInstall::AppImage(appimage_path) => {
@@ -627,9 +654,32 @@ fn release_err(e: ReleaseError) -> CommandError {
     CommandError::new(code, e.to_string())
 }
 
-/// Sends `core.shutdown { ifIdle }` to the local core if one is running.
+/// Sends `core.shutdown { ifIdle }` to the local core if one is running, and waits until
+/// it stops accepting connections.
 pub async fn shutdown_local_core(address: &str, if_idle: bool) -> Result<bool, CommandError> {
+    shutdown_local_core_full(address, if_idle, None, None, || {}).await
+}
+
+/// Sends `core.shutdown { ifIdle }` to the local core if one is running, invokes
+/// `on_accepted` as soon as the core accepts shutdown (to drop any other client handles in
+/// this process), and waits until the core has completely exited: transport closed,
+/// `core.lock` released, and (on Windows) `kumikit.exe` no longer mapped by a running process.
+pub async fn shutdown_local_core_full(
+    address: &str,
+    if_idle: bool,
+    data_dir: Option<&Path>,
+    core_bin: Option<&Path>,
+    on_accepted: impl FnOnce(),
+) -> Result<bool, CommandError> {
     let Ok(stream) = transport::connect(address).await else {
+        // The socket/pipe is already gone, but a core that was already shutting down may
+        // still be finishing `kernel.close()` or unmapping its executable on Windows.
+        if !local::wait_until_stopped(address, data_dir, core_bin, Duration::from_secs(5)).await {
+            return Err(CommandError::new(
+                "busy",
+                "the local core is still shutting down; try installing the update again",
+            ));
+        }
         return Ok(false);
     };
     let (read, mut write) = tokio::io::split(stream);
@@ -693,13 +743,16 @@ pub async fn shutdown_local_core(address: &str, if_idle: bool) -> Result<bool, C
         }
         break;
     }
+    on_accepted();
+    // Wait until the core closes this shutdown connection so we know it entered shutdown.
+    let _ = tokio::time::timeout(Duration::from_secs(2), lines.next_line()).await;
     drop(write);
     drop(lines);
-    for _ in 0..40 {
-        if transport::connect(address).await.is_err() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+    if !local::wait_until_stopped(address, data_dir, core_bin, Duration::from_secs(10)).await {
+        return Err(CommandError::new(
+            "busy",
+            "the local core did not finish shutting down in time; close Kumikit and retry the update",
+        ));
     }
     Ok(true)
 }
@@ -798,18 +851,44 @@ fn spawn_relaunch_macos(app_bundle: &Path) {
 pub const NSIS_UPDATE_ARGS: [&str; 3] = ["/S", "/UPDATE", "/R"];
 
 fn spawn_windows_nsis(setup_exe: &Path) -> std::io::Result<()> {
+    // Verify the installer exists before returning Ok to the webview.
+    std::fs::metadata(setup_exe)?;
     let path = setup_exe.to_path_buf();
-    std::process::Command::new(&path)
-        .args(NSIS_UPDATE_ARGS)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()?;
-    std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_millis(400));
-        std::process::exit(0);
+    // Let the IPC reply flush to the webview first, then launch the NSIS installer detached
+    // and exit immediately so `kumikit-desktop.exe` does not race NSIS's CheckIfAppIsRunning.
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        let spawned = spawn_nsis_detached(&path);
+        if spawned.is_ok() {
+            std::process::exit(0);
+        }
     });
     Ok(())
+}
+
+fn spawn_nsis_detached(setup_exe: &Path) -> std::io::Result<std::process::Child> {
+    let mut cmd = std::process::Command::new(setup_exe);
+    cmd.args(NSIS_UPDATE_ARGS)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        match cmd
+            .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB)
+            .spawn()
+        {
+            Ok(child) => Ok(child),
+            Err(_) => cmd.creation_flags(CREATE_NEW_PROCESS_GROUP).spawn(),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        cmd.spawn()
+    }
 }
 
 #[cfg(test)]

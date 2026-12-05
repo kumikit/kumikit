@@ -42,8 +42,9 @@ with no feature commands. Building it raised four questions the spec did not set
 - **The shell starts its own core.** It is an exception to "external programs run only
   through the kernel's process supervisor": the shell may start the core binary bundled
   with it, by absolute path, never from `PATH`. The core starts detached (its own process
-  group on Unix; a new process group without a console on Windows), so it keeps running
-  when the window closes.
+  group on Unix; a new process group without a console on Windows) with
+  `--exit-when-idle-ms 2000`, so active agent turns keep running when the window closes,
+  while an idle desktop-started core shuts down cleanly once its last client disconnects.
 - **Opening external links (added in M10, [ADR 0039](0039-plugin-placements-and-view-tabs.md)).**
   One command, `open_external(url)`, opens a user-confirmed link in the system browser
   using `tauri-plugin-opener`'s Rust `open_url` function. The plugin itself is not

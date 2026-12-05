@@ -129,10 +129,7 @@ async fn client_as(peer: Peer) -> Client {
         version: "0.0.0".into(),
         name: "test".into(),
         os: "test".into(),
-        shutdown: Arc::new(tokio::sync::Notify::new()),
-        remote: None,
-        registry: None,
-        proxies: Default::default(),
+        ..ServerInfo::current()
     });
     let (read, write) = tokio::io::split(theirs);
     tokio::spawn(serve_messages(
