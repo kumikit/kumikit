@@ -21,7 +21,7 @@ use kumikit_shell::client_registry::{
 use kumikit_shell::connections::{
     CommandError, Connections, Keepalive, PairRequest, Removed, SshRequest, SshUpdateRequest,
 };
-use kumikit_shell::local::{self, LocalCore};
+use kumikit_shell::local::{self, LocalConnectGate, LocalCore, LocalError};
 use kumikit_shell::profiles::{LOCAL, ProfileInfo, Profiles};
 use kumikit_shell::proxy::LocalProxies;
 use kumikit_shell::secrets::TokenStore;
@@ -43,6 +43,7 @@ use tauri::{
 struct Shell {
     bridge: Bridge,
     local: LocalCore,
+    local_gate: LocalConnectGate,
     store: Store,
     /// UI plugins and themes from registries.
     registry: ClientRegistry,
@@ -70,6 +71,25 @@ impl Shell {
     ) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, String>> {
         // The map stays consistent even if a holder panicked.
         self.conn_profiles.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn close_local_bridges(&self) {
+        let local_ids: Vec<String> = {
+            let mut profiles = self.conn_profiles();
+            let ids: Vec<String> = profiles
+                .iter()
+                .filter(|(_, p)| p.as_str() == LOCAL)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in &ids {
+                profiles.remove(id);
+            }
+            ids
+        };
+        for id in local_ids {
+            self.proxies.close_prefix(&format!("{id}/"));
+            self.bridge.close(&id);
+        }
     }
 }
 
@@ -135,13 +155,17 @@ async fn bridge_connect(
         shell.conn_profiles().insert(id.clone(), profile);
         return Ok(id);
     }
-    let (stream, found) =
-        local::connect_or_start(&shell.local)
-            .await
-            .map_err(|e| CommandError {
-                code: "unreachable",
-                message: e.to_string(),
-            })?;
+    let (stream, found) = shell
+        .local_gate
+        .connect_or_start(&shell.local)
+        .await
+        .map_err(|e| CommandError {
+            code: match e {
+                LocalError::Updating => "updating",
+                _ => "unreachable",
+            },
+            message: e.to_string(),
+        })?;
     #[cfg(feature = "test-hooks")]
     {
         #[allow(clippy::print_stdout)]
@@ -254,7 +278,15 @@ async fn app_update_apply(
     shell: State<'_, Shell>,
     request: UpdateApplyRequest,
 ) -> Result<UpdateApplyResult, CommandError> {
-    shell.updater.apply(request).await
+    let mut gate = shell.local_gate.begin_shutdown().await;
+    let res = shell
+        .updater
+        .apply_with_hook(request, || shell.close_local_bridges())
+        .await?;
+    if res.relaunching {
+        gate.disarm();
+    }
+    Ok(res)
 }
 
 /// Window decoration and tiling WM metadata for the UI kernel's title bar.
@@ -983,11 +1015,12 @@ fn main() {
                 keepalive: keepalive(),
                 device_name: local::host_name(),
             };
-            let updater = AppUpdater::from_env(&client, local.address.clone(), &env, false);
+            let updater = AppUpdater::from_env(&client, &local, &env, false);
             let chrome = WindowChrome::current(&env);
             app.manage(Shell {
                 bridge: Bridge::default(),
                 local,
+                local_gate: LocalConnectGate::default(),
                 store,
                 registry,
                 connections,
@@ -1062,12 +1095,22 @@ fn main() {
             let _ = window;
             Ok(())
         })
-        .run(tauri::generate_context!());
-    if let Err(e) = result {
-        #[allow(clippy::print_stderr)]
-        {
-            eprintln!("kumikit: {e}");
+        .build(tauri::generate_context!());
+    match result {
+        Ok(app) => {
+            app.run(|app, event| {
+                if let tauri::RunEvent::Exit = event {
+                    let shell = app.state::<Shell>();
+                    shell.bridge.close_all();
+                }
+            });
         }
-        std::process::exit(1);
+        Err(e) => {
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!("kumikit: {e}");
+            }
+            std::process::exit(1);
+        }
     }
 }

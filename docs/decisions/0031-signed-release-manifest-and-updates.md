@@ -52,11 +52,15 @@ We need application updates that respect Kumikit's rules:
 
 4. **Shell update commands (refining [ADR 0013](0013-desktop-shell.md)).**
    `kumikit-shell` gains four update commands: `app_update_info`, `app_update_check`,
-   `app_update_download`, and `app_update_apply`. In-place install and relaunch is supported for
-   Linux AppImage (atomic replace of `$APPIMAGE`), macOS `.app` (from `.app.tar.gz`), and Windows
-   NSIS (`-setup.exe /S`). System-packaged Linux installs (`.deb`, `.rpm`) cannot overwrite
-   `/usr/bin` unprivileged: the shell downloads and verifies the package and shows the upgrade
-   command.
+   `app_update_download`, and `app_update_apply`. Before applying an in-place update, the
+   shell blocks `local` bridge reconnects so the webview cannot restart `kumikit`, stops
+   the local core with `core.shutdown { ifIdle }`, closes open local bridge handles, and
+   waits until the core releases its transport, `core.lock`, and (on Windows) executable
+   handle. In-place install and relaunch is supported for Linux AppImage (atomic replace
+   of `$APPIMAGE`), macOS `.app` (from `.app.tar.gz`), and Windows NSIS (`-setup.exe /S
+   /UPDATE /R`, launched detached immediately before the shell exits). System-packaged
+   Linux installs (`.deb`, `.rpm`) cannot overwrite `/usr/bin` unprivileged: the shell
+   downloads and verifies the package and shows the upgrade command.
 
 5. **Opt-in automatic updates and `kumikit update` CLI.**
    Automatic updates in Settings default to **off**. When turned on, the UI kernel periodically

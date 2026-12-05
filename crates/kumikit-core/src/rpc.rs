@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
@@ -65,6 +65,12 @@ pub struct ServerInfo {
     /// Notified when a client asks the core to stop (`core.shutdown`), after the reply
     /// has been written.
     pub shutdown: Arc<Notify>,
+    /// Number of active RPC connections (local and remote).
+    pub active_clients: Arc<AtomicUsize>,
+    /// Notified whenever `active_clients` changes.
+    pub clients_changed: Arc<Notify>,
+    /// Becomes `true` when the core is shutting down so active connections close cleanly.
+    pub stop_clients: watch::Receiver<bool>,
     /// Remote access, when the core runs with `--listen`.
     pub remote: Option<Arc<crate::remote::Remote>>,
     /// Plugin registries; set by `serve` from the data directory.
@@ -90,6 +96,9 @@ impl ServerInfo {
             name: crate::paths::host_name(),
             os: std::env::consts::OS.to_owned(),
             shutdown: Arc::new(Notify::new()),
+            active_clients: Arc::new(AtomicUsize::new(0)),
+            clients_changed: Arc::new(Notify::new()),
+            stop_clients: watch::channel(false).1,
             remote: None,
             registry: None,
             proxies: crate::proxy::Proxies::default(),
@@ -97,20 +106,58 @@ impl ServerInfo {
     }
 }
 
+/// Resolves when the core signals active connections to close for shutdown.
+pub(crate) async fn wait_shutdown(mut rx: watch::Receiver<bool>) -> Close {
+    while !*rx.borrow_and_update() {
+        if rx.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+    Close {
+        code: 1001,
+        reason: "the core is shutting down".into(),
+    }
+}
+
+/// Keeps `ServerInfo::active_clients` accurate across normal exit, errors, and cancellation.
+struct ClientGuard {
+    active: Arc<AtomicUsize>,
+    changed: Arc<Notify>,
+}
+
+impl ClientGuard {
+    fn enter(info: &ServerInfo) -> Self {
+        info.active_clients.fetch_add(1, Ordering::AcqRel);
+        info.clients_changed.notify_waiters();
+        ClientGuard {
+            active: Arc::clone(&info.active_clients),
+            changed: Arc::clone(&info.clients_changed),
+        }
+    }
+}
+
+impl Drop for ClientGuard {
+    fn drop(&mut self) {
+        self.active.fetch_sub(1, Ordering::AcqRel);
+        self.changed.notify_waiters();
+    }
+}
+
 /// Serves one newline-delimited connection (socket, pipe, `kumikit bridge`) until the
-/// client disconnects, the stream fails, or a message is too long.
+/// client disconnects, the stream fails, the core shuts down, or a message is too long.
 pub async fn serve_connection<S>(host: PluginHost, info: Arc<ServerInfo>, stream: S)
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
     let (read, write) = tokio::io::split(stream);
+    let stop = wait_shutdown(info.stop_clients.clone());
     serve_messages(
         host,
         info,
         LineReader::new(read),
         LineWriter::new(write),
         Peer::Local,
-        std::future::pending(),
+        stop,
     )
     .await;
 }
@@ -131,6 +178,7 @@ pub async fn serve_messages<R, W>(
     R: MessageReader,
     W: MessageWriter,
 {
+    let client_guard = ClientGuard::enter(&info);
     let (tx, rx) = mpsc::channel::<String>(OUTBOUND);
     let (close_tx, close_rx) = tokio::sync::oneshot::channel();
     let writer = tokio::spawn(writer.run(rx, close_rx));
@@ -260,6 +308,7 @@ pub async fn serve_messages<R, W>(
     let info = Arc::clone(&conn.info);
     drop(conn);
     let _ = writer.await;
+    drop(client_guard);
     // Only now: the `core.shutdown` reply has been written.
     if stop {
         info.shutdown.notify_one();

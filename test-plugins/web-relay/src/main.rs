@@ -218,7 +218,14 @@ async fn main() -> Result<()> {
     // The default registry comes from KUMIKIT_DEFAULT_REGISTRY, as in the app.
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let registry = ClientRegistry::new(&client, store.clone(), &env);
-    let updater = AppUpdater::from_env(&client, address.clone(), &env, true);
+    let local_core = kumikit_shell::local::LocalCore {
+        address: address.clone(),
+        core_bin: PathBuf::new(),
+        data_dir: None,
+        bundled_plugins: None,
+        idle_exit_ms: None,
+    };
+    let updater = AppUpdater::from_env(&client, &local_core, &env, true);
     let relay = Arc::new(Relay {
         ui,
         registry,

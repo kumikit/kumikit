@@ -291,6 +291,9 @@ export class UpdateManager {
       this.packagePath = res.packagePath;
       this.phase = 'applied';
       this.#clearTimers();
+      if (res.relaunching) {
+        this.#homeConnection()?.stop();
+      }
       this.#notify(res.message, 'success');
       return true;
     } catch (e) {

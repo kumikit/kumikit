@@ -31,12 +31,18 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   `startResizeDragging` while not maximized.
 - **Local core.** Looks for the core on the local address ([02](02-protocol.md#local-transport-details)).
   If an older core is already running and completely idle, the shell sends
-  `core.shutdown { ifIdle: true }` so it can start the matching bundled core binary and
-  upgrade bundled plugins (busy cores are left running). If no core answers, it starts
+  `core.shutdown { ifIdle: true }` and waits until it releases its socket, data-directory
+  lock and executable before starting the matching bundled core binary and upgrading
+  bundled plugins (busy cores are left running). If no core answers, it starts
   the core binary bundled with it (never one from `PATH`) as
-  `kumikit serve --bundled-plugins <dir>`, detached so agents keep running when the window
-  closes, and waits for its `ready` line. If two windows start a core at once, the second
-  core fails on the data-directory lock and its window connects to the first.
+  `kumikit serve --bundled-plugins <dir> --exit-when-idle-ms 2000`, detached so running
+  agent turns keep going when the window closes, and waits for its `ready` line. Once all
+  clients disconnect (after the grace window, so page reloads and quick reconnects reuse
+  the core) and no agent turns or ready queued messages remain, the desktop-started core
+  exits cleanly; standalone `kumikit serve`, `--listen`, and SSH-started cores stay up
+  without an idle exit. On app exit the shell closes its bridge connections cleanly. If
+  two windows start a core at once, the second core fails on the data-directory lock and
+  its window connects to the first.
 - **Connection bridge:** `bridge_connect(profile, channel)` returns a connection id,
   `bridge_send(connection, line)` sends one JSON-RPC message, and `bridge_close(connection)`
   closes it. Incoming messages arrive in order on the channel, followed by a `closed`
@@ -85,12 +91,15 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   auto-install is supported), `app_update_check` (fetches and verifies the signed `release.json`
   manifest; never called automatically unless the user opts into automatic updates),
   `app_update_download` (downloads and SHA-256-verifies the platform installer into
-  `<client data>/updates/`), and `app_update_apply({ version, ifIdle? })` (stops the local core
-  with `core.shutdown { ifIdle }`, replaces/launches the updated app on AppImage, macOS `.app` or
-  Windows NSIS (the installer runs with `/S /UPDATE /R`, so it restarts the app once
-  installed), or stages the verified `.deb`/`.rpm` package for manual install on system-packaged
-  Linux installs). Overridable via `KUMIKIT_UPDATE_URL` and `KUMIKIT_UPDATE_KEY` for tests and
-  mirrors.
+  `<client data>/updates/`), and `app_update_apply({ version, ifIdle? })` (blocks local
+  reconnects from restarting the core, stops the local core with `core.shutdown { ifIdle }`,
+  closes open local bridge connections, waits until the core releases its transport,
+  `core.lock` and Windows executable handle, then replaces/launches the updated app on
+  AppImage, macOS `.app` or Windows NSIS — launching the installer detached with
+  `/S /UPDATE /R` immediately before the shell exits so it restarts the app once installed
+  — or stages the verified `.deb`/`.rpm` package for manual install on system-packaged
+  Linux installs). Overridable via `KUMIKIT_UPDATE_URL` and `KUMIKIT_UPDATE_KEY` for tests
+  and mirrors.
 - **Client plugin store:** `client_plugins_list`, `client_plugins_install(path)` and
   `client_plugins_remove(id)`.
   Installs UI plugin and theme packages into `<client data>/ui-plugins/<id>/<version>/`,
@@ -150,7 +159,9 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
 The shell holds the client data directory ([01](01-architecture.md#data-directories)) and
 puts the webview's storage inside it. For tests and development, environment variables
 override the defaults: `KUMIKIT_SOCKET` (the local address), `KUMIKIT_CORE_DATA_DIR`,
-`KUMIKIT_CLIENT_DATA_DIR`, `KUMIKIT_CORE_BIN` (the core binary to start), `KUMIKIT_SSH`
+`KUMIKIT_CLIENT_DATA_DIR`, `KUMIKIT_CORE_BIN` (the core binary to start),
+`KUMIKIT_LOCAL_IDLE_EXIT_MS` (idle-exit grace in milliseconds for the desktop-started
+local core, or `0`/`off` to disable), `KUMIKIT_SSH`
 (the `ssh` program), `KUMIKIT_CLIENT_SECRETS=file`, `KUMIKIT_DEFAULT_REGISTRY` (the
 default registry URL, also read by the core), and the app's
 resource directories `KUMIKIT_UI_DIR`, `KUMIKIT_BUNDLED_UI_PLUGINS` and
