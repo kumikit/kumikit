@@ -1,4 +1,4 @@
-<!-- Zed-inspired thin bottom status bar: global action icons (plugins, settings, theme,
+<!-- Zed-inspired thin bottom status bar: global action icons (plugins, settings,
      commands) on the left; plugin status items, pane count and core connection status on
      the right. -->
 <script lang="ts">
@@ -43,15 +43,6 @@
       onclick={() => (kernel.main = kernel.main.kind === 'settings' ? { kind: 'tab' } : { kind: 'settings' })}
     >
       <Icon name="settings" size={12} />
-    </button>
-    <button
-      type="button"
-      class="bar-btn"
-      aria-label={kernel.theme.appearance === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-      title={kernel.theme.appearance === 'dark' ? 'Switch to light appearance' : 'Switch to dark appearance'}
-      onclick={() => kernel.toggleAppearance()}
-    >
-      <Icon name={kernel.theme.appearance === 'dark' ? 'sun' : 'moon'} size={12} />
     </button>
     <button
       type="button"
