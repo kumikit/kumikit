@@ -23,7 +23,9 @@ inter-thread tools on by default, usage statistics and plan limits, themes as JS
 Settings → Agents, Settings → About with per-core resource usage, and repeating scheduled
 prompts — `v0.1.0-m9.3`, protocol 0.14) and M10 (plugin surfaces and capabilities: view
 tabs, placements, popovers and dialogs, plugin topics, files, PTY sessions, browser
-webviews and the port proxy — `v0.1.0-m10.1`, protocol 0.17;
+webviews and the port proxy, plus login-shell `PATH` and per-program paths, SSH
+`bridge --start` auto-start, and reliable Windows updater / idle local core shutdown —
+closed and released as `v0.1.0`, protocol 0.18;
 [plan](docs/plans/2026-11-29-m10-plugin-surfaces.md)) are done. Done so far:
 `kumikit serve`, the kernel, WASM plugins (WIT
 0.2.0 plus `kumikit:tool@0.1.0`, `kumikit:turn@0.1.0`, `kumikit:threads@0.2.0`,

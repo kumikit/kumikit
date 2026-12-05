@@ -8,7 +8,7 @@
   [ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md),
   [ADR 0041](../decisions/0041-kernel-owned-pty-sessions.md),
   [ADR 0042](../decisions/0042-native-browser-webview-and-local-port-proxy.md)).
-- **Status:** done (all four phases merged and released as `v0.1.0-m10.1`)
+- **Status:** done (closed; all four phases and follow-up polish merged and released as `v0.1.0`)
 
 ## What each future plugin needs
 

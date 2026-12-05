@@ -3,7 +3,7 @@
  * - Resizable & collapsible left sidebar (tree vs. flat threads view), persisted across reload.
  * - Inline new-thread composer with Agent & Model selection underneath the composer (no popup).
  * - Splitting opens a fresh new thread in the new pane rather than duplicating the active thread.
- * - Top bar holds sidebar toggles & split buttons; status bar holds plugins/settings/theme/commands
+ * - Top bar holds sidebar toggles & split buttons; status bar holds plugins/settings/commands
  *   on the bottom-left and connection status on the bottom-right.
  * - Resizable right inspector dock with plugin dropdown (opens new tab or focuses existing tab)
  *   and closable tabs, passing WCAG AA axe checks in dark and light themes.
@@ -62,12 +62,13 @@ test('sidebars resize and collapse, splits start new threads, and right inspecto
   // Verify core icon uses the connected state styling.
   await expect(page.locator('[data-core-status="connected"]')).toBeVisible();
 
-  // Verify status bar layout: plugins, settings, theme, commands on left; Connected on right;
-  // no sidebar toggles or duplicate Changes/Commands buttons in footer.
+  // Verify status bar layout: plugins, settings, commands on left; Connected on right;
+  // no theme toggle, sidebar toggles, or duplicate Changes/Commands buttons in footer.
   const footer = page.locator('footer');
   await expect(footer.getByRole('button', { name: 'Manage plugins' })).toBeVisible();
   await expect(footer.getByRole('button', { name: 'Open settings' })).toBeVisible();
   await expect(footer.getByRole('button', { name: 'Command palette' })).toBeVisible();
+  await expect(footer.getByRole('button', { name: /Switch to (light|dark) theme/ })).toHaveCount(0);
   await expect(footer.getByRole('status').filter({ hasText: 'Connected' })).toBeVisible();
   await expect(footer.getByRole('button', { name: /Toggle (left|right)/ })).toHaveCount(0);
 
