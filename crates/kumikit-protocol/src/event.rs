@@ -7,9 +7,9 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use crate::model::{
-    Approval, ApprovalId, HandoffMode, ModelUsage, ProviderLimits, ProviderModel, QueueEntryId,
-    Resolution, SlashCommand, Thread, ThreadId, Timestamp, TurnId, TurnOutcome, TurnPurpose,
-    UserInput,
+    Approval, ApprovalId, HandoffMode, ModelUsage, ProviderLimits, ProviderModel, QuestionAnswer,
+    QueueEntryId, Resolution, SlashCommand, Thread, ThreadId, Timestamp, TurnId, TurnOutcome,
+    TurnPurpose, UserInput,
 };
 
 /// `turn.started`: the kernel started a turn for a user message.
@@ -170,6 +170,10 @@ pub struct ApprovalResolved {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub plugin: Option<String>,
+    /// The answers to the approval's questions, when it had any and was allowed (ADR 0047).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub answers: Option<Vec<QuestionAnswer>>,
 }
 
 /// `usage`: tokens (and optionally cost) used by a turn so far.

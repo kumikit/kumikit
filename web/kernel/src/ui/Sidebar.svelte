@@ -1205,9 +1205,13 @@
   .archived-label {
     flex: 1;
   }
+  /* The rows' menu buttons sit at the right edge. A classic scrollbar takes its own gutter
+     (`scrollbar-gutter`), but an overlay scrollbar (WebKitGTK, macOS) is drawn on top of the
+     content, so the right padding keeps the buttons clear of it. */
   .archived-list {
-    padding: 0;
+    padding: 0 12px 0 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     max-height: 200px;
   }
   .archived-thread {

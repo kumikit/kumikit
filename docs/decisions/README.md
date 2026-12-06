@@ -70,3 +70,4 @@ Small, local choices do not need one; a clear commit message is enough.
 | [0044](0044-release-channels.md) | Stable and nightly release channels | Accepted |
 | [0045](0045-github-issues-and-milestones.md) | Track work in GitHub issues, milestones and a project board | Accepted |
 | [0046](0046-moving-back-from-nightly-to-stable.md) | Moving back from nightly to stable when the data allows | Accepted |
+| [0047](0047-structured-questions-on-approvals.md) | Structured questions on approvals | Accepted |

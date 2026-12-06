@@ -28,6 +28,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0017_forks_and_side_threads.sql"),
     include_str!("../../migrations/0018_thread_options.sql"),
     include_str!("../../migrations/0019_usage.sql"),
+    include_str!("../../migrations/0020_approval_questions.sql"),
 ];
 
 /// The data schema this build reads and writes: the version [`MIGRATIONS`] migrate to. An
@@ -85,8 +86,8 @@ mod tests {
     #[test]
     fn fresh_database_reaches_latest() {
         let mut conn = Connection::open_in_memory().unwrap();
-        assert_eq!(migrate(&mut conn, MIGRATIONS).unwrap(), 19);
-        assert_eq!(version(&conn), 19);
+        assert_eq!(migrate(&mut conn, MIGRATIONS).unwrap(), 20);
+        assert_eq!(version(&conn), 20);
         let tables: i64 = conn
             .query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type = 'table'
@@ -110,7 +111,7 @@ mod tests {
             [],
         )
         .unwrap();
-        assert_eq!(migrate(&mut conn, MIGRATIONS).unwrap(), 19);
+        assert_eq!(migrate(&mut conn, MIGRATIONS).unwrap(), 20);
         let n: i64 = conn
             .query_row("SELECT count(*) FROM workspaces", [], |r| r.get(0))
             .unwrap();

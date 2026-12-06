@@ -8,8 +8,8 @@ use ts_rs::TS;
 
 use crate::event::{EventNotification, QueueEntry, QueueHold, QueueTrigger};
 use crate::model::{
-    Approval, ApprovalId, Decision, PermissionMode, ProviderLimits, QueueEntryId, Thread, ThreadId,
-    Timestamp, Turn, TurnId, UserInput, Workspace, WorkspaceId,
+    Approval, ApprovalId, Decision, PermissionMode, ProviderLimits, QuestionAnswer, QueueEntryId,
+    Thread, ThreadId, Timestamp, Turn, TurnId, UserInput, Workspace, WorkspaceId,
 };
 
 /// A request method: name, params and result.
@@ -1432,11 +1432,16 @@ pub struct QueueMoveParams {
 /// Params of `thread.respondApproval`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
 pub struct RespondApprovalParams {
     /// The approval.
     pub approval: ApprovalId,
     /// The answer.
     pub decision: Decision,
+    /// Answers to the approval's questions (ADR 0047): required with `allow` when it has
+    /// questions, refused otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<Vec<QuestionAnswer>>,
 }
 
 /// Params of `events.subscribe`.

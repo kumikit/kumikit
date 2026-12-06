@@ -515,6 +515,7 @@ impl Kernel {
                         decision: Resolution::Cancelled,
                         by: None,
                         plugin: None,
+                        answers: None,
                     }),
                 )
                 .await?;
@@ -687,7 +688,7 @@ impl Kernel {
             .store
             .read(move |c| repo::approval_get(c, &id))
             .await?
-            .map(|(thread, _, _)| thread)
+            .map(|row| row.thread)
             .ok_or_else(|| KernelError::NotFound(format!("no approval {approval}")))
     }
 

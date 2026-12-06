@@ -161,7 +161,7 @@ async fn core_shutdown_closes_other_connected_clients() {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "core.hello",
-            "params": { "protocol": "0.19", "client": { "name": "observer", "version": "0" } }
+            "params": { "protocol": "0.20", "client": { "name": "observer", "version": "0" } }
         });
         write
             .write_all(format!("{hello}\n").as_bytes())

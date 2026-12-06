@@ -14,6 +14,7 @@ mod kernel;
 pub mod plugins;
 pub mod process;
 pub mod provider;
+pub mod questions;
 pub mod redact;
 pub mod repo;
 pub mod schedule;

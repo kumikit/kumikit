@@ -230,6 +230,12 @@ impl Runtime {
                     |s| s,
                 )
                 .map_err(|e| e.to_string())?;
+                // Providers asking structured questions on approvals import it (ADR 0047).
+                bindings::ask::kumikit::ask::questions::add_to_linker::<
+                    HostState,
+                    HasSelf<HostState>,
+                >(&mut provider, |s| s)
+                .map_err(|e| e.to_string())?;
                 add_host_v3_imports(&mut provider).map_err(|e| e.to_string())?;
                 add_host_v4_imports(&mut provider).map_err(|e| e.to_string())?;
                 let mut tool = wasi_linker(engine.engine()).map_err(|e| e.to_string())?;

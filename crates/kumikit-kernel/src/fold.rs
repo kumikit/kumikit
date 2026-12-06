@@ -161,6 +161,7 @@ mod tests {
             kind: "tool".into(),
             summary: "s".into(),
             detail: None,
+            questions: Vec::new(),
             status: ApprovalStatus::Pending,
         };
         let events = [
@@ -193,6 +194,7 @@ mod tests {
                 decision: Resolution::Allow,
                 by: None,
                 plugin: None,
+                answers: None,
             }),
         );
         assert_eq!(f.status, ThreadStatus::Running);
