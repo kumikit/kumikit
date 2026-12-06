@@ -110,6 +110,8 @@ export interface Settings {
   welcomeDone: boolean;
   /** Opt-in automatic desktop updates, applied only when all agents are idle (default false). */
   autoUpdate: boolean;
+  /** Release channel to update from; absent: the channel of the running build. */
+  updateChannel?: 'stable' | 'nightly';
   /** Opt-in automatic matching `kumikit` sync on SSH hosts (default false). */
   autoSyncSsh: boolean;
   /** Whether to show custom minimize/maximize/close buttons in the top bar (borderless desktop). */
@@ -235,6 +237,7 @@ export function parseSettings(text: string | null): Settings {
     autoSyncSsh: r.autoSyncSsh === true,
     windowButtons: r.windowButtons === 'show' || r.windowButtons === 'hide' ? r.windowButtons : 'auto',
   };
+  if (r.updateChannel === 'stable' || r.updateChannel === 'nightly') s.updateChannel = r.updateChannel;
   if (typeof r.themeVariant === 'string') s.themeVariant = r.themeVariant;
   if (Array.isArray(r.openInspectorTabs)) s.openInspectorTabs = strings(r.openInspectorTabs);
   if (typeof r.activeInspectorTab === 'string') s.activeInspectorTab = r.activeInspectorTab;

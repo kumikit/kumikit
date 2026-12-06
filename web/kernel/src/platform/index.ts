@@ -183,11 +183,16 @@ export interface SshSyncResult {
 
 export type AppInstallKind = 'appimage' | 'deb' | 'rpm' | 'macos_app' | 'windows_nsis' | 'unsupported';
 
+/** Release channel: tested `stable` releases or daily `nightly` builds of `main`. */
+export type ReleaseChannel = 'stable' | 'nightly';
+
 export interface AppUpdateInfo {
   currentVersion: string;
   target: string;
   installKind: AppInstallKind;
   canAutoInstall: boolean;
+  /** The channel this build belongs to, followed unless the user picks another. */
+  channel: ReleaseChannel;
   stagedVersion?: string;
 }
 
@@ -195,6 +200,8 @@ export interface AppUpdateCheckResult {
   currentVersion: string;
   latestVersion: string;
   updateAvailable: boolean;
+  /** The channel that was checked. */
+  channel: ReleaseChannel;
   tag: string;
   publishedAt: string;
   notesUrl: string;
@@ -331,7 +338,8 @@ export interface Platform {
   /** Signed desktop application updates through the shell (absent in a browser). */
   readonly updates?: {
     info(): Promise<AppUpdateInfo>;
-    check(): Promise<AppUpdateCheckResult>;
+    /** Checks `channel` (default: the last one checked, else the build's channel). */
+    check(channel?: ReleaseChannel): Promise<AppUpdateCheckResult>;
     download(): Promise<AppUpdateDownloadResult>;
     apply(version: string, ifIdle: boolean): Promise<AppUpdateApplyResult>;
   };

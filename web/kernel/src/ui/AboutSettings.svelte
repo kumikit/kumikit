@@ -3,7 +3,7 @@
      idle-gated automatic updates, and the SSH remote core auto-sync preference. -->
 <script lang="ts">
   import type { Kernel } from '../app.svelte';
-  import type { AppInstallKind } from '../platform/index';
+  import type { AppInstallKind, ReleaseChannel } from '../platform/index';
   import ResourceUsage from './ResourceUsage.svelte';
 
   let { kernel }: { kernel: Kernel } = $props();
@@ -12,6 +12,19 @@
   const home = $derived(kernel.connections[0]);
   const autoUpdate = $derived(kernel.settings.value.autoUpdate);
   const autoSyncSsh = $derived(kernel.settings.value.autoSyncSsh);
+
+  const channels: { id: ReleaseChannel; title: string; desc: string }[] = [
+    {
+      id: 'stable',
+      title: 'Stable',
+      desc: 'Tested releases, a few times a year, with fixes in between.',
+    },
+    {
+      id: 'nightly',
+      title: 'Nightly',
+      desc: 'A build of the latest code every day. New features first; expect bugs.',
+    },
+  ];
 
   const installKindLabel: Record<AppInstallKind, string> = {
     appimage: 'Linux AppImage (in-place updates)',
@@ -171,6 +184,34 @@
   <ResourceUsage {kernel} />
 
   {#if u.supported}
+    <section class="section" aria-labelledby="kk-channel-heading">
+      <h3 id="kk-channel-heading">Update channel</h3>
+      <div class="channels" role="radiogroup" aria-labelledby="kk-channel-heading">
+        {#each channels as ch (ch.id)}
+          <label class="toggle-card">
+            <input
+              type="radio"
+              name="kk-update-channel"
+              value={ch.id}
+              checked={u.channel === ch.id}
+              disabled={u.phase === 'checking' || u.phase === 'downloading' || u.phase === 'applying'}
+              onchange={() => void u.setChannel(ch.id)}
+            />
+            <div class="opt-body">
+              <span class="opt-title">{ch.title}</span>
+              <span class="opt-desc">{ch.desc}</span>
+            </div>
+          </label>
+        {/each}
+      </div>
+      {#if u.info && u.channel !== u.info.channel && u.channel === 'stable'}
+        <p class="hint">
+          This build is a nightly. Kumikit does not downgrade: it moves to stable when stable has a release newer than
+          v{u.info.currentVersion}.
+        </p>
+      {/if}
+    </section>
+
     <section class="section" aria-labelledby="kk-auto-updates-heading">
       <h3 id="kk-auto-updates-heading">Automatic updates</h3>
       <label class="toggle-card">
@@ -322,6 +363,11 @@
     display: grid;
     gap: 8px;
   }
+  .channels {
+    display: grid;
+    gap: 8px;
+  }
+
   .toggle-card {
     display: flex;
     align-items: flex-start;

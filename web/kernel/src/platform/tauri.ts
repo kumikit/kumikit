@@ -107,7 +107,7 @@ export function tauriPlatform(): Platform {
     },
     updates: {
       info: () => call<AppUpdateInfo>('app_update_info'),
-      check: () => call<AppUpdateCheckResult>('app_update_check'),
+      check: (channel) => call<AppUpdateCheckResult>('app_update_check', { channel }),
       download: () => call<AppUpdateDownloadResult>('app_update_download'),
       apply: (version, ifIdle) => call<AppUpdateApplyResult>('app_update_apply', { request: { version, ifIdle } }),
     },

@@ -116,7 +116,7 @@ export function relayPlatform(): Platform {
     },
     updates: {
       info: () => profileCall<AppUpdateInfo>('/updates/info'),
-      check: () => profileCall<AppUpdateCheckResult>('/updates/check', post({})),
+      check: (channel) => profileCall<AppUpdateCheckResult>('/updates/check', post({ channel })),
       download: () => profileCall<AppUpdateDownloadResult>('/updates/download', post({})),
       apply: (version, ifIdle) => profileCall<AppUpdateApplyResult>('/updates/apply', post({ version, ifIdle })),
     },

@@ -10,6 +10,7 @@ import {
   type AppUpdateDownloadResult,
   type AppUpdateInfo,
   type Platform,
+  type ReleaseChannel,
 } from '../platform/index';
 import type { SettingsStore } from '../settings/settings.svelte';
 
@@ -24,6 +25,11 @@ export type UpdatePhase =
   | 'applying'
   | 'applied'
   | 'error';
+
+/** The channel a version belongs to: `X.Y.Z-nightly.N` is nightly, anything else stable. */
+export function channelOf(version: string): ReleaseChannel {
+  return /^v?\d+\.\d+\.\d+-nightly\./.test(version.trim()) ? 'nightly' : 'stable';
+}
 
 /** Default interval between opt-in background checks: 6 hours. */
 export const AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -91,6 +97,27 @@ export class UpdateManager {
     return this.#settings.value.autoUpdate;
   }
 
+  /** The channel updates come from: the user's choice, else the running build's channel. */
+  get channel(): ReleaseChannel {
+    return this.#settings.value.updateChannel ?? this.info?.channel ?? 'stable';
+  }
+
+  /**
+   * Follows another release channel and checks it at once. A download staged from the
+   * old channel is forgotten. Moving to a channel whose latest release is older than this
+   * build offers nothing until that channel catches up (no downgrades).
+   */
+  async setChannel(channel: ReleaseChannel): Promise<void> {
+    const buildChannel = this.info?.channel ?? 'stable';
+    this.#settings.update({ updateChannel: channel === buildChannel ? undefined : channel });
+    this.checkResult = undefined;
+    if (this.downloaded && channelOf(this.downloaded.version) !== channel) {
+      this.downloaded = undefined;
+    }
+    this.phase = 'idle';
+    if (this.#platform.updates) await this.checkNow();
+  }
+
   get hasAttention(): boolean {
     return (
       this.phase === 'available' ||
@@ -112,7 +139,11 @@ export class UpdateManager {
     if (!this.#platform.updates) return;
     try {
       this.info = await this.#platform.updates.info();
-      if (this.info.stagedVersion && this.info.stagedVersion !== this.info.currentVersion) {
+      if (
+        this.info.stagedVersion &&
+        this.info.stagedVersion !== this.info.currentVersion &&
+        channelOf(this.info.stagedVersion) === this.channel
+      ) {
         this.downloaded = {
           version: this.info.stagedVersion,
           path: '',
@@ -164,7 +195,7 @@ export class UpdateManager {
       this.phase = 'checking';
     }
     try {
-      const res = await this.#platform.updates.check();
+      const res = await this.#platform.updates.check(this.channel);
       this.checkResult = res;
       this.lastCheckedAt = new Date().toISOString();
       if (!res.updateAvailable) {

@@ -661,6 +661,7 @@ fi
             published_at: "2026-11-25T00:00:00Z".into(),
             notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.1.0-m8".into(),
             notes: None,
+            channel: None,
             core,
             desktop: BTreeMap::new(),
         };

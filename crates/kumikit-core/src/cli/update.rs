@@ -8,7 +8,9 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use kumikit_protocol::APP_VERSION;
 use kumikit_protocol::methods::{CoreActivity, CoreShutdown, Empty, ShutdownParams};
-use kumikit_registry::release::{ReleaseClient, current_target, extract_core_bundle};
+use kumikit_registry::release::{
+    ReleaseChannel, ReleaseClient, current_target, extract_core_bundle,
+};
 
 use super::{Out, Rpc, Target, confirm};
 
@@ -23,12 +25,17 @@ pub struct UpdateOptions {
     pub wait_idle: bool,
     /// Stop a running core even if agents are active.
     pub force: bool,
+    /// Release channel to follow; default: the channel of the running build.
+    pub channel: Option<ReleaseChannel>,
 }
 
 /// Checks for and installs a newer signed `kumikit` binary (or the enclosing AppImage
 /// when invoked through an AppImage's CLI forwarding) for the current platform.
 pub async fn self_update(target: &Target, options: UpdateOptions, out: &mut dyn Out) -> Result<()> {
-    let client = ReleaseClient::from_env(&crate::paths::process_env)
+    let channel = options
+        .channel
+        .unwrap_or_else(|| ReleaseChannel::of_version(APP_VERSION));
+    let client = ReleaseClient::from_env(&crate::paths::process_env, channel)
         .context("cannot configure release client")?;
     let exe = std::env::current_exe().context("cannot determine current kumikit binary path")?;
     if let Some((appimage_path, asset_key)) =
@@ -450,6 +457,7 @@ mod tests {
             published_at: "2026-11-25T00:00:00Z".into(),
             notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.2.0".into(),
             notes: None,
+            channel: None,
             core,
             desktop: BTreeMap::new(),
         };
@@ -485,6 +493,7 @@ mod tests {
                 yes: true,
                 wait_idle: false,
                 force: false,
+                channel: None,
             },
             &mut out,
         )
@@ -510,6 +519,7 @@ mod tests {
                 yes: true,
                 wait_idle: false,
                 force: false,
+                channel: None,
             },
             &mut out,
         )
@@ -578,6 +588,7 @@ mod tests {
             published_at: "2026-11-27T00:00:00Z".into(),
             notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.2.0".into(),
             notes: None,
+            channel: None,
             core: BTreeMap::new(),
             desktop,
         };
@@ -611,6 +622,7 @@ mod tests {
                 yes: true,
                 wait_idle: false,
                 force: false,
+                channel: None,
             },
             &mut out,
         )
