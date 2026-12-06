@@ -2,6 +2,10 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-24
+- **Note (2026-12-06):** The plugin no longer has its own repository. Since `v0.1.0-m8.1`
+  it lives in this repository under [`plugins/threads`](../../plugins/threads) and ships
+  preinstalled in `core-plugins/` ([10-distribution](../spec/10-distribution.md#bundled-core-plugins)).
+  `kumikit/kumikit-plugin-threads` is archived. The rest of this record is unchanged.
 
 ## Context
 
