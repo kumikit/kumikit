@@ -71,7 +71,6 @@ test-plugins/            # plugins and helper programs used only by tests
 docs/
   spec/                  # this specification
   decisions/             # architecture decision records
-  plans/                 # working plans for multi-step changes
 ```
 
 ## Dependency rules

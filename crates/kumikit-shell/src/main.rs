@@ -258,10 +258,17 @@ fn app_update_info(shell: State<'_, Shell>) -> UpdateInfo {
     shell.updater.info()
 }
 
-/// Checks the signed release manifest for a newer Kumikit version.
+/// Checks the signed release manifest of `channel` (`stable` or `nightly`; default: the
+/// last one checked, else this build's channel) for a newer Kumikit version.
 #[tauri::command]
-async fn app_update_check(shell: State<'_, Shell>) -> Result<UpdateCheckResult, CommandError> {
-    shell.updater.check().await
+async fn app_update_check(
+    shell: State<'_, Shell>,
+    channel: Option<String>,
+) -> Result<UpdateCheckResult, CommandError> {
+    shell
+        .updater
+        .check(kumikit_shell::updater::parse_channel(channel.as_deref())?)
+        .await
 }
 
 /// Downloads and SHA-256-verifies the latest platform installer.

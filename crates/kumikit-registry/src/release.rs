@@ -27,10 +27,72 @@ pub const RELEASE_MANIFEST_FORMAT: u32 = 1;
 /// Canonical file name signed inside `release.json.sig`.
 pub const RELEASE_MANIFEST_NAME: &str = "release.json";
 
-/// Default URL for the latest signed release manifest (works for both pre-1.0 milestone
-/// releases and 1.0+ releases). Overridable via `KUMIKIT_UPDATE_URL`.
+/// Default URL for the latest signed **stable** release manifest. It is also the URL every
+/// release before channels existed checks, so it must keep serving stable releases.
+/// Overridable via `KUMIKIT_UPDATE_URL`.
 pub const DEFAULT_RELEASE_URL: &str =
     "https://raw.githubusercontent.com/kumikit/kumikit/release-manifest/release.json";
+
+/// Default URL for the latest signed **nightly** release manifest. Overridable via
+/// `KUMIKIT_UPDATE_URL`.
+pub const DEFAULT_NIGHTLY_RELEASE_URL: &str =
+    "https://raw.githubusercontent.com/kumikit/kumikit/release-manifest/nightly/release.json";
+
+/// Pre-release prefix that marks a nightly build (`0.2.0-nightly.20261206`).
+pub const NIGHTLY_PRERELEASE_PREFIX: &str = "nightly.";
+
+/// Release channel a build belongs to and follows for updates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseChannel {
+    /// Tested releases (`X.Y.Z`), cut from a release branch.
+    #[default]
+    Stable,
+    /// Daily builds of `main` (`X.Y.Z-nightly.YYYYMMDD`).
+    Nightly,
+}
+
+impl ReleaseChannel {
+    /// The channel a version belongs to: a `nightly.` pre-release is nightly, anything else
+    /// (including the older `-mN` milestone pre-releases) is stable.
+    pub fn of_version(version: &str) -> Self {
+        match semver::Version::parse(normalize_version(version)) {
+            Ok(v) if v.pre.as_str().starts_with(NIGHTLY_PRERELEASE_PREFIX) => Self::Nightly,
+            _ => Self::Stable,
+        }
+    }
+
+    /// Parses `stable` or `nightly`.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "stable" => Some(Self::Stable),
+            "nightly" => Some(Self::Nightly),
+            _ => None,
+        }
+    }
+
+    /// The channel name (`stable` or `nightly`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Nightly => "nightly",
+        }
+    }
+
+    /// The official manifest URL for this channel.
+    pub fn default_url(self) -> &'static str {
+        match self {
+            Self::Stable => DEFAULT_RELEASE_URL,
+            Self::Nightly => DEFAULT_NIGHTLY_RELEASE_URL,
+        }
+    }
+}
+
+impl std::fmt::Display for ReleaseChannel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 /// Default URL prefix for per-tag GitHub Release assets (`{prefix}{tag}/release.json`).
 pub const DEFAULT_TAG_URL_PREFIX: &str = "https://github.com/kumikit/kumikit/releases/download/";
@@ -104,6 +166,10 @@ pub struct ReleaseManifest {
     /// Optional short release summary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    /// Channel this manifest was published to. Signed, so a nightly manifest cannot be
+    /// served as a stable one. Absent in manifests from before channels: those are stable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<ReleaseChannel>,
     /// Standalone `kumikit` core/CLI archives keyed by Rust target triple.
     #[serde(default)]
     pub core: BTreeMap<String, ReleaseAsset>,
@@ -112,6 +178,13 @@ pub struct ReleaseManifest {
     /// `windows-x86_64-nsis`).
     #[serde(default)]
     pub desktop: BTreeMap<String, ReleaseAsset>,
+}
+
+impl ReleaseManifest {
+    /// The channel this manifest belongs to (`stable` when the field is absent).
+    pub fn effective_channel(&self) -> ReleaseChannel {
+        self.channel.unwrap_or_default()
+    }
 }
 
 /// Result of comparing a running version against the latest signed release manifest.
@@ -259,11 +332,14 @@ pub fn signature_url(manifest_url: &str) -> String {
     format!("{}.sig{}", &manifest_url[..split], &manifest_url[split..])
 }
 
-/// Configured manifest URL: `KUMIKIT_UPDATE_URL` or [`DEFAULT_RELEASE_URL`].
-pub fn default_release_url(env: &dyn Fn(&str) -> Option<String>) -> String {
+/// Configured manifest URL for `channel`: `KUMIKIT_UPDATE_URL` or the channel's official URL.
+pub fn default_release_url(
+    env: &dyn Fn(&str) -> Option<String>,
+    channel: ReleaseChannel,
+) -> String {
     env("KUMIKIT_UPDATE_URL")
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_RELEASE_URL.to_owned())
+        .unwrap_or_else(|| channel.default_url().to_owned())
 }
 
 /// Configured trusted public key: `KUMIKIT_UPDATE_KEY` or [`OFFICIAL_RELEASE_KEY`].
@@ -283,18 +359,25 @@ pub struct ReleaseClient {
     manifest_fetcher: Fetcher,
     asset_fetcher: Fetcher,
     manifest_url: String,
+    /// True when `manifest_url` follows the channel (no `KUMIKIT_UPDATE_URL` override).
+    channel_url: bool,
+    channel: ReleaseChannel,
     tag_url_prefix: Option<String>,
     trusted_key: PublicKey,
 }
 
 impl ReleaseClient {
-    /// Builds a release client from environment overrides (`KUMIKIT_UPDATE_URL`,
-    /// `KUMIKIT_UPDATE_KEY`) or official defaults. Nothing is fetched until called.
-    pub fn from_env(env: &dyn Fn(&str) -> Option<String>) -> Result<Self, ReleaseError> {
+    /// Builds a release client for `channel` from environment overrides
+    /// (`KUMIKIT_UPDATE_URL`, `KUMIKIT_UPDATE_KEY`) or official defaults. Nothing is fetched
+    /// until called.
+    pub fn from_env(
+        env: &dyn Fn(&str) -> Option<String>,
+        channel: ReleaseChannel,
+    ) -> Result<Self, ReleaseError> {
         let custom_url = env("KUMIKIT_UPDATE_URL").filter(|s| !s.trim().is_empty());
         let manifest_url = custom_url
             .clone()
-            .unwrap_or_else(|| DEFAULT_RELEASE_URL.to_owned());
+            .unwrap_or_else(|| channel.default_url().to_owned());
         let tag_url_prefix = if custom_url.is_some() {
             None
         } else {
@@ -304,14 +387,16 @@ impl ReleaseClient {
         Ok(ReleaseClient {
             manifest_fetcher: Fetcher::new(Limits::default()),
             asset_fetcher: Fetcher::new(asset_limits()),
+            channel_url: custom_url.is_none(),
             manifest_url,
+            channel,
             tag_url_prefix,
             trusted_key,
         })
     }
 
-    /// Builds a release client with explicit fetcher, manifest URL and trusted public key
-    /// (used by tests and custom mirrors).
+    /// Builds a stable-channel release client with an explicit fetcher, manifest URL and
+    /// trusted public key (used by tests and custom mirrors).
     pub fn with_config(
         fetcher: Fetcher,
         manifest_url: impl Into<String>,
@@ -321,9 +406,26 @@ impl ReleaseClient {
             manifest_fetcher: fetcher.clone(),
             asset_fetcher: fetcher,
             manifest_url: manifest_url.into(),
+            channel_url: false,
+            channel: ReleaseChannel::Stable,
             tag_url_prefix: None,
             trusted_key,
         }
+    }
+
+    /// Follows `channel`: [`Self::fetch_latest`] then only accepts manifests signed for it,
+    /// and the manifest URL moves to the channel's official URL unless it was overridden.
+    pub fn with_channel(mut self, channel: ReleaseChannel) -> Self {
+        if self.channel_url {
+            self.manifest_url = channel.default_url().to_owned();
+        }
+        self.channel = channel;
+        self
+    }
+
+    /// The channel this client follows.
+    pub fn channel(&self) -> ReleaseChannel {
+        self.channel
     }
 
     /// Overrides the per-tag URL prefix used by [`Self::fetch_version`].
@@ -379,9 +481,19 @@ impl ReleaseClient {
         verify_release_bytes(&manifest_bytes, &sig_text, self.trusted_key)
     }
 
-    /// Fetches and verifies the latest signed release manifest.
+    /// Fetches and verifies the latest signed release manifest of the client's channel. A
+    /// manifest signed for another channel is refused.
     pub async fn fetch_latest(&self) -> Result<ReleaseManifest, ReleaseError> {
-        self.fetch_url(&self.manifest_url).await
+        let manifest = self.fetch_url(&self.manifest_url).await?;
+        if manifest.effective_channel() != self.channel {
+            return Err(ReleaseError::Untrusted(format!(
+                "release manifest at {} is for the {} channel, expected {}",
+                self.manifest_url,
+                manifest.effective_channel(),
+                self.channel
+            )));
+        }
+        Ok(manifest)
     }
 
     /// Fetches and verifies the signed release manifest for a specific `version` (used by
@@ -400,7 +512,7 @@ impl ReleaseClient {
                 }
                 Err(first_err) => {
                     // Fall back to the configured manifest URL if it happens to be the requested version.
-                    if let Ok(m) = self.fetch_latest().await
+                    if let Ok(m) = self.fetch_url(&self.manifest_url).await
                         && normalize_version(&m.version) == norm
                     {
                         return Ok(m);
@@ -409,7 +521,8 @@ impl ReleaseClient {
                 }
             }
         }
-        let manifest = self.fetch_latest().await?;
+        // An exact version is wanted, whatever its channel: SSH sync matches the client.
+        let manifest = self.fetch_url(&self.manifest_url).await?;
         if normalize_version(&manifest.version) != norm {
             return Err(ReleaseError::Unsupported(format!(
                 "manifest offers version {}, but matching version {norm} was requested",
@@ -621,6 +734,7 @@ pub fn build_manifest_from_dir(
         }
     }
 
+    let channel = Some(ReleaseChannel::of_version(&version));
     let manifest = ReleaseManifest {
         format: RELEASE_MANIFEST_FORMAT,
         version,
@@ -628,6 +742,7 @@ pub fn build_manifest_from_dir(
         published_at: published_at.to_owned(),
         notes_url: notes_url.to_owned(),
         notes,
+        channel,
         core,
         desktop,
     };
@@ -850,6 +965,7 @@ mod tests {
             published_at: "2026-11-25T00:00:00Z".into(),
             notes_url: format!("https://github.com/kumikit/kumikit/releases/tag/v{version}"),
             notes: Some("Test release".into()),
+            channel: None,
             core,
             desktop: BTreeMap::new(),
         }
@@ -871,6 +987,128 @@ mod tests {
         assert!(is_newer("0.1.0-m10.1", "0.1.0-m10.2").unwrap());
         assert!(is_newer("0.1.0-m99", "0.1.0-m100").unwrap());
         assert!(is_newer("0.1.0-m10.1", "0.1.0").unwrap());
+    }
+
+    #[test]
+    fn channel_comes_from_the_version() {
+        assert_eq!(
+            ReleaseChannel::of_version("0.2.0-nightly.20261206"),
+            ReleaseChannel::Nightly
+        );
+        assert_eq!(
+            ReleaseChannel::of_version("v0.2.0-nightly.20261206"),
+            ReleaseChannel::Nightly
+        );
+        assert_eq!(ReleaseChannel::of_version("0.2.0"), ReleaseChannel::Stable);
+        assert_eq!(
+            ReleaseChannel::of_version("0.1.0-m10.4"),
+            ReleaseChannel::Stable
+        );
+        assert_eq!(
+            ReleaseChannel::of_version("garbage"),
+            ReleaseChannel::Stable
+        );
+        assert_eq!(
+            ReleaseChannel::parse("nightly"),
+            Some(ReleaseChannel::Nightly)
+        );
+        assert_eq!(ReleaseChannel::parse("beta"), None);
+    }
+
+    #[test]
+    fn nightlies_order_by_date_and_before_their_stable_release() {
+        assert!(is_newer("0.2.0-nightly.20261206", "0.2.0-nightly.20261207").unwrap());
+        assert!(is_newer("0.2.0-nightly.20261231", "0.2.0-nightly.20270101").unwrap());
+        // The stable release a nightly series leads to is newer than every nightly of it.
+        assert!(is_newer("0.2.0-nightly.20261231", "0.2.0").unwrap());
+        // The next series' nightlies are newer than the last stable release, and stable
+        // never offers a downgrade to a nightly user.
+        assert!(is_newer("0.2.0", "0.3.0-nightly.20270101").unwrap());
+        assert!(!is_newer("0.3.0-nightly.20270101", "0.2.1").unwrap());
+        // Older stable clients (milestone pre-releases) move to nightlies of the next version.
+        assert!(is_newer("0.1.0", "0.2.0-nightly.20261206").unwrap());
+    }
+
+    #[test]
+    fn built_manifests_carry_their_channel() {
+        let dir = tempfile::tempdir().unwrap();
+        let nightly = build_manifest_from_dir(
+            "v0.2.0-nightly.20261206",
+            dir.path(),
+            "https://example.invalid",
+            "2026-12-06T00:00:00Z",
+            "https://example.invalid/notes",
+            None,
+        )
+        .unwrap();
+        assert_eq!(nightly.channel, Some(ReleaseChannel::Nightly));
+        let stable = build_manifest_from_dir(
+            "v0.2.0",
+            dir.path(),
+            "https://example.invalid",
+            "2026-12-06T00:00:00Z",
+            "https://example.invalid/notes",
+            None,
+        )
+        .unwrap();
+        assert_eq!(stable.channel, Some(ReleaseChannel::Stable));
+        // Manifests from before channels have no field and count as stable.
+        let json = serde_json::to_string(&sample_manifest("0.1.0", "file:///x", b"x")).unwrap();
+        assert!(!json.contains("channel"));
+        let old: ReleaseManifest = serde_json::from_str(&json).unwrap();
+        assert_eq!(old.effective_channel(), ReleaseChannel::Stable);
+    }
+
+    #[test]
+    fn channel_selects_the_official_manifest_url() {
+        let none = |_: &str| None;
+        let stable = ReleaseClient::from_env(&none, ReleaseChannel::Stable).unwrap();
+        assert_eq!(stable.manifest_url(), DEFAULT_RELEASE_URL);
+        let nightly = stable.with_channel(ReleaseChannel::Nightly);
+        assert_eq!(nightly.manifest_url(), DEFAULT_NIGHTLY_RELEASE_URL);
+        assert_eq!(nightly.channel(), ReleaseChannel::Nightly);
+        // An explicit mirror URL is kept whatever the channel.
+        let mirror = |k: &str| {
+            (k == "KUMIKIT_UPDATE_URL").then(|| "https://mirror.invalid/r.json".to_owned())
+        };
+        let client = ReleaseClient::from_env(&mirror, ReleaseChannel::Stable)
+            .unwrap()
+            .with_channel(ReleaseChannel::Nightly);
+        assert_eq!(client.manifest_url(), "https://mirror.invalid/r.json");
+    }
+
+    #[tokio::test]
+    async fn a_manifest_for_another_channel_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, _) = SigningKey::generate().unwrap();
+        let mut manifest = sample_manifest("0.3.0-nightly.20270101", "file:///x", b"x");
+        manifest.channel = Some(ReleaseChannel::Nightly);
+        let (json, sig) = sign_manifest(&manifest, &key).unwrap();
+        let manifest_path = dir.path().join("release.json");
+        std::fs::write(&manifest_path, &json).unwrap();
+        std::fs::write(dir.path().join("release.json.sig"), &sig).unwrap();
+        let url = file_url(&manifest_path);
+
+        // A stable client served a (validly signed) nightly manifest refuses it.
+        let stable = ReleaseClient::with_config(Fetcher::default(), url.clone(), key.public());
+        assert!(matches!(
+            stable.check_update("0.2.0").await,
+            Err(ReleaseError::Untrusted(_))
+        ));
+        // The same manifest is fine for a nightly client.
+        let nightly = stable.with_channel(ReleaseChannel::Nightly);
+        let check = nightly.check_update("0.2.0").await.unwrap();
+        assert!(check.update_available);
+        // SSH sync asks for an exact version and accepts it from any channel.
+        let exact = ReleaseClient::with_config(Fetcher::default(), url, key.public());
+        assert_eq!(
+            exact
+                .fetch_version("0.3.0-nightly.20270101")
+                .await
+                .unwrap()
+                .version,
+            "0.3.0-nightly.20270101"
+        );
     }
 
     #[test]

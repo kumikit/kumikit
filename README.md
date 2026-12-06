@@ -54,7 +54,9 @@ first-run screen asks before it shows the registry's starter pack.
 
 Application update checks (`Settings → About` and `kumikit update`) contact GitHub
 (`raw.githubusercontent.com` and `github.com`) only when you ask, or periodically if you
-explicitly opt into **Automatic updates** (off by default). Every release manifest is
+explicitly opt into **Automatic updates** (off by default). They read the manifest of one
+release channel, stable or nightly, and changing the channel in `Settings → About` checks
+the new channel at once. Every release manifest is
 verified against Kumikit's pinned Ed25519 public key before downloading, and automatic
 updates install only after all agents are idle. SSH remote core sync downloads the matching
 signed archive locally only when you confirm (or opt into SSH auto-sync) and streams it

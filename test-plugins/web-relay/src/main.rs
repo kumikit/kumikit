@@ -677,8 +677,21 @@ async fn app_update_info(State(r): State<Arc<Relay>>) -> Response {
     axum::Json(r.updater.info()).into_response()
 }
 
-async fn app_update_check(State(r): State<Arc<Relay>>) -> Response {
-    match r.updater.check().await {
+#[derive(serde::Deserialize, Default)]
+struct UpdateCheckBody {
+    #[serde(default)]
+    channel: Option<String>,
+}
+
+async fn app_update_check(
+    State(r): State<Arc<Relay>>,
+    axum::Json(body): axum::Json<UpdateCheckBody>,
+) -> Response {
+    let channel = match kumikit_shell::updater::parse_channel(body.channel.as_deref()) {
+        Ok(c) => c,
+        Err(e) => return command_err(e),
+    };
+    match r.updater.check(channel).await {
         Ok(res) => axum::Json(res).into_response(),
         Err(e) => command_err(e),
     }

@@ -87,9 +87,11 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   the remote core if needed).
   After a profile is added the webview never sees its address again.
 - **Application updates** ([ADR 0031](../decisions/0031-signed-release-manifest-and-updates.md)):
-  `app_update_info` (current stamped version, target triple, install kind and whether in-place
-  auto-install is supported), `app_update_check` (fetches and verifies the signed `release.json`
-  manifest; never called automatically unless the user opts into automatic updates),
+  `app_update_info` (current stamped version, target triple, install kind, whether in-place
+  auto-install is supported, and the build's release channel), `app_update_check({ channel? })`
+  (fetches and verifies the signed `release.json` manifest of the `stable` or `nightly` channel,
+  [ADR 0044](../decisions/0044-release-channels.md); default: the last channel checked, else the
+  build's; never called automatically unless the user opts into automatic updates),
   `app_update_download` (downloads and SHA-256-verifies the platform installer into
   `<client data>/updates/`), and `app_update_apply({ version, ifIdle? })` (blocks local
   reconnects from restarting the core, stops the local core with `core.shutdown { ifIdle }`,
@@ -317,7 +319,8 @@ the core has no agent.
 **Settings → About** (the last page of the Client group, also opened by the page id
 `updates`, where the status bar's update notice points) shows:
 
-- the app's version and how it was installed, the signed update check and install, and
+- the app's version and how it was installed, the signed update check and install, the
+  update channel (stable or nightly, [ADR 0044](../decisions/0044-release-channels.md)), and
   the automatic update and SSH sync options ([ADR 0031](../decisions/0031-signed-release-manifest-and-updates.md));
 - **Resource usage** for each connected core, from `core.stats`: the core's memory, its
   active agents (turns running or awaiting approval), the programs it runs, its database

@@ -67,3 +67,5 @@ Small, local choices do not need one; a clear commit message is enough.
 | [0041](0041-kernel-owned-pty-sessions.md) | Kernel-owned PTY sessions for terminals | Accepted |
 | [0042](0042-native-browser-webview-and-local-port-proxy.md) | Native browser webviews in the shell and a local port proxy in the core | Accepted |
 | [0043](0043-login-shell-path-and-program-paths.md) | Programs found through the login shell, and per-program paths | Accepted |
+| [0044](0044-release-channels.md) | Stable and nightly release channels | Accepted |
+| [0045](0045-github-issues-and-milestones.md) | Track work in GitHub issues, milestones and a project board | Accepted |

@@ -1,0 +1,10 @@
+# Maintainers review published interfaces and release machinery
+# (AGENTS.md, "Interfaces and versioning"; ADR 0044).
+/crates/kumikit-protocol/    @djotanov
+/web/protocol/               @djotanov
+/wit/                        @djotanov
+/sdk/                        @djotanov
+/web/sdk/                    @djotanov
+/docs/decisions/             @djotanov
+/AGENTS.md                   @djotanov
+/.github/                    @djotanov

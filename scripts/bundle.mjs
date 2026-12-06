@@ -1,4 +1,4 @@
-// Assembles the desktop app's resources in target/bundle (docs/plans M2, step 10):
+// Assembles the desktop app's resources in target/bundle (06-client, desktop app resources):
 //   ui/            the UI kernel (desktop build), bundled.json, and themes/
 //   ui-browser/    the browser client, for `kumikit serve --listen … --web target/bundle/ui-browser`:
 //                  the browser build, bundled.json, themes/, and the bundled UI plugins in ui-plugins/

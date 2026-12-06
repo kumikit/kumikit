@@ -15,8 +15,8 @@ use std::time::Duration;
 use kumikit_protocol::local::Platform;
 use kumikit_protocol::{APP_VERSION, PROTOCOL_VERSION};
 use kumikit_registry::release::{
-    ReleaseAsset, ReleaseClient, ReleaseError, ReleaseManifest, compare_versions, current_target,
-    normalize_version, sha256_file_hex,
+    ReleaseAsset, ReleaseChannel, ReleaseClient, ReleaseError, ReleaseManifest, compare_versions,
+    current_target, normalize_version, sha256_file_hex,
 };
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -171,6 +171,8 @@ pub struct UpdateInfo {
     pub install_kind: &'static str,
     /// Whether this installation can be updated and relaunched automatically.
     pub can_auto_install: bool,
+    /// Channel this build belongs to (`stable` or `nightly`), the default to follow.
+    pub channel: ReleaseChannel,
     /// Version already downloaded and verified in `<client data>/updates/`, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub staged_version: Option<String>,
@@ -186,6 +188,8 @@ pub struct UpdateCheckResult {
     pub latest_version: String,
     /// True when `latest_version > current_version`.
     pub update_available: bool,
+    /// Channel that was checked.
+    pub channel: ReleaseChannel,
     /// Release tag (for example `v0.1.0-m8`).
     pub tag: String,
     /// Release publication timestamp (RFC 3339).
@@ -269,6 +273,9 @@ pub struct AppUpdater {
     current_version: String,
     target: String,
     detected: DetectedInstall,
+    /// Channel followed by `download` when nothing was checked yet: the last channel given
+    /// to `check`, else the build's own channel.
+    channel: Arc<Mutex<ReleaseChannel>>,
     release: Option<ReleaseClient>,
     release_err: Option<String>,
     last_manifest: Arc<Mutex<Option<ReleaseManifest>>>,
@@ -287,14 +294,15 @@ impl AppUpdater {
     ) -> Self {
         let exe = std::env::current_exe().ok();
         let detected = detect_install(env, exe.as_deref());
-        let (release, release_err) = match ReleaseClient::from_env(env) {
-            Ok(c) => (Some(c), None),
-            Err(e) => (None, Some(e.to_string())),
-        };
         let current_version = env("KUMIKIT_TEST_APP_VERSION")
             .filter(|s| !s.trim().is_empty())
             .map(|s| normalize_version(&s).to_owned())
             .unwrap_or_else(|| normalize_version(APP_VERSION).to_owned());
+        let channel = ReleaseChannel::of_version(&current_version);
+        let (release, release_err) = match ReleaseClient::from_env(env, channel) {
+            Ok(c) => (Some(c), None),
+            Err(e) => (None, Some(e.to_string())),
+        };
         let local_core_data_dir = local.effective_data_dir(Platform::current(), env);
         AppUpdater {
             updates_dir: client_dir.join("updates"),
@@ -304,6 +312,7 @@ impl AppUpdater {
             current_version,
             target: current_target().to_owned(),
             detected,
+            channel: Arc::new(Mutex::new(channel)),
             release,
             release_err,
             last_manifest: Arc::new(Mutex::new(None)),
@@ -319,14 +328,17 @@ impl AppUpdater {
         detected: DetectedInstall,
         release: ReleaseClient,
     ) -> Self {
+        let current_version = normalize_version(&current_version.into()).to_owned();
+        let channel = ReleaseChannel::of_version(&current_version);
         AppUpdater {
             updates_dir: client_dir.join("updates"),
             local_core_address,
             local_core_data_dir: None,
             local_core_bin: None,
-            current_version: normalize_version(&current_version.into()).to_owned(),
+            current_version,
             target: current_target().to_owned(),
             detected,
+            channel: Arc::new(Mutex::new(channel)),
             release: Some(release),
             release_err: None,
             last_manifest: Arc::new(Mutex::new(None)),
@@ -358,13 +370,34 @@ impl AppUpdater {
             target: self.target.clone(),
             install_kind: self.detected.kind_str(),
             can_auto_install: self.detected.can_auto_install(),
+            channel: ReleaseChannel::of_version(&self.current_version),
             staged_version: self.latest_staged_version(),
         }
     }
 
-    /// Fetches and verifies the latest signed release manifest (`app_update_check`).
-    pub async fn check(&self) -> Result<UpdateCheckResult, CommandError> {
-        let client = self.release_client()?;
+    /// The release client following the current channel.
+    fn channel_client(&self) -> Result<ReleaseClient, CommandError> {
+        let channel = *self.channel.lock().unwrap_or_else(|p| p.into_inner());
+        Ok(self.release_client()?.clone().with_channel(channel))
+    }
+
+    /// Fetches and verifies the latest signed release manifest of `channel` (default: the
+    /// last channel checked, else this build's channel) (`app_update_check`). Moving to
+    /// a channel whose latest release is older than this build offers no update: there are
+    /// no downgrades.
+    pub async fn check(
+        &self,
+        channel: Option<ReleaseChannel>,
+    ) -> Result<UpdateCheckResult, CommandError> {
+        if let Some(channel) = channel {
+            let mut current = self.channel.lock().unwrap_or_else(|p| p.into_inner());
+            if *current != channel {
+                *current = channel;
+                // A manifest from the other channel must not be downloaded.
+                *self.last_manifest.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            }
+        }
+        let client = self.channel_client()?;
         let check = client
             .check_update(&self.current_version)
             .await
@@ -374,6 +407,7 @@ impl AppUpdater {
             current_version: check.current_version,
             latest_version: check.latest_version,
             update_available: check.update_available,
+            channel: client.channel(),
             tag: check.manifest.tag.clone(),
             published_at: check.manifest.published_at.clone(),
             notes_url: check.manifest.notes_url.clone(),
@@ -389,7 +423,7 @@ impl AppUpdater {
 
     /// Downloads and SHA-256-verifies the latest release installer (`app_update_download`).
     pub async fn download(&self) -> Result<UpdateDownloadResult, CommandError> {
-        let client = self.release_client()?;
+        let client = self.channel_client()?;
         let manifest = {
             let cached = self
                 .last_manifest
@@ -640,6 +674,19 @@ impl AppUpdater {
             }
         }
         best.map(|(_, s)| s)
+    }
+}
+
+/// Parses an optional `stable` / `nightly` channel name from a client command.
+pub fn parse_channel(raw: Option<&str>) -> Result<Option<ReleaseChannel>, CommandError> {
+    match raw {
+        None => Ok(None),
+        Some(name) => ReleaseChannel::parse(name).map(Some).ok_or_else(|| {
+            CommandError::new(
+                "invalid",
+                format!("unknown update channel `{name}` (expected `stable` or `nightly`)"),
+            )
+        }),
     }
 }
 
@@ -1000,6 +1047,7 @@ mod tests {
             published_at: "2026-11-25T00:00:00Z".into(),
             notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.1.0-m8".into(),
             notes: Some("M8 updates".into()),
+            channel: None,
             core: BTreeMap::new(),
             desktop,
         };
@@ -1021,7 +1069,7 @@ mod tests {
             client,
         );
 
-        let check = updater.check().await.unwrap();
+        let check = updater.check(None).await.unwrap();
         assert!(check.update_available);
         assert!(check.can_auto_install);
         assert_eq!(check.latest_version, "0.1.0-m8");
@@ -1039,6 +1087,65 @@ mod tests {
             .unwrap();
         assert!(applied.applied);
         assert_eq!(std::fs::read(&fake_appimage).unwrap(), new_payload);
+    }
+
+    /// A nightly build follows nightly by default, refuses a stable manifest there, and
+    /// switching it to stable offers no downgrade to an older stable release.
+    #[tokio::test]
+    async fn channel_switch_never_downgrades() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, _) = SigningKey::generate().unwrap();
+        let manifest = ReleaseManifest {
+            format: RELEASE_MANIFEST_FORMAT,
+            version: "0.2.0".into(),
+            tag: "v0.2.0".into(),
+            published_at: "2026-12-06T00:00:00Z".into(),
+            notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.2.0".into(),
+            notes: None,
+            channel: Some(ReleaseChannel::Stable),
+            core: BTreeMap::new(),
+            desktop: BTreeMap::new(),
+        };
+        let (json, sig) = sign_manifest(&manifest, &key).unwrap();
+        let manifest_path = dir.path().join("release.json");
+        std::fs::write(&manifest_path, &json).unwrap();
+        std::fs::write(dir.path().join("release.json.sig"), &sig).unwrap();
+        let client =
+            ReleaseClient::with_config(Fetcher::default(), file_url(&manifest_path), key.public());
+        let updater = AppUpdater::with_client(
+            &dir.path().join("client"),
+            dir.path()
+                .join("no-core.sock")
+                .to_string_lossy()
+                .into_owned(),
+            "0.3.0-nightly.20270101",
+            DetectedInstall::Unsupported,
+            client,
+        );
+        assert_eq!(updater.info().channel, ReleaseChannel::Nightly);
+
+        let err = updater.check(None).await.unwrap_err();
+        assert!(err.message.contains("stable channel"), "{}", err.message);
+
+        let check = updater.check(Some(ReleaseChannel::Stable)).await.unwrap();
+        assert_eq!(check.channel, ReleaseChannel::Stable);
+        assert_eq!(check.latest_version, "0.2.0");
+        assert!(!check.update_available);
+        // The choice sticks for later checks.
+        assert_eq!(
+            updater.check(None).await.unwrap().channel,
+            ReleaseChannel::Stable
+        );
+    }
+
+    #[test]
+    fn channel_names_are_validated() {
+        assert_eq!(parse_channel(None).unwrap(), None);
+        assert_eq!(
+            parse_channel(Some("nightly")).unwrap(),
+            Some(ReleaseChannel::Nightly)
+        );
+        assert_eq!(parse_channel(Some("beta")).unwrap_err().code, "invalid");
     }
 
     #[tokio::test]
@@ -1066,6 +1173,7 @@ mod tests {
             published_at: "2026-11-25T00:00:00Z".into(),
             notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.1.0-m8".into(),
             notes: None,
+            channel: None,
             core: BTreeMap::new(),
             desktop,
         };
@@ -1086,7 +1194,7 @@ mod tests {
             DetectedInstall::Deb,
             client,
         );
-        let check = updater.check().await.unwrap();
+        let check = updater.check(None).await.unwrap();
         assert!(check.update_available);
         assert!(!check.can_auto_install);
         assert!(check.asset_available);

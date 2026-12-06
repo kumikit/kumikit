@@ -1,5 +1,5 @@
 //! Test only: a loopback TCP proxy whose network can be cut, for the M3 exit tests
-//! (`docs/plans/2026-11-17-m3-multiple-cores.md`, Tests).
+//! (M3 in `docs/spec/12-roadmap.md`).
 //!
 //! A cut is a black hole, which is what a lost network looks like: live connections stay
 //! open but no byte passes in either direction, and new connections wait unanswered in

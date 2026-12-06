@@ -10,6 +10,16 @@ on:
         description: 'Existing v* tag to build and publish assets for'
         required: true
         type: string
+  # Called by nightly.yml after it tags main (tags pushed with GITHUB_TOKEN start no workflow).
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Existing v* tag to build and publish assets for'
+        required: true
+        type: string
+    secrets:
+      KUMIKIT_SIGNING_KEY:
+        required: true
 
 permissions:
   contents: read
@@ -26,7 +36,7 @@ jobs:
       - name: Resolve release tag
         id: tag
         run: |
-          tag="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          tag="${{ inputs.tag || github.ref_name }}"
           case "$tag" in
             v*) ;;
             *)
@@ -94,7 +104,7 @@ jobs:
       - name: Resolve release tag
         id: tag
         run: |
-          tag="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          tag="${{ inputs.tag || github.ref_name }}"
           case "$tag" in
             v*) ;;
             *)
@@ -264,7 +274,7 @@ jobs:
       - name: Resolve release tag
         id: tag
         run: |
-          tag="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          tag="${{ inputs.tag || github.ref_name }}"
           case "$tag" in
             v*) ;;
             *)
@@ -370,7 +380,7 @@ jobs:
       - name: Resolve release tag
         id: tag
         run: |
-          tag="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          tag="${{ inputs.tag || github.ref_name }}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v4
@@ -453,9 +463,11 @@ jobs:
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" release-assets/* --clobber
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes "$notes"
           else
-            extra_flags=""
+            # Nightlies and older milestone tags are pre-releases and never "latest";
+            # stable vX.Y.Z releases are marked latest (ADR 0044).
             case "$TAG" in
-              *-*) extra_flags="--prerelease" ;;
+              *-*) extra_flags="--prerelease --latest=false" ;;
+              *) extra_flags="--latest" ;;
             esac
             # shellcheck disable=SC2086
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" release-assets/* \
@@ -465,19 +477,43 @@ jobs:
           fi
 
       - name: Publish signed release manifest branch
+        # Stable releases (vX.Y.Z) update the root release.json, the URL every release before
+        # channels checks; nightlies (vX.Y.Z-nightly.N) update nightly/release.json. Other
+        # pre-release tags publish no manifest (ADR 0044).
         if: hashFiles('release-assets/release.json.sig') != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -euo pipefail
+          case "$TAG" in
+            v[0-9]*.[0-9]*.[0-9]*-nightly.*) dir=nightly ;;
+            v[0-9]*.[0-9]*.[0-9]*-*) echo "No channel for $TAG; manifest branch unchanged"; exit 0 ;;
+            v[0-9]*.[0-9]*.[0-9]*) dir=. ;;
+            *) echo "::error::Unexpected tag $TAG"; exit 1 ;;
+          esac
+          assets="$PWD/release-assets"
           work=$(mktemp -d)
-          cp release-assets/release.json release-assets/release.json.sig "$work/"
-          cd "$work"
-          git init -b release-manifest
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add release.json release.json.sig
-          git commit -m "chore: publish signed release manifest for ${TAG}"
-          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          git push --force origin release-manifest
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          for attempt in 1 2 3; do
+            rm -rf "$work/m"
+            git clone --quiet --depth 1 --branch release-manifest "$remote" "$work/m"
+            cd "$work/m"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            mkdir -p "$dir"
+            cp "$assets/release.json" "$assets/release.json.sig" "$dir/"
+            git add "$dir/release.json" "$dir/release.json.sig"
+            if git diff --cached --quiet; then
+              echo "Manifest already published"
+              exit 0
+            fi
+            git commit --quiet -m "chore: publish signed release manifest for ${TAG}"
+            if git push --quiet origin release-manifest; then
+              exit 0
+            fi
+            cd - >/dev/null
+            echo "Push raced another release; retrying ($attempt)"
+          done
+          echo "::error::Could not publish the release manifest"
+          exit 1

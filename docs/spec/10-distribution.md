@@ -305,6 +305,28 @@ All take `--socket` (and `devices` and `bridge` take `--data-dir`).
   permissions (and trust, on the client) are shown together and confirmed once, then the
   entries that were enabled are enabled.
 
+## Release channels
+
+Kumikit ships on two channels ([ADR 0044](../decisions/0044-release-channels.md)):
+
+| Channel | Version | Tag | Built from | Manifest on the `release-manifest` branch |
+|---|---|---|---|---|
+| `stable` | `X.Y.Z` | `vX.Y.Z` | a `release/X.Y` branch, a few times a year, plus patch releases | `release.json` (root) |
+| `nightly` | `X.Y.0-nightly.YYYYMMDD` | the same with a `v` | `main`, daily when it changed and CI passed | `nightly/release.json` |
+
+- The version tells the channel: a `nightly.` pre-release is nightly, anything else
+  (including the older `0.1.0-mN` milestone pre-releases) is stable.
+- A nightly's `X.Y` is the minor after the latest stable release: after `0.2.0`, nightlies
+  are `0.3.0-nightly.*`. So nightlies of a series sort by date, the stable release is newer
+  than all its nightlies, and the next series is newer than the last stable release.
+- A stable release is cut by branching `release/X.Y` from `main` and tagging `vX.Y.0`.
+  Patch releases `vX.Y.Z` are tagged on the release branch after fixes from `main` are
+  cherry-picked into it. There are no release candidates.
+- Nightlies are GitHub pre-releases and never "latest"; the 30 newest are kept. Stable
+  releases are marked latest.
+- New protocol, WIT, UI SDK and manifest versions may still change while they are only in
+  nightlies; a stable release that ships them publishes them.
+
 ## Application updates
 
 Kumikit publishes a signed `release.json` manifest (with a sibling `release.json.sig` in the
@@ -315,20 +337,27 @@ Kumikit publishes a signed `release.json` manifest (with a sibling `release.json
   pinned Kumikit release public key (overridable via `KUMIKIT_UPDATE_KEY`) before reading any
   asset URL or SHA-256 hash, and verify every downloaded installer or archive against its hash in
   the signed manifest.
+- **Channel.** The manifest's `channel` field (`stable` or `nightly`; absent means
+  `stable`) is signed with it. An update check follows one channel, by default the running
+  build's, and refuses a manifest for the other channel. Fetching one exact version (SSH
+  remote sync) accepts either channel. `KUMIKIT_UPDATE_URL` replaces the channel's manifest URL.
 - **Version order.** Versions compare as semver, except that numbers inside a
   pre-release identifier compare as numbers: `0.1.0-m10.1` is newer than `0.1.0-m9.3` and
   `0.1.0-m8.1`, and `0.1.0` is newer than any `0.1.0-m…`. Only a strictly newer version is
-  offered or installed. A downloaded update that is not newer than the running app (one left
-  from before an update) is deleted instead of offered.
+  offered or installed, so changing channel never downgrades: a nightly user who moves to
+  stable is offered nothing until stable has a newer release. A downloaded update that is not
+  newer than the running app (one left from before an update) is deleted instead of offered.
 - **Desktop app (Settings → About).** Displays the build-stamped current version, checks for
   updates on demand, and downloads/installs verified updates (in-place on Linux AppImage, macOS
   `.app`, and Windows NSIS; downloads the verified package for system-managed `.deb`/`.rpm`
   installs). An opt-in **Automatic updates** setting (off by default) periodically checks and
   downloads updates in the background, waiting until `core.activity` reports `idle: true`
   (zero active turns and zero unpaused ready queued messages) before shutting down the local core
-  and installing.
-- **Core CLI (`kumikit update`).** `kumikit update [--check] [--yes] [--wait-idle] [--force]`
-  checks for and installs a newer signed `kumikit` binary (and any bundled `core-plugins/*.kkp`
+  and installing. **Update channel** chooses stable or nightly; the choice is kept in the client
+  settings only when it differs from the build's channel. Changing it checks the new channel at
+  once and forgets an update downloaded from the old one.
+- **Core CLI (`kumikit update`).** `kumikit update [--check] [--yes] [--wait-idle] [--force]
+  [--channel stable|nightly]` (default channel: the running build's) checks for and installs a newer signed `kumikit` binary (and any bundled `core-plugins/*.kkp`
   in the archive) on headless and TLS-paired machines, refusing to interrupt active agents
   unless `--force` is passed (or waiting until idle with `--wait-idle`). When invoked through
   AppImage CLI forwarding (`APPIMAGE` set and the running binary lives under `APPDIR`),

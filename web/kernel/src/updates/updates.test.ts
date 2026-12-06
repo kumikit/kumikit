@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CoreConnection, Timers } from '../connections/connection.svelte';
 import { ConnectError, type AppUpdateCheckResult, type Platform } from '../platform/index';
 import { SettingsStore, parseSettings } from '../settings/settings.svelte';
-import { UpdateManager } from './updates.svelte';
+import { UpdateManager, channelOf } from './updates.svelte';
 
 class ManualTimers implements Timers {
   nextId = 1;
@@ -32,6 +32,7 @@ function makePlatform(overrides: Partial<NonNullable<Platform['updates']>> = {})
     currentVersion: '0.1.0-m7.4',
     latestVersion: '0.1.0-m8',
     updateAvailable: true,
+    channel: 'stable',
     tag: 'v0.1.0-m8',
     publishedAt: '2026-11-25T00:00:00Z',
     notesUrl: 'https://github.com/kumikit/kumikit/releases/tag/v0.1.0-m8',
@@ -45,6 +46,7 @@ function makePlatform(overrides: Partial<NonNullable<Platform['updates']>> = {})
     target: 'x86_64-unknown-linux-gnu',
     installKind: 'appimage',
     canAutoInstall: true,
+    channel: 'stable',
   });
   const check = vi.fn().mockResolvedValue(checkRes);
   const download = vi.fn().mockResolvedValue({
@@ -157,5 +159,50 @@ describe('UpdateManager', () => {
     expect(mgr.phase).toBe('waiting_idle');
     expect(conn.stop).not.toHaveBeenCalled();
     expect(timers.pending.size).toBeGreaterThan(0);
+  });
+
+  it('follows the build channel, remembers another choice and checks it at once', async () => {
+    expect(channelOf('0.2.0-nightly.20261206')).toBe('nightly');
+    expect(channelOf('v0.2.0-nightly.20261206')).toBe('nightly');
+    expect(channelOf('0.2.0')).toBe('stable');
+    expect(channelOf('0.1.0-m10.4')).toBe('stable');
+
+    const { platform, check } = makePlatform();
+    const settings = new SettingsStore(undefined);
+    const mgr = new UpdateManager(platform, settings, () => undefined, { timers: new ManualTimers() });
+    await mgr.start();
+    expect(mgr.channel).toBe('stable');
+
+    await mgr.checkNow();
+    expect(check).toHaveBeenLastCalledWith('stable');
+
+    await mgr.setChannel('nightly');
+    expect(settings.value.updateChannel).toBe('nightly');
+    expect(check).toHaveBeenLastCalledWith('nightly');
+    expect(parseSettings(JSON.stringify(settings.value)).updateChannel).toBe('nightly');
+
+    // Back to the build's own channel: the override is cleared.
+    await mgr.setChannel('stable');
+    expect(settings.value.updateChannel).toBeUndefined();
+    expect(parseSettings(JSON.stringify({ updateChannel: 'beta' })).updateChannel).toBeUndefined();
+  });
+
+  it('ignores a staged download from another channel', async () => {
+    const { platform } = makePlatform({
+      info: vi.fn().mockResolvedValue({
+        currentVersion: '0.2.0',
+        target: 'x86_64-unknown-linux-gnu',
+        installKind: 'appimage',
+        canAutoInstall: true,
+        channel: 'stable',
+        stagedVersion: '0.3.0-nightly.20270101',
+      }),
+    });
+    const mgr = new UpdateManager(platform, new SettingsStore(undefined), () => undefined, {
+      timers: new ManualTimers(),
+    });
+    await mgr.start();
+    expect(mgr.downloaded).toBeUndefined();
+    expect(mgr.phase).toBe('idle');
   });
 });

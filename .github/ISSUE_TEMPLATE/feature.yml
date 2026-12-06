@@ -1,0 +1,29 @@
+name: Feature
+description: Something Kumikit should do that it does not do yet.
+labels: ["type: feature", "status: triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What should happen instead? Sketches and examples help.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other ways to solve it, including a plugin instead of a change to Kumikit.
+  - type: input
+    id: spec
+    attributes:
+      label: Spec area
+      description: The section of docs/spec this touches, if you know it.
+      placeholder: 06-client

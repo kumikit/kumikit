@@ -126,6 +126,11 @@ enum Command {
         /// Stop a running core even if agent turns are active.
         #[arg(long)]
         force: bool,
+        /// Release channel to update from: `stable` or `nightly`. Default: the channel of
+        /// this build. There are no downgrades: moving from nightly to stable waits until
+        /// stable has a newer release.
+        #[arg(long, value_parser = parse_channel)]
+        channel: Option<kumikit_registry::release::ReleaseChannel>,
     },
     /// Manage core plugins (local .kkp files).
     Plugin {
@@ -399,6 +404,7 @@ fn main() -> Result<()> {
             yes,
             wait_idle,
             force,
+            channel,
         } => runtime.block_on(async {
             cli::self_update(
                 &target(socket, None)?,
@@ -407,12 +413,19 @@ fn main() -> Result<()> {
                     yes,
                     wait_idle,
                     force,
+                    channel,
                 },
                 &mut cli::Stdout,
             )
             .await
         }),
     }
+}
+
+/// Parses `--channel` for `kumikit update`.
+fn parse_channel(raw: &str) -> Result<kumikit_registry::release::ReleaseChannel, String> {
+    kumikit_registry::release::ReleaseChannel::parse(raw)
+        .ok_or_else(|| format!("unknown channel `{raw}` (expected `stable` or `nightly`)"))
 }
 
 fn target(socket: Option<String>, data_dir: Option<PathBuf>) -> Result<cli::Target> {
