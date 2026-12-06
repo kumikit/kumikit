@@ -859,16 +859,22 @@ pub fn append_event(
                     "approval must be pending and belong to this thread".into(),
                 ));
             }
+            let questions = if a.questions.is_empty() {
+                None
+            } else {
+                Some(serde_json::to_string(&a.questions)?)
+            };
             conn.execute(
-                "INSERT INTO approvals (id, thread, turn, kind, summary, detail, status)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending')",
+                "INSERT INTO approvals (id, thread, turn, kind, summary, detail, status, questions)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7)",
                 params![
                     a.id.as_str(),
                     thread.as_str(),
                     a.turn.as_str(),
                     a.kind,
                     a.summary,
-                    a.detail.as_ref().map(Value::to_string)
+                    a.detail.as_ref().map(Value::to_string),
+                    questions
                 ],
             )?;
         }
@@ -1242,17 +1248,47 @@ pub fn pending_approvals_of_turn(
 }
 
 /// The thread an approval belongs to and its status, if it exists.
-pub fn approval_get(
-    conn: &Connection,
-    id: &ApprovalId,
-) -> KernelResult<Option<(ThreadId, TurnId, String)>> {
-    Ok(conn
+pub fn approval_get(conn: &Connection, id: &ApprovalId) -> KernelResult<Option<ApprovalRow>> {
+    let row = conn
         .query_row(
-            "SELECT thread, turn, status FROM approvals WHERE id = ?1",
+            "SELECT thread, turn, status, questions FROM approvals WHERE id = ?1",
             [id.as_str()],
-            |r| Ok((ThreadId(r.get(0)?), TurnId(r.get(1)?), r.get(2)?)),
+            |r| {
+                Ok((
+                    ThreadId(r.get(0)?),
+                    TurnId(r.get(1)?),
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            },
         )
-        .optional()?)
+        .optional()?;
+    let Some((thread, turn, status, questions)) = row else {
+        return Ok(None);
+    };
+    let questions = match questions {
+        Some(json) => serde_json::from_str(&json)?,
+        None => Vec::new(),
+    };
+    Ok(Some(ApprovalRow {
+        thread,
+        turn,
+        status,
+        questions,
+    }))
+}
+
+/// An approval's row, as [`approval_get`] reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApprovalRow {
+    /// The thread it belongs to.
+    pub thread: ThreadId,
+    /// The turn that asked.
+    pub turn: TurnId,
+    /// Its status (`pending`, `allowed`, …).
+    pub status: String,
+    /// The questions it asks (ADR 0047); empty for a plain approval.
+    pub questions: Vec<kumikit_protocol::model::Question>,
 }
 
 /// Reads a core-level configuration value by key.

@@ -9,6 +9,7 @@ import type {
   EventNotification,
   HandoffMode,
   PermissionMode,
+  QuestionAnswer,
   QueueTrigger,
   Thread,
   UserInput,
@@ -251,9 +252,19 @@ export class ThreadStore {
   }
 
   /** Answers an approval on the core the thread is on. */
-  respond(connection: string, approval: string, decision: Decision): Promise<unknown> {
+  respond(
+    connection: string,
+    approval: string,
+    decision: Decision,
+    answers?: QuestionAnswer[],
+  ): Promise<unknown> {
     const c = this.connections(connection);
     if (!c) return Promise.reject(new Error(`no core named ${connection}`));
-    return c.call('thread.respondApproval', { approval, decision });
+    const params: { approval: string; decision: Decision; answers?: QuestionAnswer[] } = {
+      approval,
+      decision,
+    };
+    if (answers !== undefined) params.answers = answers;
+    return c.call('thread.respondApproval', params);
   }
 }

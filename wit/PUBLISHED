@@ -8,6 +8,7 @@
 # Packages are listed here when the milestone that introduces them is merged to main.
 #
 # <directory> <sha256>
+kumikit-ask@0.1.0 4d435c71c1fcd3db76dc60c767a62f5183a3f4db6d02d0a23708afc3631a8520
 kumikit-host@0.1.0 d2d9aaecff62c555180ad13b0a0f4f6aab2b49f3f9150331672a1021288114d6
 kumikit-host@0.2.0 b65ae65376cfcd58fa9d772757b71349678cdca48aa6586cce310a6404dbc276
 kumikit-host@0.3.0 e06a8da4786efac06e69cf14faff2cf3e03047cea572ca54173f6adbf73cb57a

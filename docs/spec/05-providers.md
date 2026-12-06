@@ -270,6 +270,22 @@ or `kumikit:plugin/plugin@0.2.0`.
   as a prompt, the reader checks the CLI's version first.
 - Rust providers use `kumikit_provider::usage` and `export_limits_reader!`.
 
+## Questions
+
+Decided in [ADR 0047](../decisions/0047-structured-questions-on-approvals.md). A provider
+whose agent asks the user structured multiple-choice or free-text questions during a turn
+imports `kumikit:ask/questions@0.1.0` (linked for every provider without a `runtime.worlds`
+entry; in Rust, `kumikit_provider::questions`):
+
+- `ask(kind, summary, detail, questions) -> result<response, error>` appends
+  `approval.requested` with `questions` and blocks until the user answers or declines,
+  returning `answered(list<answer>)` or `declined` (or `cancelled` if the turn is cancelled
+  first).
+- The kernel checks the form before showing it (at least 1 and at most 8 questions, at most
+  16 options per question, 4096 bytes per text field, unique non-empty ids and option
+  labels, and at least one option or `allow-other = true`) and checks the answers before
+  delivering them. Outside a turn it fails with `conflict`.
+
 ## Testing providers
 
 - Every provider plugin ships recorded transcripts of its agent's real output (fixtures)

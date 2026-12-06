@@ -227,6 +227,34 @@ pub mod session {
     };
 }
 
+/// Generated bindings for `kumikit:ask/provider-questions@0.1.0`: structured questions a
+/// provider asks on an approval (ADR 0047).
+#[allow(missing_docs, clippy::all, unsafe_code)]
+pub mod ask_bindings {
+    wit_bindgen::generate!({
+        path: [
+            "../../wit/kumikit-host@0.2.0",
+            "../../wit/kumikit-ask@0.1.0",
+        ],
+        world: "kumikit:ask/provider-questions",
+        with: {
+            "kumikit:host/types@0.2.0": kumikit_plugin::bindings::kumikit::host::types,
+        },
+        generate_all,
+    });
+}
+
+/// Structured questions on approvals (`docs/spec/05-providers.md#questions`, ADR 0047).
+///
+/// Only callable during [`Provider::send`]. Calls [`ask`] to show the person a form with
+/// choices and optional free-text answers and waits for [`Response::Answered`] or
+/// [`Response::Declined`].
+pub mod questions {
+    pub use crate::ask_bindings::kumikit::ask::questions::{
+        Answer, Question, QuestionOption, Response, ask,
+    };
+}
+
 /// Steering: messages a user sends while a turn runs (`docs/spec/05-providers.md#steering`).
 ///
 /// Only meaningful inside [`Provider::send`]. Report the `steer` capability on models

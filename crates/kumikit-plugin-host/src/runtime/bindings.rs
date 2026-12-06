@@ -220,6 +220,23 @@ pub mod usage_reader {
     });
 }
 
+/// `kumikit:ask/provider-questions@0.1.0`: structured questions a provider asks on an
+/// approval (ADR 0047), linked for every provider.
+#[allow(missing_docs, clippy::all)]
+pub mod ask {
+    wasmtime::component::bindgen!({
+        path: [
+            "../../wit/kumikit-host@0.2.0",
+            "../../wit/kumikit-ask@0.1.0",
+        ],
+        world: "kumikit:ask/provider-questions",
+        imports: { default: async },
+        with: {
+            "kumikit:host/types": super::base::kumikit::host::types,
+        },
+    });
+}
+
 /// `kumikit:host/extras@0.3.0`: plugin topics, workspace files and confirmations outside
 /// a turn (ADR 0040), linked for every plugin world.
 #[allow(missing_docs, clippy::all)]

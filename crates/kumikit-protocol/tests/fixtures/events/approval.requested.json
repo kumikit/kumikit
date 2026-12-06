@@ -21,5 +21,43 @@
       "time": "2026-11-15T10:00:01.000Z",
       "topic": "thread:01JCTH00000000000000000001"
     }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "events.event",
+    "params": {
+      "data": {
+        "approval": {
+          "id": "01JCAP00000000000000000002",
+          "kind": "question",
+          "questions": [
+            {
+              "allowOther": true,
+              "header": "Auth",
+              "id": "auth",
+              "multiSelect": false,
+              "options": [
+                {
+                  "description": "Use OAuth 2.0 tokens",
+                  "label": "OAuth"
+                },
+                {
+                  "label": "API key"
+                }
+              ],
+              "question": "Which auth method should we use?"
+            }
+          ],
+          "status": "pending",
+          "summary": "Which auth method should we use?",
+          "thread": "01JCTH00000000000000000001",
+          "turn": "01JCTU00000000000000000001"
+        }
+      },
+      "kind": "approval.requested",
+      "seq": 10,
+      "time": "2026-11-15T10:00:03.000Z",
+      "topic": "thread:01JCTH00000000000000000001"
+    }
   }
 ]

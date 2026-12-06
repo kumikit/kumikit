@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use kumikit_protocol::ErrorCode;
 use kumikit_protocol::event::{QueueAddReason, QueueHold};
-use kumikit_protocol::model::ThreadStatus;
+use kumikit_protocol::model::{Question, QuestionAnswer, QuestionOption, ThreadStatus};
 use tokio::sync::Notify;
 
 use super::*;
@@ -29,6 +29,7 @@ fn user_text(text: &str) -> &str {
 #[derive(Debug, Default)]
 struct Fake {
     decisions: Mutex<HashMap<ApprovalId, Decision>>,
+    answers: Mutex<HashMap<ApprovalId, Vec<QuestionAnswer>>>,
     decided: Notify,
     cancels: AtomicUsize,
     resumes: Mutex<Vec<Option<String>>>,
@@ -47,6 +48,21 @@ impl Fake {
             notified.as_mut().enable();
             if let Some(d) = self.decisions.lock().unwrap().remove(id) {
                 return d;
+            }
+            notified.await;
+        }
+    }
+
+    async fn wait_answers(&self, id: &ApprovalId) -> Option<Vec<QuestionAnswer>> {
+        loop {
+            let notified = self.decided.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if let Some(a) = self.answers.lock().unwrap().remove(id) {
+                return Some(a);
+            }
+            if self.decisions.lock().unwrap().remove(id).is_some() {
+                return None;
             }
             notified.await;
         }
@@ -120,6 +136,37 @@ impl Provider for Fake {
                         .map_err(|e| ProviderError::new(e.to_string()))?;
                     self.wait_decision(&id).await;
                     Err(ProviderError::new("boom"))
+                }
+                "ask" => {
+                    let qs = vec![Question {
+                        id: "auth".into(),
+                        header: Some("Auth".into()),
+                        question: "Which auth?".into(),
+                        options: vec![
+                            QuestionOption {
+                                label: "OAuth".into(),
+                                description: Some("Token based".into()),
+                            },
+                            QuestionOption {
+                                label: "API key".into(),
+                                description: None,
+                            },
+                        ],
+                        multi_select: false,
+                        allow_other: true,
+                    }];
+                    let id = sink
+                        .request_questions("question", "Which auth?", None, qs)
+                        .await
+                        .map_err(|e| ProviderError::new(e.to_string()))?;
+                    let text = match self.wait_answers(&id).await {
+                        Some(ans) => {
+                            format!("answered:{}:{}", ans[0].question, ans[0].values.join(","))
+                        }
+                        None => "declined".into(),
+                    };
+                    emit(ProviderEvent::TextDelta { text }).await?;
+                    Ok(())
                 }
                 "fail" => Err(ProviderError::new("boom")),
                 "plugin" => {
@@ -202,6 +249,18 @@ impl Provider for Fake {
     ) -> BoxFuture<'_, ProviderResult<()>> {
         Box::pin(async move {
             self.decisions.lock().unwrap().insert(approval, decision);
+            self.decided.notify_waiters();
+            Ok(())
+        })
+    }
+    fn respond_answers(
+        &self,
+        _s: String,
+        approval: ApprovalId,
+        answers: Vec<QuestionAnswer>,
+    ) -> BoxFuture<'_, ProviderResult<()>> {
+        Box::pin(async move {
+            self.answers.lock().unwrap().insert(approval, answers);
             self.decided.notify_waiters();
             Ok(())
         })
@@ -449,6 +508,94 @@ async fn unknown_approval_is_not_found() {
         .await
         .unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotFound);
+}
+
+#[tokio::test]
+async fn approval_questions_validate_and_deliver_answers() {
+    let e = env().await;
+    e.send("ask").await;
+    let events = e.until(0, "approval.requested").await;
+    let ThreadEvent::ApprovalRequested(req) = &events.last().unwrap().event else {
+        panic!()
+    };
+    assert_eq!(req.approval.questions.len(), 1);
+    assert_eq!(req.approval.questions[0].id, "auth");
+    let id = req.approval.id.clone();
+
+    // Missing answers fails without resolving the approval.
+    let err = e
+        .kernel
+        .respond_approval(&id, Decision::Allow, None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidParams);
+    assert_eq!(
+        e.kernel.thread_get(&e.thread).await.unwrap().thread.status,
+        ThreadStatus::AwaitingApproval
+    );
+
+    // Valid answer resolves and reaches the provider.
+    let answers = vec![QuestionAnswer {
+        question: "auth".into(),
+        values: vec!["Custom SSO".into()],
+    }];
+    e.kernel
+        .respond_approval_with_answers(&id, Decision::Allow, Some(answers.clone()), None)
+        .await
+        .unwrap();
+    // Second answer is refused with conflict.
+    let err = e
+        .kernel
+        .respond_approval_with_answers(&id, Decision::Deny, None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::Conflict);
+
+    let rest = e.until(events.last().unwrap().seq, "turn.ended").await;
+    assert_eq!(
+        kinds(&rest),
+        ["approval.resolved", "text.delta", "turn.ended"]
+    );
+    let ThreadEvent::ApprovalResolved(res) = &rest[0].event else {
+        panic!()
+    };
+    assert_eq!(res.decision, Resolution::Allow);
+    assert_eq!(res.answers, Some(answers));
+    let ThreadEvent::TextDelta(d) = &rest[1].event else {
+        panic!()
+    };
+    assert_eq!(d.text, "answered:auth:Custom SSO");
+}
+
+#[tokio::test]
+async fn approval_questions_can_be_declined() {
+    let e = env().await;
+    e.send("ask").await;
+    let events = e.until(0, "approval.requested").await;
+    let ThreadEvent::ApprovalRequested(req) = &events.last().unwrap().event else {
+        panic!()
+    };
+    let id = req.approval.id.clone();
+
+    e.kernel
+        .respond_approval_with_answers(&id, Decision::Deny, None, None)
+        .await
+        .unwrap();
+
+    let rest = e.until(events.last().unwrap().seq, "turn.ended").await;
+    assert_eq!(
+        kinds(&rest),
+        ["approval.resolved", "text.delta", "turn.ended"]
+    );
+    let ThreadEvent::ApprovalResolved(res) = &rest[0].event else {
+        panic!()
+    };
+    assert_eq!(res.decision, Resolution::Deny);
+    assert_eq!(res.answers, None);
+    let ThreadEvent::TextDelta(d) = &rest[1].event else {
+        panic!()
+    };
+    assert_eq!(d.text, "declined");
 }
 
 #[tokio::test]

@@ -265,7 +265,14 @@ export function foldEvents(view: ThreadView, events: readonly EventNotification[
         for (let ti = turns.length - 1; ti >= 0; ti--) {
           const i = turns[ti]!.items.findIndex((x) => x.kind === 'approval' && x.approval.id === id);
           if (i >= 0) {
-            update<'approval'>(own(ti), i, (x) => ({ ...x, resolution: e.data.decision }));
+            update<'approval'>(own(ti), i, (x) => {
+              const nextItem: Extract<TranscriptItem, { kind: 'approval' }> = {
+                ...x,
+                resolution: e.data.decision,
+              };
+              if (e.data.answers !== undefined) nextItem.answers = e.data.answers;
+              return nextItem;
+            });
             break;
           }
         }

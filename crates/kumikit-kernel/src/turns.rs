@@ -19,9 +19,9 @@ use kumikit_protocol::event::{
 };
 use kumikit_protocol::methods::{ProviderInfo, SteerStatus, ThreadSendResult, ThreadSteerResult};
 use kumikit_protocol::model::{
-    ApprovalId, Attachment, Decision, HandoffMode, PermissionMode, ProviderModel, QueueEntryId,
-    Resolution, Thread, ThreadForkInfo, ThreadId, ThreadStatus, TitleSource, TurnId, TurnOutcome,
-    TurnPurpose, UserInput, WorkspaceId,
+    ApprovalId, Attachment, Decision, HandoffMode, PermissionMode, ProviderModel, QuestionAnswer,
+    QueueEntryId, Resolution, Thread, ThreadForkInfo, ThreadId, ThreadStatus, TitleSource, TurnId,
+    TurnOutcome, TurnPurpose, UserInput, WorkspaceId,
 };
 use kumikit_protocol::{ThreadEvent, WorkspaceEvent};
 use tokio::sync::oneshot;
@@ -1279,7 +1279,22 @@ impl Kernel {
         decision: Decision,
         by: Option<String>,
     ) -> KernelResult<()> {
-        self.respond_approval_as(approval, decision, by, None).await
+        self.respond_approval_with_answers(approval, decision, None, by)
+            .await
+    }
+
+    /// Answers a pending approval, with `answers` for one that has questions (ADR 0047).
+    /// Fails with `invalid_params` when the answers do not match the approval's questions
+    /// (or when answers are sent for an approval without questions).
+    pub async fn respond_approval_with_answers(
+        &self,
+        approval: &ApprovalId,
+        decision: Decision,
+        answers: Option<Vec<QuestionAnswer>>,
+        by: Option<String>,
+    ) -> KernelResult<()> {
+        self.respond_approval_as(approval, decision, answers, by, None)
+            .await
     }
 
     /// Like [`Kernel::respond_approval`], recording the answering plugin. A plugin cannot
@@ -1295,7 +1310,7 @@ impl Kernel {
                 "a plugin cannot answer allow_always".into(),
             ));
         }
-        self.respond_approval_as(approval, decision, None, Some(plugin.to_owned()))
+        self.respond_approval_as(approval, decision, None, None, Some(plugin.to_owned()))
             .await
     }
 
@@ -1303,24 +1318,27 @@ impl Kernel {
         &self,
         approval: &ApprovalId,
         decision: Decision,
+        answers: Option<Vec<QuestionAnswer>>,
         by: Option<String>,
         plugin: Option<String>,
     ) -> KernelResult<()> {
         let id = approval.clone();
-        let (thread, _turn, _status) = self
+        let row = self
             .inner
             .store
             .read(move |c| repo::approval_get(c, &id))
             .await?
             .ok_or_else(|| KernelError::NotFound(format!("no approval {approval}")))?;
+        let answers = crate::questions::check_answers(&row.questions, decision, answers)?;
         // The log arbitrates: the append fails with `conflict` unless still pending.
         self.append(
-            &thread,
+            &row.thread,
             ThreadEvent::ApprovalResolved(ApprovalResolved {
                 approval: approval.clone(),
                 decision: decision.into(),
                 by,
                 plugin,
+                answers: answers.clone(),
             }),
         )
         .await?;
@@ -1328,13 +1346,23 @@ impl Kernel {
         if self.gateway_resolved(approval, decision.into()) {
             return Ok(());
         }
-        let row = self.thread_row(&thread).await?;
-        let session = self.lock_sessions().get(&thread).cloned();
-        if let (Some(provider), Some(session)) = (self.provider(&row.thread.provider), session) {
-            provider
-                .respond_approval(session.id, approval.clone(), decision)
-                .await
-                .map_err(|e| KernelError::PluginFailed(e.message))?;
+        let thread = self.thread_row(&row.thread).await?;
+        let session = self.lock_sessions().get(&row.thread).cloned();
+        if let (Some(provider), Some(session)) = (self.provider(&thread.thread.provider), session) {
+            match answers {
+                Some(answers) => {
+                    provider
+                        .respond_answers(session.id, approval.clone(), answers)
+                        .await
+                        .map_err(|e| KernelError::PluginFailed(e.message))?;
+                }
+                None => {
+                    provider
+                        .respond_approval(session.id, approval.clone(), decision)
+                        .await
+                        .map_err(|e| KernelError::PluginFailed(e.message))?;
+                }
+            }
         }
         Ok(())
     }
@@ -1635,6 +1663,7 @@ impl Kernel {
                         decision: Resolution::Cancelled,
                         by: None,
                         plugin: None,
+                        answers: None,
                     }),
                 )
                 .await;

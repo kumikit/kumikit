@@ -123,7 +123,7 @@ The first call after authentication is `core.hello`:
 // ← core
 { "jsonrpc": "2.0", "id": 1, "result": {
     "protocol": "0.8",
-    "core": { "version": "0.1.0", "name": "devbox", "os": "linux", "dataSchema": 19 },
+    "core": { "version": "0.1.0", "name": "devbox", "os": "linux", "dataSchema": 20 },
     "plugins": [
       { "id": "kumikit.provider-acp", "version": "0.1.0",
         "contributes": { "providers": [], "commands": [], "settings": false } },
@@ -202,7 +202,7 @@ and both sides ignore fields they do not know.
 | `thread.get` | `thread` | `thread`, `turns`, `pendingApprovals`, `queue?` (queued messages in order: `{ id, turn, input, from? }`), `queueHold?` (`stopped`, `failed`, `restarted`), `seq`: a snapshot folded from the log up to `seq` |
 | `thread.send` | `thread`, `input { text, attachments? }` (`attachments`: `{ name, mimeType, data (base64), width?, height? }`, at most 16 files / 4 MiB total decoded) | `turn`, `queued`, `entry?`. One turn runs per thread; a message sent during a turn joins the thread's queue (`entry` names it) and starts after the turns before it. Sending resumes a held queue. See [the queue](03-kernel.md#the-queue). |
 | `thread.cancel` | `thread` | `{}`. Cancels the running turn; queued messages stay and the queue is held (`stopped`). Does nothing if no turn runs. |
-| `thread.respondApproval` | `approval`, `decision` | `{}`. The first answer wins; later answers fail with `conflict`. |
+| `thread.respondApproval` | `approval`, `decision`, `answers?` | `{}`. The first answer wins; later answers fail with `conflict`. For approvals with `questions` (since 0.20), `allow` requires `answers` for every question, `allow_always` is refused, and `deny` takes no `answers` (`invalid_params` leaves the approval pending). |
 | `thread.archive` | `thread` | `{}`. Sets `status` to `archived`; no thread event is appended (archiving is not thread content). Fails with `conflict` while a turn runs or waits; an archived thread refuses `thread.send`. |
 | `thread.unarchive` | `thread` | `thread`. Restores an archived thread back to active status and emits `thread.updated`. |
 | `thread.delete` | `thread` | `{}`. Permanently removes a thread and its turns, approvals, and events, ending any idle session, deleting its managed Git worktree directory under `<homeDir>/worktrees/` if no other thread still references it, and emitting `thread.deleted`. Fails with `conflict` while a turn runs or waits. |
@@ -228,6 +228,14 @@ and both sides ignore fields they do not know.
 | `usage.summary` | `provider?` (qualified id), `days` (1–400, today included), `tzOffsetMinutes?` (the client's offset from UTC, east positive, −1080 to 1080; default 0) | `totals` (`{ inputTokens, outputTokens, cachedInputTokens, cost?, turns }`), `threads` (threads with a counted turn), `models` (`{ provider, model, …totals }`, most tokens first), `daily` (`{ date, tokens, cost? }`, the client's days, oldest first, days without usage left out). Counts the turns this core ran that reported usage, by the day they started ([03](03-kernel.md#usage)). `inputTokens` includes cached input; `cost` adds up the turns that reported one and is absent when none did. Out-of-range `days` or offset gives `invalid_params`. |
 | `usage.limits` | `provider?` | `providers`: `{ provider, limits?, observed? }` for every available provider in `provider.list` order, or the one asked for (`not_found` if unknown). `limits` is the latest snapshot (`{ plan?, account?, accountUrl?, windows }`, each window `{ id, label, group?, usedPercent (0–100), resetsAt?, model? }`); absent when none was reported or the provider said it has none. `observed` is when it was taken. |
 | `usage.refresh` | `provider` | `{ provider, limits?, observed }`. Asks the provider to read its plan limits now ([05](05-providers.md#usage-and-limits)). Within 60 s of the last refresh of that provider it returns the stored snapshot instead. `unsupported` for a provider without a reader (`ProviderInfo.readsLimits` absent), `plugin_failed` when the reader fails, `not_found` for an unknown provider. |
+
+### Additions in 0.20
+
+Structured questions on approvals ([ADR 0047](../decisions/0047-structured-questions-on-approvals.md)):
+
+- `Approval` gains optional `questions`: a list of `{ id, header?, question, options: [{ label, description? }], multiSelect, allowOther }`. Omitted on plain approvals.
+- `thread.respondApproval` gains optional `answers`: `[{ question, values }]`. Required with `allow` when the approval has `questions` (one value for single-select; option labels, plus at most one written answer when `allowOther` is true); refused on plain approvals, on `deny`, and with `allow_always`.
+- `approval.resolved` gains optional `answers`, carrying the accepted answers when an approval with `questions` was resolved with `allow`.
 
 ### Additions in 0.19
 

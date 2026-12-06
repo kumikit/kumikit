@@ -15,7 +15,7 @@ use kumikit_kernel::grants::Grants;
 use kumikit_kernel::process::{self, OwnerId, ProcessError, SpawnContext};
 use kumikit_kernel::provider::{EventSink, ProviderEvent};
 use kumikit_kernel::{Kernel, KernelError};
-use kumikit_protocol::model::{ApprovalId, Decision};
+use kumikit_protocol::model::{ApprovalId, Decision, Question, QuestionAnswer, QuestionOption};
 use tokio::sync::Notify;
 use wasmtime::component::{Resource, ResourceTable};
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
@@ -54,13 +54,19 @@ fn process_err(e: ProcessError) -> Error {
     }
 }
 
+#[derive(Debug)]
+enum ApprovalOutcome {
+    Decision(Decision),
+    Answers(Vec<QuestionAnswer>),
+}
+
 /// State shared between a session's instance and the host side of its provider: the
 /// running turn's sink, approval answers and the cancel signal. Anything that must reach
 /// a guest during `send` goes through here, because the instance itself is busy.
 #[derive(Debug, Default)]
 pub struct SessionShared {
     turn: Mutex<Option<EventSink>>,
-    decisions: Mutex<HashMap<ApprovalId, Decision>>,
+    outcomes: Mutex<HashMap<ApprovalId, ApprovalOutcome>>,
     decided: Notify,
     cancel_pending: AtomicBool,
     cancelled: Notify,
@@ -81,12 +87,18 @@ impl SessionShared {
     /// The turn is over; later emits fail with `conflict`.
     pub fn end_turn(&self) {
         lock(&self.turn).take();
-        lock(&self.decisions).clear();
+        lock(&self.outcomes).clear();
     }
 
-    /// Delivers an approval answer, possibly before the guest waits for it.
+    /// Delivers an approval decision, possibly before the guest waits for it.
     pub fn answer(&self, approval: ApprovalId, decision: Decision) {
-        lock(&self.decisions).insert(approval, decision);
+        lock(&self.outcomes).insert(approval, ApprovalOutcome::Decision(decision));
+        self.decided.notify_waiters();
+    }
+
+    /// Delivers answers to a question approval (ADR 0047), possibly before the guest waits.
+    pub fn answer_questions(&self, approval: ApprovalId, answers: Vec<QuestionAnswer>) {
+        lock(&self.outcomes).insert(approval, ApprovalOutcome::Answers(answers));
         self.decided.notify_waiters();
     }
 
@@ -122,16 +134,33 @@ impl SessionShared {
         }
     }
 
-    async fn decision(&self, id: &ApprovalId) -> Result<Decision, Error> {
+    async fn wait_outcome(&self, id: &ApprovalId) -> Result<ApprovalOutcome, Error> {
         loop {
             let notified = self.decided.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if let Some(d) = lock(&self.decisions).remove(id) {
-                return Ok(d);
+            if let Some(o) = lock(&self.outcomes).remove(id) {
+                return Ok(o);
             }
             self.cancellable(notified).await?;
         }
+    }
+
+    async fn decision(&self, id: &ApprovalId) -> Result<Decision, Error> {
+        Ok(match self.wait_outcome(id).await? {
+            ApprovalOutcome::Decision(d) => d,
+            ApprovalOutcome::Answers(_) => Decision::Allow,
+        })
+    }
+
+    async fn question_response(
+        &self,
+        id: &ApprovalId,
+    ) -> Result<Option<Vec<QuestionAnswer>>, Error> {
+        Ok(match self.wait_outcome(id).await? {
+            ApprovalOutcome::Answers(a) => Some(a),
+            ApprovalOutcome::Decision(_) => None,
+        })
     }
 }
 
@@ -603,6 +632,60 @@ impl events::Host for HostState {
             Decision::Allow => events::Decision::Allow,
             Decision::AllowAlways => events::Decision::AllowAlways,
             Decision::Deny => events::Decision::Deny,
+        })
+    }
+}
+
+impl super::bindings::ask::kumikit::ask::questions::Host for HostState {
+    async fn ask(
+        &mut self,
+        kind: String,
+        summary: String,
+        detail: Option<String>,
+        questions: Vec<super::bindings::ask::kumikit::ask::questions::Question>,
+    ) -> Result<super::bindings::ask::kumikit::ask::questions::Response, Error> {
+        use super::bindings::ask::kumikit::ask::questions as wit;
+        let sink = self.turn_sink()?;
+        if self.session.take_cancel() {
+            return Err(cancelled());
+        }
+        let detail = detail
+            .as_deref()
+            .map(|d| json("approval detail", d))
+            .transpose()?;
+        let questions = questions
+            .into_iter()
+            .map(|q| Question {
+                id: q.id,
+                header: q.header,
+                question: q.question,
+                options: q
+                    .options
+                    .into_iter()
+                    .map(|o| QuestionOption {
+                        label: o.label,
+                        description: o.description,
+                    })
+                    .collect(),
+                multi_select: q.multi_select,
+                allow_other: q.allow_other,
+            })
+            .collect();
+        let id = sink
+            .request_questions(kind, summary, detail, questions)
+            .await
+            .map_err(kernel_err)?;
+        Ok(match self.session.question_response(&id).await? {
+            Some(answers) => wit::Response::Answered(
+                answers
+                    .into_iter()
+                    .map(|a| wit::Answer {
+                        question: a.question,
+                        values: a.values,
+                    })
+                    .collect(),
+            ),
+            None => wit::Response::Declined,
         })
     }
 }

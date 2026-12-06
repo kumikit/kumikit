@@ -316,6 +316,126 @@ describe('the approval renderer', () => {
     expect(target.querySelectorAll('button')).toHaveLength(0);
     unmount(done);
   });
+
+  it('renders a question form, validates completion, submits answers and shows the answered view', () => {
+    const qApproval = {
+      id: 'aq1',
+      thread: 't',
+      turn: 'u1',
+      kind: 'question',
+      summary: 'Answer these questions',
+      detail: { raw: 'should not show' },
+      questions: [
+        {
+          id: 'auth',
+          header: 'Auth',
+          question: 'Which auth method?',
+          options: [
+            { label: 'OAuth', description: 'Token based' },
+            { label: 'API key' },
+          ],
+          multiSelect: false,
+          allowOther: true,
+        },
+        {
+          id: 'scopes',
+          header: 'Scopes',
+          question: 'Which scopes?',
+          options: [{ label: 'read' }, { label: 'write' }],
+          multiSelect: true,
+          allowOther: true,
+        },
+      ],
+      status: 'pending' as const,
+    };
+    const ran: unknown[] = [];
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    try {
+      const c = mount(Approval, {
+        target,
+        props: {
+          item: { kind: 'approval', approval: qApproval },
+          run: async (cmd: string, a?: unknown) => void ran.push([cmd, a]),
+        },
+      });
+      flushSync();
+
+      // Raw JSON detail is not rendered for question approvals.
+      expect(target.querySelector('pre')).toBeNull();
+      expect(target.textContent).toContain('Auth');
+      expect(target.textContent).toContain('Which auth method?');
+      expect(target.textContent).toContain('Token based');
+
+      const submit = target.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+      expect(submit.disabled).toBe(true);
+
+      // Choose "Other" text for single-select question.
+      const textInputs = [...target.querySelectorAll<HTMLInputElement>('input[type="text"]')];
+      expect(textInputs).toHaveLength(2);
+      textInputs[0]!.value = 'SSO';
+      textInputs[0]!.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+      expect(submit.disabled).toBe(true);
+
+      // Choose an option + custom "Other" value for multi-select question.
+      const checkboxes = [...target.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+      checkboxes[0]!.checked = true;
+      checkboxes[0]!.dispatchEvent(new Event('change', { bubbles: true }));
+      textInputs[1]!.value = 'admin';
+      textInputs[1]!.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+      expect(submit.disabled).toBe(false);
+
+      submit.click();
+      flushSync();
+      expect(ran).toEqual([
+        [
+          'approval.respond',
+          {
+            approval: 'aq1',
+            decision: 'allow',
+            answers: [
+              { question: 'auth', values: ['SSO'] },
+              { question: 'scopes', values: ['read', 'admin'] },
+            ],
+          },
+        ],
+      ]);
+
+      // Decline sends deny without answers.
+      const decline = [...target.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Decline')!;
+      decline.click();
+      flushSync();
+      expect(ran.at(-1)).toEqual(['approval.respond', { approval: 'aq1', decision: 'deny' }]);
+      unmount(c);
+
+      // Resolved view renders the recorded answers without form inputs.
+      const resolved = mount(Approval, {
+        target,
+        props: {
+          item: {
+            kind: 'approval',
+            approval: qApproval,
+            resolution: 'allow',
+            answers: [
+              { question: 'auth', values: ['SSO'] },
+              { question: 'scopes', values: ['read', 'admin'] },
+            ],
+          },
+          run: async () => {},
+        },
+      });
+      flushSync();
+      expect(target.textContent).toContain('Answered');
+      expect(target.textContent).toContain('SSO');
+      expect(target.textContent).toContain('read, admin');
+      expect(target.querySelectorAll('button')).toHaveLength(0);
+      unmount(resolved);
+    } finally {
+      target.remove();
+    }
+  });
 });
 
 describe('the steer renderer', () => {
@@ -634,6 +754,17 @@ describe('composer and transcript polish (M7 step 7)', () => {
       pendingApprovals: [
         { id: 'ap1', thread: 'th', turn: 'u1', kind: 'tool', summary: 'Run tests', status: 'pending' },
         { id: 'ap2', thread: 'th', turn: 'u1', kind: 'tool', summary: 'Write file', status: 'pending' },
+        {
+          id: 'aq1',
+          thread: 'th',
+          turn: 'u1',
+          kind: 'question',
+          summary: 'Which auth?',
+          questions: [
+            { id: 'auth', question: 'Which auth?', options: [{ label: 'OAuth' }], multiSelect: false, allowOther: false },
+          ],
+          status: 'pending',
+        },
       ],
       turns: [
         {
@@ -1061,21 +1192,24 @@ describe('the thinking box', () => {
     { kind: 'message', text: 'Done.', done: true },
   ] as ThreadView['turns'][number]['items'];
 
-  it('in a finished turn sits last in the collapsed activity, collapsed, and stays out of the summary', () => {
+  it('in a finished turn is its own collapsed block below the tool calls, and stays out of the summary', () => {
     const { ctx } = fakeCtx(at(items));
     const target = document.createElement('div');
     document.body.append(target);
     const c = mount(Chat, { target, props: { ctx, address } });
     flushSync();
 
-    const box = target.querySelector<HTMLDetailsElement>('details.activity details.thinking')!;
+    // Not inside the tool calls block (issue #47): its own block, right after it.
+    expect(target.querySelector('details.activity details.thinking')).toBeNull();
+    const activity = target.querySelector<HTMLDetailsElement>('details.activity')!;
+    expect(activity.querySelector('summary')!.textContent).toContain('Used 1 tool');
+    const box = target.querySelector<HTMLDetailsElement>('details.thinking')!;
     expect(box).toBeTruthy();
+    expect(activity.nextElementSibling).toBe(box);
     expect(box.open).toBe(false);
     expect(box.querySelector('summary')!.textContent).toBe('Thinking...');
     expect(box.querySelector('summary svg.chevron')).toBeTruthy();
     expect(box.querySelector('.thinking-body p')!.textContent).toBe('first thought\n\nsecond thought');
-    const body = target.querySelector('details.activity .activity-body')!;
-    expect(body.lastElementChild).toBe(box);
     expect(target.querySelector('.summary')!.textContent).not.toContain('thought');
     expect(target.querySelector('.summary')!.textContent).toContain('Done.');
     unmount(c);
@@ -1102,13 +1236,15 @@ describe('the thinking box', () => {
     unmount(running);
     runningTarget.remove();
 
-    // When finished: activity holds only the tool calls + Thinking box; summary holds only the reply.
+    // When finished: activity holds only the tool calls, the Thinking box follows it, and
+    // the summary holds only the reply.
     const doneTarget = document.createElement('div');
     document.body.append(doneTarget);
     const done = mount(Chat, { target: doneTarget, props: { ctx: fakeCtx(at(narrated, true)).ctx, address } });
     flushSync();
     expect(doneTarget.querySelectorAll('details.activity .activity-body > .item')).toHaveLength(2);
-    expect(doneTarget.querySelector('details.activity details.thinking .thinking-body p')!.textContent).toBe(
+    expect(doneTarget.querySelector('details.activity details.thinking')).toBeNull();
+    expect(doneTarget.querySelector('details.activity + details.thinking .thinking-body p')!.textContent).toBe(
       'Let me check a.ts.\n\nNow checking b.ts.',
     );
     expect(doneTarget.querySelector('.summary')!.textContent).toContain('All done.');
@@ -1133,12 +1269,13 @@ describe('the thinking box', () => {
     target.remove();
   });
 
-  it('shows a turn that is only thinking as Thinking, with no summary', () => {
+  it('shows a turn that is only thinking as the Thinking box alone, with no summary', () => {
     const { ctx } = fakeCtx(at([{ kind: 'reasoning', text: 'just this' }]));
     const target = document.createElement('div');
     const c = mount(Chat, { target, props: { ctx, address } });
     flushSync();
-    expect(target.querySelector('details.activity .activity-label')!.textContent).toBe('Thinking');
+    expect(target.querySelector('details.activity')).toBeNull();
+    expect(target.querySelector('details.thinking .thinking-body p')!.textContent).toBe('just this');
     expect(target.querySelector('.summary')).toBeNull();
     unmount(c);
   });

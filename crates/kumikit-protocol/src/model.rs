@@ -502,8 +502,60 @@ pub struct Approval {
     /// Structured detail, for example the tool input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<Value>,
+    /// Questions the agent asks (ADR 0047). When present the approval is a form: it is
+    /// answered with `allow` and an answer to every question, or declined with `deny`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<Question>>", optional)]
+    pub questions: Vec<Question>,
     /// Current status.
     pub status: ApprovalStatus,
+}
+
+/// A question an agent asks the person answering an approval (ADR 0047).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct Question {
+    /// Id the answers refer to, unique within the approval.
+    pub id: String,
+    /// A very short label for the question, for example `Auth method`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
+    /// The question itself.
+    pub question: String,
+    /// The choices offered; may be empty when only a written answer is wanted.
+    #[serde(default)]
+    pub options: Vec<QuestionOption>,
+    /// Whether several options may be chosen.
+    #[serde(default)]
+    pub multi_select: bool,
+    /// Whether the person may write their own answer instead of (or, with
+    /// `multiSelect`, besides) the options.
+    #[serde(default)]
+    pub allow_other: bool,
+}
+
+/// One choice of a [`Question`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct QuestionOption {
+    /// The text shown and sent back as the answer.
+    pub label: String,
+    /// What choosing it means.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// The answer to one [`Question`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionAnswer {
+    /// The question's id.
+    pub question: String,
+    /// The chosen option labels and any written answer, in order. One value for a
+    /// single-select question.
+    pub values: Vec<String>,
 }
 
 /// A file or image attached to a user message.

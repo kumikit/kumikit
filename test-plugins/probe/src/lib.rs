@@ -37,6 +37,7 @@
 //! It also exports the limits reader (`kumikit:usage/probe`): `read-limits` returns one
 //! window whose percent counts the reads, kept in its key-value store.
 
+use kumikit_provider::questions::{self, Question, QuestionOption, Response as QuestionResponse};
 use kumikit_provider::usage::{self, LimitWindow, Limits, LimitsReader, ModelUsage};
 use kumikit_provider::{
     CallContext, CommandResult, Error, ErrorCode, Event, Model, Plugin, Provider, ProviderRef,
@@ -491,6 +492,59 @@ fn probe(command: &str) -> Result<(), Error> {
                     kumikit_provider::steering::Read::Stdout(_) => {}
                 }
             }
+        }
+        ["ask"] => {
+            let qs = vec![
+                Question {
+                    id: "auth".into(),
+                    header: Some("Auth".into()),
+                    question: "Which auth?".into(),
+                    options: vec![
+                        QuestionOption {
+                            label: "OAuth".into(),
+                            description: Some("Token based".into()),
+                        },
+                        QuestionOption {
+                            label: "API key".into(),
+                            description: None,
+                        },
+                    ],
+                    multi_select: false,
+                    allow_other: true,
+                },
+                Question {
+                    id: "scopes".into(),
+                    header: Some("Scopes".into()),
+                    question: "Which scopes?".into(),
+                    options: vec![
+                        QuestionOption {
+                            label: "read".into(),
+                            description: None,
+                        },
+                        QuestionOption {
+                            label: "write".into(),
+                            description: None,
+                        },
+                    ],
+                    multi_select: true,
+                    allow_other: true,
+                },
+            ];
+            let reply = match questions::ask("question", "Which auth?", None, &qs)? {
+                QuestionResponse::Answered(answers) => {
+                    let parts: Vec<String> = answers
+                        .into_iter()
+                        .map(|a| format!("{}={}", a.question, a.values.join(",")))
+                        .collect();
+                    format!("answered: {}", parts.join(";"))
+                }
+                QuestionResponse::Declined => "declined".into(),
+            };
+            emit(Event::TextDone(reply))
+        }
+        ["ask-empty"] => {
+            questions::ask("question", "Empty?", None, &[])?;
+            Ok(())
         }
         ["ignore-cancel"] => {
             let child = process::spawn(&request("fake-acp-agent", &["hang"]))?;

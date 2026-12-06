@@ -60,8 +60,8 @@ Approval  { id, thread, turn, kind, summary, detail, status }
 | `tool.output` | `turn`, `call`, `chunk` | provider, or the kernel |
 | `tool.finished` | `turn`, `call`, `ok`, `result?` | provider, or the kernel |
 | `file.changed` | `turn`, `path`, `diff?` | provider |
-| `approval.requested` | `approval` | provider, or the kernel for gateway calls (kind `tool`) |
-| `approval.resolved` | `approval`, `decision` (`allow`, `allow_always`, `deny`, `cancelled`), `by?` (the paired device that answered; absent for local and SSH connections and for cancellations), `plugin?` (the plugin that answered through the client interface) | kernel |
+| `approval.requested` | `approval` (with optional `questions` for structured forms, [ADR 0047](../decisions/0047-structured-questions-on-approvals.md)) | provider, or the kernel for gateway calls (kind `tool`) |
+| `approval.resolved` | `approval`, `decision` (`allow`, `allow_always`, `deny`, `cancelled`), `by?` (the paired device that answered; absent for local and SSH connections and for cancellations), `plugin?` (the plugin that answered through the client interface), `answers?` (for an `allow` on an approval with `questions`) | kernel |
 | `usage` | `turn`, `inputTokens` (including cached input), `outputTokens`, `cost?`, `cachedInputTokens?`, `models?` (the same usage by model: `{ model, inputTokens, outputTokens, cachedInputTokens?, cost? }`; the totals are their sums). The turn's total so far: a later one replaces an earlier one. | provider |
 | `turn.ended` | `turn`, `outcome` (`done`, `cancelled`, `failed`), `error?` | kernel |
 | `plugin.event` | `plugin`, `kind`, `data` | any plugin, namespaced |

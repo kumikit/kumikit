@@ -1611,6 +1611,21 @@ impl Provider for WasmProvider {
         })
     }
 
+    fn respond_answers(
+        &self,
+        session: String,
+        approval: ApprovalId,
+        answers: Vec<kumikit_protocol::model::QuestionAnswer>,
+    ) -> BoxFuture<'_, ProviderResult<()>> {
+        Box::pin(async move {
+            let host = self.host()?;
+            if let Some(s) = host.session(&self.spec.backend, &session) {
+                s.shared.answer_questions(approval, answers);
+            }
+            Ok(())
+        })
+    }
+
     fn cancel(&self, session: String) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             let Ok(host) = self.host() else { return };
