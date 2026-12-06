@@ -1,0 +1,108 @@
+name: Nightly
+
+# Builds main once a day as vX.Y.0-nightly.YYYYMMDD, where X.Y is the minor after the latest
+# stable release, when main changed since the last nightly and its CI passed (ADR 0044).
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Build even if main has not changed since the last nightly'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Decide whether to build, and the version
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force || false }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+
+          # Latest stable release: the highest vX.Y.Z tag without a pre-release part.
+          stable=$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          if [ -z "$stable" ]; then
+            echo "::error::No stable vX.Y.Z tag to base the nightly version on"
+            exit 1
+          fi
+          major=$(echo "${stable#v}" | cut -d. -f1)
+          minor=$(echo "${stable#v}" | cut -d. -f2)
+          tag="v${major}.$((minor + 1)).0-nightly.$(date -u +%Y%m%d)"
+
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "$tag already exists; nothing to do"
+            exit 0
+          fi
+
+          last=$(git tag --list 'v*-nightly.*' | sort -V | tail -n 1)
+          if [ -n "$last" ] && [ "$(git rev-list -n 1 "$last")" = "$sha" ] && [ "$FORCE" != "true" ]; then
+            echo "main has not changed since $last; skipping"
+            exit 0
+          fi
+
+          ci=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main \
+            --commit "$sha" --event push --json conclusion --jq '.[0].conclusion // ""')
+          if [ "$ci" != "success" ]; then
+            echo "::warning::CI on main ($sha) is '${ci:-not finished}'; no nightly today"
+            exit 0
+          fi
+
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$sha" >/dev/null
+          echo "Tagged $sha as $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: prepare
+    if: needs.prepare.outputs.tag != ''
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+    secrets:
+      KUMIKIT_SIGNING_KEY: ${{ secrets.KUMIKIT_SIGNING_KEY }}
+
+  prune:
+    # Keep the 30 newest nightlies (release and tag); older ones are deleted.
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Delete old nightlies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-nightly\\."))]
+                  | sort_by(.createdAt) | reverse | .[30:] | .[].tagName' |
+          while read -r tag; do
+            echo "Deleting $tag"
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          done
