@@ -11,5 +11,5 @@
     "check": "tsc --noEmit -p .",
     "generate": "node scripts/generate.mjs"
   },
-  "dependencies": { "@kumikit/protocol": "0.1.0" }
+  "dependencies": { "@kumikit/protocol": "*" }
 }

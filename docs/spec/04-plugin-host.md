@@ -142,6 +142,25 @@ Rust guests use one SDK crate per world: `kumikit-plugin` (`sdk/rust`, the base 
 and `kumikit-provider` (`sdk/rust-provider`, the provider world, sharing the base crate's
 types). A component imports only the interfaces its code calls.
 
+### Rust SDK
+
+The SDK crates are published on crates.io: `kumikit-plugin`, `kumikit-provider` and
+`kumikit-tool` (`sdk/rust-tool`, the tool world). A plugin depends on one of them by
+version (`kumikit-provider = "0.1"`) and builds for `wasm32-wasip2`
+([ADR 0048](../decisions/0048-publishing-the-plugin-sdks.md)).
+
+- **Versions.** Each crate has its own version, independent of the application. Until
+  1.0, a change that can break a plugin bumps the minor version and an additive change the
+  patch version. A change to a crate bumps its version in the same commit.
+- **WIT copies.** A crate carries the WIT packages its bindings use in its own `wit/`
+  folder (`sdk/rust/wit/kumikit-host@0.2.0/`, …), because a published crate cannot read
+  the repository's `wit/`. A test fails when a copy differs from `wit/`, a used package
+  is missing or an unused one is left; `KUMIKIT_BLESS=1 cargo test -p kumikit-plugin-host
+  --test integration sdk_wit` rewrites them.
+- **Publishing.** The release workflow publishes, with stable releases only, each crate
+  whose version is not on crates.io yet (`scripts/publish-crates.sh`). CI's
+  `sdk-packages` job runs `cargo package` on pull requests that touch them.
+
 | Package | What it is |
 |---|---|
 | `kumikit:host@0.2.0` | Host imports, each gated by permissions: `types`, `log`, `kv`, `secrets`, `events`, `process` (as in 0.1.0), and `settings` (own settings), `timers` (`permissions.schedules`), `client` (`permissions.client` and `workspaces`). |

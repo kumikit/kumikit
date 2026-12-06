@@ -1,0 +1,65 @@
+package kumikit:ask@0.1.0;
+
+/// Questions a provider asks the person answering an approval (ADR 0047).
+/// Additive to `kumikit:provider/plugin@0.2.0`, whose published interfaces cannot change.
+/// Only callable while the plugin is running a turn (inside `send`), like
+/// `kumikit:host/events`.
+interface questions {
+  use kumikit:host/types@0.2.0.{error};
+
+  /// One choice of a question.
+  record question-option {
+    /// The text shown and sent back as the answer.
+    label: string,
+    /// What choosing it means.
+    description: option<string>,
+  }
+
+  /// One question the agent asks.
+  record question {
+    /// Id the answers refer to, unique within the request.
+    id: string,
+    /// A very short label for the question, for example `Auth method`.
+    header: option<string>,
+    /// The question itself.
+    question: string,
+    /// The choices offered; may be empty when `allow-other` is true.
+    options: list<question-option>,
+    /// Whether several options may be chosen.
+    multi-select: bool,
+    /// Whether the person may write their own answer instead of (or, with
+    /// `multi-select`, besides) the options.
+    allow-other: bool,
+  }
+
+  /// The answer to one question.
+  record answer {
+    /// The question's id.
+    question: string,
+    /// The chosen option labels and any written answer, in order.
+    values: list<string>,
+  }
+
+  /// What `ask` returned.
+  variant response {
+    /// The person answered every question.
+    answered(list<answer>),
+    /// The person declined the request.
+    declined,
+  }
+
+  /// Asks the person `questions` as an approval with a form and waits for the response.
+  /// `detail` is optional JSON. Fails with `invalid-argument` if `questions` is empty or
+  /// malformed, `conflict` outside a turn, or `cancelled` if the turn is cancelled first.
+  ask: func(
+    kind: string,
+    summary: string,
+    detail: option<string>,
+    questions: list<question>,
+  ) -> result<response, error>;
+}
+
+/// The questions import, for providers.
+world provider-questions {
+  import questions;
+}

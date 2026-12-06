@@ -24,6 +24,7 @@ jobs:
       web: ${{ steps.filter.outputs.web }}
       protocol: ${{ steps.filter.outputs.protocol }}
       templates: ${{ steps.filter.outputs.templates }}
+      sdk: ${{ steps.filter.outputs.sdk }}
       licenses: ${{ steps.filter.outputs.licenses }}
       installers: ${{ steps.filter.outputs.installers }}
       e2e: ${{ steps.filter.outputs.e2e }}
@@ -72,8 +73,25 @@ jobs:
               - 'crates/kumikit-package/**'
               - 'crates/kumikit-plugin-host/**'
               - 'crates/kumikit-theme/**'
+              - 'web/protocol/**'
               - 'scripts/check-templates.sh'
               - 'scripts/template-turn.mjs'
+              - 'scripts/npm-packages.mjs'
+              - '.github/workflows/ci.yml'
+            sdk:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'package.json'
+              - 'package-lock.json'
+              - 'tsconfig*.json'
+              - 'sdk/**'
+              - 'wit/**'
+              - 'web/sdk/**'
+              - 'web/protocol/**'
+              - 'LICENSE'
+              - 'scripts/npm-packages.mjs'
+              - 'scripts/package-version.mjs'
+              - 'scripts/publish-crates.sh'
               - '.github/workflows/ci.yml'
             licenses:
               - 'Cargo.toml'
@@ -513,6 +531,28 @@ jobs:
           KUMIKIT_SKIP_BUILD: '1'
         run: sh scripts/check-templates.sh
 
+  sdk-packages:
+    # The plugin SDKs package on their own, exactly as the release workflow would publish
+    # them: the crates build from their .crate contents, and the npm tarballs type-check and
+    # import in a fresh consumer.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.sdk == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-debug
+          save-if: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: cargo package --locked -p kumikit-plugin -p kumikit-provider -p kumikit-tool
+      - run: node scripts/npm-packages.mjs check
+
   footprint-core:
     # Core cold start and idle memory budgets (00-overview). Starts right after changes.
     needs: changes
@@ -629,6 +669,7 @@ jobs:
       - panel-smoke-linux
       - panel-smoke
       - templates
+      - sdk-packages
       - footprint-core
       - footprint-desktop
       - installers

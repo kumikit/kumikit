@@ -1,0 +1,111 @@
+package kumikit:host@0.3.0;
+
+/// Workspace file access (`docs/spec/04-plugin-host.md#files`, ADR 0040).
+/// Gated by `permissions.files` (`read-workspace` for reads and watches, `workspace` for
+/// writes) and limited to the acting workspace of the current call or session. Every path
+/// is relative to the workspace root (`""` or `"."` is the root); absolute paths, `..`
+/// components and symlinks that resolve outside the workspace are refused.
+interface files {
+  use kumikit:host/types@0.2.0.{error};
+  use wasi:io/poll@0.2.12.{pollable};
+
+  /// Kind of filesystem entry.
+  enum entry-kind {
+    file,
+    dir,
+    symlink,
+    other,
+  }
+
+  /// One entry returned by `list` or `stat`.
+  record entry {
+    /// Path relative to the workspace root, with `/` separators.
+    path: string,
+    /// File name (empty for the workspace root).
+    name: string,
+    kind: entry-kind,
+    /// Size in bytes (0 for directories).
+    size: u64,
+    /// Last modification time as RFC 3339 UTC, if available.
+    modified: option<string>,
+    /// Whether `.gitignore` ignores this entry (always false for `stat`).
+    ignored: bool,
+  }
+
+  /// Options for `list`.
+  record list-options {
+    /// Skip entries ignored by `.gitignore` files under the workspace.
+    respect-gitignore: bool,
+    /// Include entries whose name starts with `.`.
+    include-hidden: bool,
+  }
+
+  /// Result of a ranged `read`.
+  record read-result {
+    /// The bytes read (at most `max` and the host's cap of 4 MiB).
+    bytes: list<u8>,
+    /// Total file size in bytes.
+    total-size: u64,
+    /// True when the read reached end of file.
+    eof: bool,
+  }
+
+  /// Kind of change reported by a `watch`.
+  enum watch-kind {
+    created,
+    modified,
+    removed,
+    renamed,
+    other,
+  }
+
+  /// One debounced change under a watched path.
+  record watch-event {
+    /// Path relative to the workspace root, with `/` separators.
+    path: string,
+    kind: watch-kind,
+  }
+
+  /// A debounced filesystem watch under a workspace path. Kept alive by the instance
+  /// until dropped; while any watch is open, the instance is not unloaded when idle.
+  resource watcher {
+    /// Ready when changes are waiting (or the watch ended).
+    subscribe: func() -> pollable;
+    /// Changes waiting now, at most `max`; never blocks. Fails with `conflict` once the
+    /// watch has ended.
+    next: func(max: u32) -> result<list<watch-event>, error>;
+    /// Forwards debounced change batches directly to one of this plugin's declared
+    /// topics as kind `"files.changed"` with JSON `{ "events": [{ "path", "kind" }] }`.
+    /// For a `workspace`-scoped topic, publishes under the watched workspace.
+    forward: func(topic: string) -> result<_, error>;
+  }
+
+  /// Lists one directory (`""` or `"."` for the workspace root). Needs `read-workspace`
+  /// or `workspace`.
+  %list: func(path: string, options: list-options) -> result<list<entry>, error>;
+
+  /// Metadata for one path. Needs `read-workspace` or `workspace`.
+  stat: func(path: string) -> result<entry, error>;
+
+  /// Reads up to `max` bytes starting at `offset` (host caps `max` at 4 MiB). Needs
+  /// `read-workspace` or `workspace`.
+  read: func(path: string, offset: u64, max: u32) -> result<read-result, error>;
+
+  /// Writes `bytes` to `path`, creating or replacing the file. Needs `workspace`.
+  write: func(path: string, bytes: list<u8>) -> result<_, error>;
+
+  /// Renames or moves `source` to `dest` within the workspace. Needs `workspace`.
+  rename: func(source: string, dest: string) -> result<_, error>;
+
+  /// Removes a file or directory (`recursive` must be true for a non-empty directory).
+  /// Refuses to remove the workspace root. Needs `workspace`.
+  remove: func(path: string, recursive: bool) -> result<_, error>;
+
+  /// Creates a directory (`parents` creates missing parent directories). Needs
+  /// `workspace`.
+  create-dir: func(path: string, parents: bool) -> result<_, error>;
+
+  /// Starts watching `path` (a directory; `""` or `"."` for the workspace root). Needs
+  /// `read-workspace` or `workspace`.
+  watch: func(path: string, recursive: bool) -> result<watcher, error>;
+}

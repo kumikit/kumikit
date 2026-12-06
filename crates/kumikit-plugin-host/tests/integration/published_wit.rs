@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stderr)]
-//! Published WIT versions never change (`wit/PUBLISHED`), and every package directory is
-//! named after the package it declares.
+//! Published WIT versions never change (`wit/PUBLISHED`), every package directory is
+//! named after the package it declares, and the SDK crates' copies match `wit/`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -107,4 +107,82 @@ fn hash_sees_a_change() {
     assert_eq!(dir_hash(dir.path()), before, "line endings are normalized");
     fs::write(dir.path().join("a.wit"), "package a:b@0.1.1;\n").unwrap();
     assert_ne!(dir_hash(dir.path()), before);
+}
+
+/// The SDK crates, which carry copies of the WIT packages their bindings use so they
+/// package and publish on their own (`docs/spec/04-plugin-host.md#rust-sdk`).
+const SDK_CRATES: &[&str] = &["sdk/rust", "sdk/rust-provider", "sdk/rust-tool"];
+
+/// The `wit/<package>` paths a crate's sources give to `wit_bindgen::generate!`.
+fn referenced_packages(src: &Path) -> Vec<String> {
+    let mut files = Vec::new();
+    files_under(src, "", &mut files);
+    let mut found = Vec::new();
+    for (_, f) in files {
+        let text = fs::read_to_string(&f).unwrap();
+        for part in text.split('"').skip(1).step_by(2) {
+            if let Some(pkg) = part.strip_prefix("wit/") {
+                found.push(pkg.to_owned());
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for e in fs::read_dir(from).unwrap() {
+        let path = e.unwrap().path();
+        let target = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy_dir(&path, &target);
+        } else {
+            fs::copy(&path, &target).unwrap();
+        }
+    }
+}
+
+/// Each SDK crate's `wit/` holds exactly the packages its sources reference, each equal to
+/// the repository's copy. `KUMIKIT_BLESS=1` rewrites the copies from `wit/`.
+#[test]
+fn sdk_wit_copies_match() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let bless = std::env::var_os("KUMIKIT_BLESS").is_some();
+    for krate in SDK_CRATES {
+        let dir = repo.join(krate);
+        let copies = dir.join("wit");
+        let wanted = referenced_packages(&dir.join("src"));
+        assert!(!wanted.is_empty(), "{krate} references no WIT package");
+        if bless {
+            if copies.exists() {
+                fs::remove_dir_all(&copies).unwrap();
+            }
+            for pkg in &wanted {
+                copy_dir(&wit_root().join(pkg), &copies.join(pkg));
+            }
+        }
+        let mut present: Vec<String> = fs::read_dir(&copies)
+            .unwrap_or_else(|_| panic!("{krate}/wit is missing; run with KUMIKIT_BLESS=1"))
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        present.sort();
+        assert_eq!(
+            present, wanted,
+            "{krate}/wit must hold exactly the packages its sources use; run with KUMIKIT_BLESS=1"
+        );
+        for pkg in &wanted {
+            let original = wit_root().join(pkg);
+            assert!(
+                original.is_dir(),
+                "{krate} uses wit/{pkg}, which does not exist"
+            );
+            assert_eq!(
+                dir_hash(&copies.join(pkg)),
+                dir_hash(&original),
+                "{krate}/wit/{pkg} differs from wit/{pkg}; run with KUMIKIT_BLESS=1"
+            );
+        }
+    }
 }

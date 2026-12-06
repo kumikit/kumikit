@@ -1,12 +1,15 @@
 [package]
 name = "kumikit-plugin"
 description = "Guest-side SDK for Kumikit core plugins (WASM components)"
-version.workspace = true
+# The SDK has its own version, independent of the app (docs/spec/04-plugin-host.md#rust-sdk).
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish.workspace = true
+readme = "README.md"
+keywords = ["kumikit", "plugin", "wasm", "component", "sdk"]
+categories = ["wasm", "api-bindings"]
 
 [lints]
 workspace = true

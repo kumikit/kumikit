@@ -67,6 +67,27 @@ their hashes, and a test fails if a published version changes. A version that ch
 published snapshot. Version 0.1.9 adds
 `composer.button` and `statusbar.button` in `web/sdk/api/0.1.9/`.
 
+### SDK packages
+
+`@kumikit/ui-sdk` and `@kumikit/protocol` are published on npm
+([ADR 0048](../decisions/0048-publishing-the-plugin-sdks.md)). A UI plugin depends on
+`@kumikit/ui-sdk` by version (`"@kumikit/ui-sdk": "^0.1.13"`) and builds with any
+bundler; the templates use Vite.
+
+- **Entry points.** `@kumikit/ui-sdk` (level 3 types and helpers),
+  `@kumikit/ui-sdk/panel` (`connectPanel` for level 2), and
+  `@kumikit/ui-sdk/api/<version>/slots.json` and `tokens.json`. Each has compiled
+  JavaScript and declarations, and works with `bundler` and `nodenext` resolution.
+- **Versions.** `@kumikit/ui-sdk` has the version in [Versions](#versions);
+  `@kumikit/protocol` has the protocol's (`0.20.0` for protocol 0.20,
+  [02](02-protocol.md)). The published `@kumikit/ui-sdk` depends on
+  `^<protocol package version>`.
+- **Building.** The packages in `web/sdk` and `web/protocol` point at their TypeScript
+  sources for the workspace and are marked `private`. `node scripts/npm-packages.mjs
+  check` builds the publishable packages into `target/npm/`, packs them and checks the
+  tarballs as a consumer would; CI's `sdk-packages` job runs it. The release workflow
+  publishes, with stable releases only, each package whose version is not on npm yet.
+
 ## Manifest
 
 UI plugins use the same `plugin.toml` rules as core plugins for `id`, `name`,

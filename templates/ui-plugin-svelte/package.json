@@ -7,6 +7,9 @@
   "scripts": {
     "build": "vite build"
   },
+  "dependencies": {
+    "@kumikit/ui-sdk": "^0.1.13"
+  },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.1",
     "svelte": "5.57.3",

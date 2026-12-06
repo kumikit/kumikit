@@ -98,6 +98,11 @@ is about the code.
 
 - **`.kkp` code is in `kumikit-package`**, re-exported as `kumikit_plugin_host::package`,
   because the shell unpacks UI plugins and may not depend on the plugin host.
+- **The SDK crates use their own copies of WIT** (`sdk/*/wit/`), not `../../wit/`: a
+  published crate cannot reach outside its folder (ADR 0048). When an SDK starts using a
+  new WIT package, write `"wit/<package>"` in its `generate!` paths and run
+  `KUMIKIT_BLESS=1 cargo test -p kumikit-plugin-host --test integration sdk_wit` to copy
+  it. The host's own bindings still read `../../wit/`.
 
 - **The call-time limit and the call hook.** The limit is measured from the last time the
   guest entered wasm or returned from a host import (`engine::apply_limits`). wasmtime
@@ -247,6 +252,10 @@ is about the code.
   exact pin on it (`web/kernel`, `plugins/ui-*`) and the lockfile, then `npm ci`: a local
   `node_modules` keeps working with a stale pin, while CI's `npm ci` asks the npm
   registry for the old version and fails (M5's first push).
+- **`@kumikit/protocol` is the exception:** workspace packages depend on it as `*`,
+  because its version follows the protocol version and changes with every protocol bump.
+  `scripts/npm-packages.mjs` writes the real range (`^0.20.0`) into the published
+  `@kumikit/ui-sdk` (ADR 0048).
 
 ## UI kernel (`web/kernel`)
 

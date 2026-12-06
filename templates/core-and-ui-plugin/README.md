@@ -23,6 +23,6 @@ kumikit plugin pack package -o my-files.kkp --key path/to/your.key
 # 2. UI plugin
 cd ../ui
 npm install
-KUMIKIT_UI_SDK=/path/to/kumikit/web/sdk npm run build
+npm run build
 kumikit plugin pack package -o my-files-ui.kkp --key path/to/your.key
 ```
