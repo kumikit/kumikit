@@ -1,6 +1,14 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { describe, expect, it } from 'vitest';
 
-import { debVersion, releaseVersion, tauriConfig } from './package-version.mjs';
+import { debVersion, isEntrypoint, releaseVersion, tauriConfig } from './package-version.mjs';
+
+const SCRIPT_PATH = fileURLToPath(new URL('./package-version.mjs', import.meta.url));
 
 describe('the release version', () => {
   it('drops the tag prefix', () => {
@@ -30,5 +38,35 @@ describe('the Debian version', () => {
   it('leaves no hyphen, which dpkg would read as a revision', () => {
     expect(debVersion('v1.0.0-rc-1')).toBe('1.0.0~rc.1');
     expect(debVersion('v1.0.0-rc.1+build-7')).toBe('1.0.0~rc.1+build.7');
+  });
+});
+
+describe('the CLI entrypoint', () => {
+  it('matches Windows file URLs with drive letters', () => {
+    const url = 'file:///D:/a/kumikit/kumikit/scripts/package-version.mjs';
+    expect(isEntrypoint('D:\\a\\kumikit\\kumikit\\scripts\\package-version.mjs', url, true)).toBe(true);
+    expect(isEntrypoint('d:/a/kumikit/kumikit/scripts/package-version.mjs', url, true)).toBe(true);
+    expect(isEntrypoint('D:\\a\\kumikit\\kumikit\\scripts\\other.mjs', url, true)).toBe(false);
+  });
+
+  it('matches POSIX file URLs and decodes spaces', () => {
+    const url = 'file:///home/user/my%20repo/scripts/package-version.mjs';
+    expect(isEntrypoint('/home/user/my repo/scripts/package-version.mjs', url, false)).toBe(true);
+    expect(isEntrypoint('/home/user/my repo/scripts/other.mjs', url, false)).toBe(false);
+    expect(isEntrypoint(undefined, url, false)).toBe(false);
+  });
+
+  it('writes the Tauri version config overlay when invoked as a script', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kumikit-pkg-ver-'));
+    try {
+      const out = join(dir, 'tauri.version.conf.json');
+      const stdout = execFileSync(process.execPath, [SCRIPT_PATH, 'tauri-config', 'v0.0.0-ci.145', out], {
+        encoding: 'utf8',
+      });
+      expect(stdout.trim()).toBe(`wrote ${out}: version 0.0.0-ci.145`);
+      expect(JSON.parse(readFileSync(out, 'utf8'))).toEqual({ version: '0.0.0-ci.145' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
