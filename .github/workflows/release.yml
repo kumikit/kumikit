@@ -325,8 +325,14 @@ jobs:
           mkdir -p crates/kumikit-shell/binaries
           cp "target/release/kumikit${BIN_EXT}" "crates/kumikit-shell/binaries/kumikit-${TARGET}${BIN_EXT}"
 
+      # tauri.conf.json carries a placeholder version; the packages carry the release's.
+      - name: Write the release version for the installers
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: node scripts/package-version.mjs tauri-config "$TAG" crates/kumikit-shell/tauri.version.conf.json
+
       - name: Build desktop installers
-        run: npx -y @tauri-apps/cli@2.12.5 build --config tauri.bundle.conf.json --bundles ${{ matrix.bundles }}
+        run: npx -y @tauri-apps/cli@2.12.5 build --config tauri.bundle.conf.json --config tauri.version.conf.json --bundles ${{ matrix.bundles }}
         working-directory: crates/kumikit-shell
         # linuxdeploy is itself an AppImage; run it without FUSE.
         env:
@@ -340,6 +346,12 @@ jobs:
           img=$(ls target/release/bundle/appimage/*.AppImage)
           node scripts/repack-appimage.mjs "$img"
           sh scripts/smoke-appimage.sh "$img" target/release/kumikit
+
+      - if: runner.os == 'Linux'
+        name: Set and check the Linux package versions
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: sh scripts/set-package-versions.sh "$TAG" target/release/bundle
 
       - name: Check installer size budgets
         run: node scripts/check-installer-size.mjs target/release/bundle

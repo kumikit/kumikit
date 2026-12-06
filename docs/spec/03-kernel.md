@@ -153,8 +153,13 @@ Decided in [ADR 0035](../decisions/0035-usage-statistics-and-plan-limits.md).
 ## Storage
 
 - One SQLite database per core, WAL mode. Schema migrations are numbered, forward-only,
-  and run at startup; the schema version lives in `PRAGMA user_version`. The core refuses
-  to open a database with a newer version than it knows.
+  and run at startup; the schema version (the *data schema*) lives in `PRAGMA
+  user_version`. The core refuses to open a database with a newer version than it knows,
+  writing nothing, and says so: the data was written by a newer Kumikit, which data
+  directory, and to install a newer Kumikit again or move the directory aside. The core
+  reports its data schema in `core.hello` and releases list theirs in the release manifest,
+  so a client can tell whether an older release reads the data
+  ([ADR 0046](../decisions/0046-moving-back-from-nightly-to-stable.md)).
 - One writer thread owns the only write connection. It assigns `seq`, and it commits
   queued appends together in one transaction (group commit) with `synchronous=NORMAL` in
   WAL mode (crash-safe against corruption, syncing on WAL checkpoints rather than

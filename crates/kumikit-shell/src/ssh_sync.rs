@@ -618,7 +618,7 @@ if [ "$1" = "bridge" ]; then
   fi
   if [ -f "$HOME/.kumikit-served" ]; then
     read -r _line
-    echo '{"jsonrpc":"2.0","id":0,"result":{"protocol":"0.18","core":{"version":"0.1.0-m8","name":"remote","os":"linux"},"plugins":[],"capabilities":[]}}'
+    echo '{"jsonrpc":"2.0","id":0,"result":{"protocol":"0.19","core":{"version":"0.1.0-m8","name":"remote","os":"linux"},"plugins":[],"capabilities":[]}}'
     exit 0
   fi
   exit 1
@@ -662,6 +662,7 @@ fi
             notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.1.0-m8".into(),
             notes: None,
             channel: None,
+            data_schema: None,
             core,
             desktop: BTreeMap::new(),
         };

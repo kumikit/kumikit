@@ -208,6 +208,18 @@ async fn core_restart_between_disconnect_and_reconnect() {
     }
 }
 
+/// A core that cannot start reports no `ready`, only one `error <message>` line
+/// (`docs/spec/02-protocol.md`, Readiness). Returns the message.
+fn assert_refused_line(stdout: &[u8]) -> String {
+    let stdout = String::from_utf8_lossy(stdout);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 1, "{stdout}");
+    lines[0]
+        .strip_prefix("error ")
+        .unwrap_or_else(|| panic!("the second core must not report ready: {stdout}"))
+        .to_owned()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn second_core_on_the_same_address_is_refused() {
     within(async {
@@ -220,10 +232,7 @@ async fn second_core_on_the_same_address_is_refused() {
             .await
             .unwrap();
         assert!(!out.status.success());
-        assert!(
-            out.stdout.is_empty(),
-            "the second core must not report ready"
-        );
+        assert_refused_line(&out.stdout);
         core.stop().await;
     })
     .await;
@@ -245,10 +254,8 @@ async fn second_core_on_the_same_data_directory_is_refused() {
             .await
             .unwrap();
         assert!(!out.status.success());
-        assert!(
-            out.stdout.is_empty(),
-            "the second core must not report ready"
-        );
+        let line = assert_refused_line(&out.stdout);
+        assert!(line.contains("data directory"), "{line}");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(stderr.contains("data directory"), "{stderr}");
         core.stop().await;

@@ -170,6 +170,11 @@ pub struct ReleaseManifest {
     /// served as a stable one. Absent in manifests from before channels: those are stable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<ReleaseChannel>,
+    /// Schema version of the data this release's core reads and writes. Signed, so a client
+    /// can tell before moving back to this release whether it can read the local data.
+    /// Absent in manifests from before it was added: no downgrade goes to those.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_schema: Option<u32>,
     /// Standalone `kumikit` core/CLI archives keyed by Rust target triple.
     #[serde(default)]
     pub core: BTreeMap<String, ReleaseAsset>,
@@ -259,6 +264,80 @@ pub fn is_newer(current: &str, candidate: &str) -> Result<bool, ReleaseError> {
     let next = semver::Version::parse(normalize_version(candidate))
         .map_err(|e| ReleaseError::Invalid(format!("bad release version `{candidate}`: {e}")))?;
     Ok(compare_versions(&next, &cur) == std::cmp::Ordering::Greater)
+}
+
+/// Why moving back from a nightly to an older stable release is refused
+/// (`docs/spec/10-distribution.md#application-updates`).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DowngradeRefused {
+    /// Only a nightly build moves back, and only to a stable release.
+    #[error("only a nightly build can move back to an older stable release")]
+    NotNightlyToStable,
+    /// The release is not older than the running build: install it as an update.
+    #[error("{release} is not older than this build ({current})")]
+    NotOlder {
+        /// The running version.
+        current: String,
+        /// The release version.
+        release: String,
+    },
+    /// The release's manifest does not say which data it reads.
+    #[error(
+        "Kumikit {release} does not say which data it can read, so moving back to it is not \
+         safe; wait for the next stable release"
+    )]
+    UnknownDataSchema {
+        /// The release version.
+        release: String,
+    },
+    /// This build has migrated the data past what the release can read.
+    #[error(
+        "this nightly has upgraded your data (data schema {data}) past what Kumikit {release} \
+         can read (data schema {readable}); stay on this nightly until a newer stable release"
+    )]
+    DataTooNew {
+        /// The release version.
+        release: String,
+        /// The data's schema version.
+        data: u32,
+        /// The newest schema the release reads.
+        readable: u32,
+    },
+}
+
+/// Checks that a build running `current` may move back to the older stable `release`:
+/// `current` is a nightly, `release` is an older stable release, and its signed
+/// `data_schema` is at least the local data's `data` schema (`None`: there is no data yet).
+pub fn check_downgrade(
+    current: &str,
+    release: &ReleaseManifest,
+    data: Option<u32>,
+) -> Result<(), DowngradeRefused> {
+    if ReleaseChannel::of_version(current) != ReleaseChannel::Nightly
+        || release.effective_channel() != ReleaseChannel::Stable
+        || ReleaseChannel::of_version(&release.version) != ReleaseChannel::Stable
+    {
+        return Err(DowngradeRefused::NotNightlyToStable);
+    }
+    if !is_newer(&release.version, current).unwrap_or(false) {
+        return Err(DowngradeRefused::NotOlder {
+            current: normalize_version(current).to_owned(),
+            release: release.version.clone(),
+        });
+    }
+    let Some(readable) = release.data_schema else {
+        return Err(DowngradeRefused::UnknownDataSchema {
+            release: release.version.clone(),
+        });
+    };
+    match data {
+        Some(data) if data > readable => Err(DowngradeRefused::DataTooNew {
+            release: release.version.clone(),
+            data,
+            readable,
+        }),
+        _ => Ok(()),
+    }
 }
 
 /// Orders release versions like semver, except that numbers inside a pre-release
@@ -661,6 +740,7 @@ pub fn build_manifest_from_dir(
     published_at: &str,
     notes_url: &str,
     notes: Option<String>,
+    data_schema: Option<u32>,
 ) -> Result<ReleaseManifest, ReleaseError> {
     let version = normalize_version(tag).to_owned();
     semver::Version::parse(&version)
@@ -743,6 +823,7 @@ pub fn build_manifest_from_dir(
         notes_url: notes_url.to_owned(),
         notes,
         channel,
+        data_schema,
         core,
         desktop,
     };
@@ -966,6 +1047,7 @@ mod tests {
             notes_url: format!("https://github.com/kumikit/kumikit/releases/tag/v{version}"),
             notes: Some("Test release".into()),
             channel: None,
+            data_schema: None,
             core,
             desktop: BTreeMap::new(),
         }
@@ -1030,6 +1112,62 @@ mod tests {
     }
 
     #[test]
+    fn a_nightly_moves_back_only_to_a_stable_release_that_reads_its_data() {
+        let stable = |version: &str, schema: Option<u32>| ReleaseManifest {
+            channel: Some(ReleaseChannel::Stable),
+            data_schema: schema,
+            ..sample_manifest(version, "file:///x", b"x")
+        };
+        let nightly = "0.3.0-nightly.20270105";
+        assert_eq!(
+            check_downgrade(nightly, &stable("0.2.1", Some(21)), Some(21)),
+            Ok(())
+        );
+        assert_eq!(
+            check_downgrade(nightly, &stable("0.2.1", Some(22)), Some(21)),
+            Ok(())
+        );
+        // No data yet: nothing to protect.
+        assert_eq!(
+            check_downgrade(nightly, &stable("0.2.1", Some(19)), None),
+            Ok(())
+        );
+        assert_eq!(
+            check_downgrade(nightly, &stable("0.2.1", Some(19)), Some(21)),
+            Err(DowngradeRefused::DataTooNew {
+                release: "0.2.1".into(),
+                data: 21,
+                readable: 19
+            })
+        );
+        assert_eq!(
+            check_downgrade(nightly, &stable("0.1.0", None), Some(19)),
+            Err(DowngradeRefused::UnknownDataSchema {
+                release: "0.1.0".into()
+            })
+        );
+        // Not a downgrade: the stable release is newer than the nightly series.
+        assert!(matches!(
+            check_downgrade(nightly, &stable("0.3.0", Some(21)), Some(21)),
+            Err(DowngradeRefused::NotOlder { .. })
+        ));
+        // Only nightly → stable.
+        assert_eq!(
+            check_downgrade("0.2.1", &stable("0.2.0", Some(21)), Some(21)),
+            Err(DowngradeRefused::NotNightlyToStable)
+        );
+        let other_nightly = ReleaseManifest {
+            channel: Some(ReleaseChannel::Nightly),
+            data_schema: Some(21),
+            ..sample_manifest("0.3.0-nightly.20270101", "file:///x", b"x")
+        };
+        assert_eq!(
+            check_downgrade(nightly, &other_nightly, Some(21)),
+            Err(DowngradeRefused::NotNightlyToStable)
+        );
+    }
+
+    #[test]
     fn built_manifests_carry_their_channel() {
         let dir = tempfile::tempdir().unwrap();
         let nightly = build_manifest_from_dir(
@@ -1039,6 +1177,7 @@ mod tests {
             "2026-12-06T00:00:00Z",
             "https://example.invalid/notes",
             None,
+            Some(19),
         )
         .unwrap();
         assert_eq!(nightly.channel, Some(ReleaseChannel::Nightly));
@@ -1049,9 +1188,16 @@ mod tests {
             "2026-12-06T00:00:00Z",
             "https://example.invalid/notes",
             None,
+            Some(19),
         )
         .unwrap();
         assert_eq!(stable.channel, Some(ReleaseChannel::Stable));
+        assert_eq!(stable.data_schema, Some(19));
+        assert!(
+            serde_json::to_string(&stable)
+                .unwrap()
+                .contains(r#""dataSchema":19"#)
+        );
         // Manifests from before channels have no field and count as stable.
         let json = serde_json::to_string(&sample_manifest("0.1.0", "file:///x", b"x")).unwrap();
         assert!(!json.contains("channel"));
@@ -1256,6 +1402,7 @@ mod tests {
             "https://github.com/kumikit/kumikit/releases/download/v0.1.0-m8",
             "2026-11-25T00:00:00Z",
             "https://github.com/kumikit/kumikit/releases/tag/v0.1.0-m8",
+            None,
             None,
         )
         .unwrap();

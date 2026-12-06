@@ -9,7 +9,8 @@ use anyhow::{Context, Result, bail};
 use kumikit_protocol::APP_VERSION;
 use kumikit_protocol::methods::{CoreActivity, CoreShutdown, Empty, ShutdownParams};
 use kumikit_registry::release::{
-    ReleaseChannel, ReleaseClient, current_target, extract_core_bundle,
+    ReleaseChannel, ReleaseClient, UpdateCheck, check_downgrade, current_target,
+    extract_core_bundle, is_newer,
 };
 
 use super::{Out, Rpc, Target, confirm};
@@ -27,6 +28,64 @@ pub struct UpdateOptions {
     pub force: bool,
     /// Release channel to follow; default: the channel of the running build.
     pub channel: Option<ReleaseChannel>,
+    /// Install an older stable release over a nightly build when it can read the data.
+    pub allow_downgrade: bool,
+}
+
+/// What `kumikit update` does with the release it found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Plan {
+    /// Nothing to install.
+    UpToDate,
+    /// Install the newer release.
+    Update,
+    /// Move back to the older stable release (`--allow-downgrade`).
+    Downgrade,
+}
+
+/// Decides whether to install `check`'s release. A release older than this build is only
+/// installed with `allow_downgrade`, and only when [`check_downgrade`] allows it for the
+/// data in `data_dir` (`docs/spec/10-distribution.md#application-updates`).
+fn plan(
+    check: &UpdateCheck,
+    current_version: &str,
+    options: UpdateOptions,
+    data_dir: &Path,
+    out: &mut dyn Out,
+) -> Result<Plan> {
+    if check.update_available {
+        return Ok(Plan::Update);
+    }
+    let older = is_newer(&check.latest_version, current_version).unwrap_or(false);
+    if older && options.allow_downgrade {
+        let database = data_dir.join(crate::serve::DATABASE);
+        let data = kumikit_kernel::store::data_schema(&database)
+            .with_context(|| format!("cannot read the data in {}", data_dir.display()))?;
+        check_downgrade(current_version, &check.manifest, data)
+            .with_context(|| format!("not moving back to Kumikit {}", check.latest_version))?;
+        return Ok(Plan::Downgrade);
+    }
+    out.line(&format!(
+        "Kumikit {} is up to date (latest signed release: {}).",
+        check.current_version, check.latest_version
+    ));
+    if older && check_downgrade(current_version, &check.manifest, None).is_ok() {
+        out.line("Pass --allow-downgrade to move back to it now.");
+    }
+    Ok(Plan::UpToDate)
+}
+
+/// The line announcing what will be installed.
+fn announce(plan: Plan, check: &UpdateCheck) -> String {
+    let what = if plan == Plan::Downgrade {
+        "Older stable release"
+    } else {
+        "Update available"
+    };
+    format!(
+        "{what}: {} -> {} ({})",
+        check.current_version, check.latest_version, check.manifest.notes_url
+    )
 }
 
 /// Checks for and installs a newer signed `kumikit` binary (or the enclosing AppImage
@@ -102,11 +161,8 @@ pub async fn self_update_appimage_with(
         .check_update(current_version)
         .await
         .context("update check failed")?;
-    if !check.update_available {
-        out.line(&format!(
-            "Kumikit {} is up to date (latest signed release: {}).",
-            check.current_version, check.latest_version
-        ));
+    let plan = plan(&check, current_version, options, &core_target.data_dir, out)?;
+    if plan == Plan::UpToDate {
         return Ok(());
     }
     let Some(asset) = check.manifest.desktop.get(asset_key) else {
@@ -115,10 +171,7 @@ pub async fn self_update_appimage_with(
             check.latest_version
         );
     };
-    out.line(&format!(
-        "Update available: {} -> {} ({})",
-        check.current_version, check.latest_version, check.manifest.notes_url
-    ));
+    out.line(&announce(plan, &check));
     if options.check {
         return Ok(());
     }
@@ -169,11 +222,8 @@ pub async fn self_update_with(
         .check_update(current_version)
         .await
         .context("update check failed")?;
-    if !check.update_available {
-        out.line(&format!(
-            "Kumikit {} is up to date (latest signed release: {}).",
-            check.current_version, check.latest_version
-        ));
+    let plan = plan(&check, current_version, options, &core_target.data_dir, out)?;
+    if plan == Plan::UpToDate {
         return Ok(());
     }
     let Some(asset) = check.manifest.core.get(target_triple) else {
@@ -182,10 +232,7 @@ pub async fn self_update_with(
             check.latest_version
         );
     };
-    out.line(&format!(
-        "Update available: {} -> {} ({})",
-        check.current_version, check.latest_version, check.manifest.notes_url
-    ));
+    out.line(&announce(plan, &check));
     if options.check {
         return Ok(());
     }
@@ -458,6 +505,7 @@ mod tests {
             notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.2.0".into(),
             notes: None,
             channel: None,
+            data_schema: None,
             core,
             desktop: BTreeMap::new(),
         };
@@ -494,6 +542,7 @@ mod tests {
                 wait_idle: false,
                 force: false,
                 channel: None,
+                allow_downgrade: false,
             },
             &mut out,
         )
@@ -520,6 +569,7 @@ mod tests {
                 wait_idle: false,
                 force: false,
                 channel: None,
+                allow_downgrade: false,
             },
             &mut out,
         )
@@ -530,6 +580,135 @@ mod tests {
             std::fs::read(dir.path().join("core-plugins/example-0.2.0.kkp")).unwrap(),
             b"bundled-plugin-kkp"
         );
+    }
+
+    /// A nightly following stable moves back to the older stable release only with
+    /// `allow_downgrade`, and only when that release reads the data's schema.
+    #[tokio::test]
+    async fn a_nightly_moves_back_to_stable_only_when_asked_and_the_data_allows() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, _) = SigningKey::generate().unwrap();
+        let payload = b"#!/bin/sh\necho stable-binary\n";
+        let archive = make_archive(dir.path(), payload);
+        let archive_bytes = std::fs::read(&archive).unwrap();
+        let mut core = BTreeMap::new();
+        core.insert(
+            current_target().to_owned(),
+            ReleaseAsset {
+                url: file_url(&archive),
+                sha256: sha256_bytes_hex(&archive_bytes),
+                size: archive_bytes.len() as u64,
+                format: "tar.gz".into(),
+            },
+        );
+        let readable = kumikit_kernel::store::DATA_SCHEMA;
+        let manifest = ReleaseManifest {
+            format: RELEASE_MANIFEST_FORMAT,
+            version: "0.2.0".into(),
+            tag: "v0.2.0".into(),
+            published_at: "2026-12-01T00:00:00Z".into(),
+            notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.2.0".into(),
+            notes: None,
+            channel: Some(ReleaseChannel::Stable),
+            data_schema: Some(readable),
+            core,
+            desktop: BTreeMap::new(),
+        };
+        let (json, sig) = sign_manifest(&manifest, &key).unwrap();
+        let manifest_path = dir.path().join("release.json");
+        std::fs::write(&manifest_path, &json).unwrap();
+        std::fs::write(dir.path().join("release.json.sig"), &sig).unwrap();
+        let client =
+            ReleaseClient::with_config(Fetcher::default(), file_url(&manifest_path), key.public());
+
+        let target_exe = dir.path().join("kumikit");
+        std::fs::write(&target_exe, b"nightly-binary").unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let core_target = Target {
+            data_dir: data_dir.clone(),
+            address: dir
+                .path()
+                .join("no-core.sock")
+                .to_string_lossy()
+                .into_owned(),
+        };
+        let options = |allow_downgrade| UpdateOptions {
+            check: false,
+            yes: true,
+            wait_idle: false,
+            force: false,
+            channel: Some(ReleaseChannel::Stable),
+            allow_downgrade,
+        };
+        let nightly = "0.3.0-nightly.20270105";
+        let set_schema = |version: u32| {
+            let db = rusqlite::Connection::open(data_dir.join(crate::serve::DATABASE)).unwrap();
+            db.pragma_update(None, "user_version", version).unwrap();
+        };
+
+        // Without the flag: up to date, with a hint.
+        let mut out = Capture(Vec::new());
+        self_update_with(
+            &client,
+            nightly,
+            current_target(),
+            &target_exe,
+            &core_target,
+            options(false),
+            &mut out,
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&target_exe).unwrap(), b"nightly-binary");
+        assert!(
+            out.0.iter().any(|l| l.contains("--allow-downgrade")),
+            "{:?}",
+            out.0
+        );
+
+        // Data the stable release cannot read: refused, nothing replaced.
+        set_schema(readable + 1);
+        let mut out = Capture(Vec::new());
+        let err = self_update_with(
+            &client,
+            nightly,
+            current_target(),
+            &target_exe,
+            &core_target,
+            options(true),
+            &mut out,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("past what Kumikit 0.2.0 can read"),
+            "{err:#}"
+        );
+        assert_eq!(std::fs::read(&target_exe).unwrap(), b"nightly-binary");
+
+        // Data it reads: installed.
+        set_schema(readable);
+        let mut out = Capture(Vec::new());
+        self_update_with(
+            &client,
+            nightly,
+            current_target(),
+            &target_exe,
+            &core_target,
+            options(true),
+            &mut out,
+        )
+        .await
+        .unwrap();
+        assert!(
+            out.0
+                .iter()
+                .any(|l| l.contains("Older stable release: 0.3.0-nightly.20270105 -> 0.2.0")),
+            "{:?}",
+            out.0
+        );
+        assert_eq!(std::fs::read(&target_exe).unwrap(), payload);
     }
 
     #[test]
@@ -589,6 +768,7 @@ mod tests {
             notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.2.0".into(),
             notes: None,
             channel: None,
+            data_schema: None,
             core: BTreeMap::new(),
             desktop,
         };
@@ -623,6 +803,7 @@ mod tests {
                 wait_idle: false,
                 force: false,
                 channel: None,
+                allow_downgrade: false,
             },
             &mut out,
         )

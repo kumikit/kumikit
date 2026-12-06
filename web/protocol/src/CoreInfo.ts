@@ -15,4 +15,9 @@ name: string,
 /**
  * Operating system: `linux`, `macos` or `windows`.
  */
-os: string, };
+os: string, 
+/**
+ * Schema version of the core's data (since 0.19). A release reading an older data
+ * schema cannot open this data, so a client offers no downgrade to it.
+ */
+dataSchema?: number, };

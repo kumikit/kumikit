@@ -35,7 +35,9 @@ single `-32600` error. A core listens only on the local socket unless it is star
   a DACL that grants access only to the core's user SID.
 - **Readiness.** Once it accepts connections, `kumikit serve` prints `ready <address>` on
   stdout as its last startup line, so scripts can wait for it without polling. With remote
-  access on, a line `remote <url> <fingerprint>` comes before it.
+  access on, a line `remote <url> <fingerprint>` comes before it. When startup fails,
+  it prints `error <message>` (one line) instead and exits with an error, so whoever started
+  it can show why, for example data written by a newer core.
 
 ### Remote transport
 
@@ -121,7 +123,7 @@ The first call after authentication is `core.hello`:
 // ← core
 { "jsonrpc": "2.0", "id": 1, "result": {
     "protocol": "0.8",
-    "core": { "version": "0.1.0", "name": "devbox", "os": "linux" },
+    "core": { "version": "0.1.0", "name": "devbox", "os": "linux", "dataSchema": 19 },
     "plugins": [
       { "id": "kumikit.provider-acp", "version": "0.1.0",
         "contributes": { "providers": [], "commands": [], "settings": false } },
@@ -226,6 +228,14 @@ and both sides ignore fields they do not know.
 | `usage.summary` | `provider?` (qualified id), `days` (1–400, today included), `tzOffsetMinutes?` (the client's offset from UTC, east positive, −1080 to 1080; default 0) | `totals` (`{ inputTokens, outputTokens, cachedInputTokens, cost?, turns }`), `threads` (threads with a counted turn), `models` (`{ provider, model, …totals }`, most tokens first), `daily` (`{ date, tokens, cost? }`, the client's days, oldest first, days without usage left out). Counts the turns this core ran that reported usage, by the day they started ([03](03-kernel.md#usage)). `inputTokens` includes cached input; `cost` adds up the turns that reported one and is absent when none did. Out-of-range `days` or offset gives `invalid_params`. |
 | `usage.limits` | `provider?` | `providers`: `{ provider, limits?, observed? }` for every available provider in `provider.list` order, or the one asked for (`not_found` if unknown). `limits` is the latest snapshot (`{ plan?, account?, accountUrl?, windows }`, each window `{ id, label, group?, usedPercent (0–100), resetsAt?, model? }`); absent when none was reported or the provider said it has none. `observed` is when it was taken. |
 | `usage.refresh` | `provider` | `{ provider, limits?, observed }`. Asks the provider to read its plan limits now ([05](05-providers.md#usage-and-limits)). Within 60 s of the last refresh of that provider it returns the stored snapshot instead. `unsupported` for a provider without a reader (`ProviderInfo.readsLimits` absent), `plugin_failed` when the reader fails, `not_found` for an unknown provider. |
+
+### Additions in 0.19
+
+- `CoreInfo` in `core.hello` gains `dataSchema?`: the schema version of the core's data
+  ([03](03-kernel.md#storage)). A client compares it with a release's `dataSchema` before
+  moving back to that release ([10](10-distribution.md#application-updates),
+  [ADR 0046](../decisions/0046-moving-back-from-nightly-to-stable.md)). Absent from older
+  cores.
 
 ### Additions in 0.18
 

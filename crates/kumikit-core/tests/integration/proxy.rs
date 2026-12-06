@@ -156,7 +156,7 @@ async fn a_remote_device_tunnels_a_loopback_port_once_the_user_allows_it() {
             &mut rws,
             2,
             "core.hello",
-            json!({ "protocol": "0.18", "client": { "name": "remote-test", "version": "0" } }),
+            json!({ "protocol": "0.19", "client": { "name": "remote-test", "version": "0" } }),
         )
         .await;
         assert!(hello.get("result").is_some(), "{hello}");

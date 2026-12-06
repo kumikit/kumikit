@@ -92,6 +92,8 @@ jobs:
               - 'scripts/repack-appimage.mjs'
               - 'scripts/smoke-appimage.sh'
               - 'scripts/check-installer-size.mjs'
+              - 'scripts/package-version.mjs'
+              - 'scripts/set-package-versions.sh'
               - '.github/workflows/ci.yml'
             e2e:
               - 'Cargo.toml'
@@ -579,7 +581,10 @@ jobs:
           ext=""; [ "$RUNNER_OS" = Windows ] && ext=.exe
           mkdir -p crates/kumikit-shell/binaries
           cp "target/release/kumikit$ext" "crates/kumikit-shell/binaries/kumikit-$triple$ext"
-      - run: npx -y @tauri-apps/cli@2.12.5 build --config tauri.bundle.conf.json --bundles ${{ matrix.bundles }}
+      # As release.yml does, with a pre-release version so the package version rules are
+      # checked on every installer change, not first at the next nightly.
+      - run: node scripts/package-version.mjs tauri-config v0.0.0-ci.${{ github.run_number }} crates/kumikit-shell/tauri.version.conf.json
+      - run: npx -y @tauri-apps/cli@2.12.5 build --config tauri.bundle.conf.json --config tauri.version.conf.json --bundles ${{ matrix.bundles }}
         working-directory: crates/kumikit-shell
         # linuxdeploy is itself an AppImage; run it without FUSE.
         env:
@@ -590,6 +595,8 @@ jobs:
           img=$(ls target/release/bundle/appimage/*.AppImage)
           node scripts/repack-appimage.mjs "$img"
           sh scripts/smoke-appimage.sh "$img" target/release/kumikit
+      - if: runner.os == 'Linux'
+        run: sh scripts/set-package-versions.sh v0.0.0-ci.${{ github.run_number }} target/release/bundle
       - run: node scripts/check-installer-size.mjs target/release/bundle
       - uses: actions/upload-artifact@v4
         with:

@@ -75,6 +75,13 @@ other arguments (such as `--help`, `serve`, `plugin`, or `update`) forwards dire
 bundled `kumikit` CLI without loading GTK or WebKit libraries, and `update` replaces the
 AppImage file itself.
 
+Every package carries the release's version, so package managers order them like
+[Kumikit versions](#application-updates): the release workflow gives the Tauri build the
+tag's version (`scripts/package-version.mjs`). A pre-release follows `~` in Linux packages,
+which `dpkg` and `rpm` sort before the release: `0.2.0~nightly.20261205` is older than
+`0.2.0` (a `-` would start a Debian revision and sort after it). The Windows installer's
+numeric version fields hold `X.Y.Z` only.
+
 ## Package format
 
 `<id>-<version>.kkp`: a tar.zst archive with `plugin.toml`, the component or UI bundle,
@@ -343,10 +350,19 @@ Kumikit publishes a signed `release.json` manifest (with a sibling `release.json
   remote sync) accepts either channel. `KUMIKIT_UPDATE_URL` replaces the channel's manifest URL.
 - **Version order.** Versions compare as semver, except that numbers inside a
   pre-release identifier compare as numbers: `0.1.0-m10.1` is newer than `0.1.0-m9.3` and
-  `0.1.0-m8.1`, and `0.1.0` is newer than any `0.1.0-m…`. Only a strictly newer version is
-  offered or installed, so changing channel never downgrades: a nightly user who moves to
-  stable is offered nothing until stable has a newer release. A downloaded update that is not
-  newer than the running app (one left from before an update) is deleted instead of offered.
+  `0.1.0-m8.1`, and `0.1.0` is newer than any `0.1.0-m…`. Updates only install a strictly
+  newer version, so changing channel never downgrades by itself: a nightly user who moves to
+  stable gets the next stable release newer than their nightly. A downloaded update that is
+  not newer than the running app (one left from before an update) is deleted instead of
+  offered.
+- **Moving back to stable.** A nightly build that follows stable can install the older
+  stable release at once, on request only, when that release can read the data
+  ([ADR 0046](../decisions/0046-moving-back-from-nightly-to-stable.md)). The signed manifest's
+  optional `dataSchema` is the data schema the release's core reads ([03](03-kernel.md#storage));
+  the move is refused when it is absent (releases before it) or older than the data's, which
+  the running core reports in `core.hello` (the CLI reads the data directory's database). No
+  other downgrade is installed: not stable to an older stable, not to a nightly, and never by
+  automatic updates.
 - **Desktop app (Settings → About).** Displays the build-stamped current version, checks for
   updates on demand, and downloads/installs verified updates (in-place on Linux AppImage, macOS
   `.app`, and Windows NSIS; downloads the verified package for system-managed `.deb`/`.rpm`
@@ -355,11 +371,17 @@ Kumikit publishes a signed `release.json` manifest (with a sibling `release.json
   (zero active turns and zero unpaused ready queued messages) before shutting down the local core
   and installing. **Update channel** chooses stable or nightly; the choice is kept in the client
   settings only when it differs from the build's channel. Changing it checks the new channel at
-  once and forgets an update downloaded from the old one.
+  once and forgets an update downloaded from the old one. On a nightly following stable, when
+  stable is older, it shows **Install stable now** (after a warning that features only the
+  nightly has go away) or why the data does not allow it.
 - **Core CLI (`kumikit update`).** `kumikit update [--check] [--yes] [--wait-idle] [--force]
-  [--channel stable|nightly]` (default channel: the running build's) checks for and installs a newer signed `kumikit` binary (and any bundled `core-plugins/*.kkp`
-  in the archive) on headless and TLS-paired machines, refusing to interrupt active agents
-  unless `--force` is passed (or waiting until idle with `--wait-idle`). When invoked through
+  [--channel stable|nightly] [--allow-downgrade] [--data-dir DIR]` (default channel: the
+  running build's) checks for and installs a newer signed `kumikit` binary (and any bundled
+  `core-plugins/*.kkp` in the archive) on headless and TLS-paired machines, refusing to
+  interrupt active agents unless `--force` is passed (or waiting until idle with
+  `--wait-idle`). With `--channel stable --allow-downgrade`, a nightly installs the older stable
+  release when it reads the data in the data directory; without the flag it says the flag
+  exists. When invoked through
   AppImage CLI forwarding (`APPIMAGE` set and the running binary lives under `APPDIR`),
   `kumikit update` verifies and atomically replaces the AppImage file itself.
 - **SSH remote sync.** When connecting over SSH to a machine where `kumikit` is missing or on a

@@ -148,6 +148,8 @@ fn main() -> Result<ExitCode> {
                 &published_at,
                 &notes_url,
                 notes,
+                // Built from the release's commit: the schema its core reads.
+                Some(kumikit_kernel::store::DATA_SCHEMA),
             )?;
             std::fs::create_dir_all(&out_dir)
                 .with_context(|| format!("cannot create {}", out_dir.display()))?;

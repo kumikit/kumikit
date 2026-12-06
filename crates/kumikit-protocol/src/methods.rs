@@ -426,6 +426,7 @@ pub struct HelloParams {
 /// The core's description of itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
 pub struct CoreInfo {
     /// Core version.
     pub version: String,
@@ -433,6 +434,10 @@ pub struct CoreInfo {
     pub name: String,
     /// Operating system: `linux`, `macos` or `windows`.
     pub os: String,
+    /// Schema version of the core's data (since 0.19). A release reading an older data
+    /// schema cannot open this data, so a client offers no downgrade to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_schema: Option<u32>,
 }
 
 /// What a plugin adds to the core, as far as clients need to know.

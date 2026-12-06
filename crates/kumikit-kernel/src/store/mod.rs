@@ -16,7 +16,7 @@ use std::thread;
 use rusqlite::{Connection, OpenFlags};
 use tokio::sync::oneshot;
 
-pub use migrate::{MIGRATIONS, migrate};
+pub use migrate::{DATA_SCHEMA, MIGRATIONS, data_schema, migrate};
 
 /// Errors from the storage layer.
 #[derive(Debug, thiserror::Error)]
@@ -28,7 +28,10 @@ pub enum StoreError {
     #[error("json: {0}")]
     Json(#[from] serde_json::Error),
     /// The database was written by a newer core.
-    #[error("database schema version {found} is newer than this core supports ({known})")]
+    #[error(
+        "the data was written by a newer Kumikit (data schema {found}; this version reads up to \
+         {known}): install a newer Kumikit again, or move the data directory aside to start over"
+    )]
     NewerSchema {
         /// `user_version` found in the file.
         found: u32,

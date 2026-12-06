@@ -127,10 +127,17 @@ enum Command {
         #[arg(long)]
         force: bool,
         /// Release channel to update from: `stable` or `nightly`. Default: the channel of
-        /// this build. There are no downgrades: moving from nightly to stable waits until
+        /// this build. Without --allow-downgrade, moving from nightly to stable waits until
         /// stable has a newer release.
         #[arg(long, value_parser = parse_channel)]
         channel: Option<kumikit_registry::release::ReleaseChannel>,
+        /// With --channel stable on a nightly build: install the older stable release now,
+        /// if it can read the core's data (a nightly may have upgraded it).
+        #[arg(long)]
+        allow_downgrade: bool,
+        /// The core's data directory, checked before moving back. Default: per platform.
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
     },
     /// Manage core plugins (local .kkp files).
     Plugin {
@@ -405,15 +412,18 @@ fn main() -> Result<()> {
             wait_idle,
             force,
             channel,
+            allow_downgrade,
+            data_dir,
         } => runtime.block_on(async {
             cli::self_update(
-                &target(socket, None)?,
+                &target(socket, data_dir)?,
                 cli::UpdateOptions {
                     check,
                     yes,
                     wait_idle,
                     force,
                     channel,
+                    allow_downgrade,
                 },
                 &mut cli::Stdout,
             )
@@ -578,9 +588,37 @@ async fn run_serve(
         remote,
         exit_when_idle,
     };
-    serve(options, announce_ready, shutdown_signal())
-        .await
-        .context("kumikit serve")
+    let ready = std::cell::Cell::new(false);
+    let result = serve(
+        options,
+        |r| {
+            ready.set(true);
+            announce_ready(r);
+        },
+        shutdown_signal(),
+    )
+    .await
+    .context("kumikit serve");
+    if let Err(e) = &result
+        && !ready.get()
+    {
+        announce_error(e);
+    }
+    result
+}
+
+/// Prints `error <message>` instead of `ready` when startup fails, so whoever started the
+/// core (the desktop app reads only stdout) can show why (`docs/spec/02-protocol.md`).
+#[allow(clippy::print_stdout)]
+fn announce_error(e: &anyhow::Error) {
+    use std::io::Write;
+    println!("error {}", one_line(&format!("{e:#}")));
+    let _ = std::io::stdout().flush();
+}
+
+/// `text` on one line: line breaks become spaces.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Prints the startup lines scripts wait for (`docs/spec/02-protocol.md`): `remote <url>
