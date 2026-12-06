@@ -1,4 +1,4 @@
-// M5 headline exit test on the real desktop app (E6, docs/plans/2026-11-19-m5-plugins.md):
+// M5 headline exit test on the real desktop app (E6, M5 exit in docs/spec/12-roadmap.md):
 // installs a tool plugin (`acme.tool`), an ACP agent granted `tools` (`acme.agent`) and a
 // sandboxed panel (`acme.panel` requiring `acme.tool`) from the fixture registry, runs a
 // turn whose agent calls `acme_tool__echo` through the real MCP tool gateway, and checks

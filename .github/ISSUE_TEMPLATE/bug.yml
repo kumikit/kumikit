@@ -1,0 +1,53 @@
+name: Bug
+description: Something does not work as described in the spec or the docs.
+labels: ["type: bug", "status: triage"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open …
+        2. Click …
+        3. See …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: From Settings → About, or `kumikit --version`.
+      placeholder: 0.2.0 or 0.3.0-nightly.20270101
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      multiple: true
+      options: [Linux, macOS, Windows]
+    validations:
+      required: true
+  - type: dropdown
+    id: core
+    attributes:
+      label: Where the core runs
+      options:
+        - Local (desktop app)
+        - Remote over SSH
+        - Remote over TLS (paired)
+        - Browser client served by a core
+        - Not sure
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Remove tokens, paths and anything private first.
+      render: text

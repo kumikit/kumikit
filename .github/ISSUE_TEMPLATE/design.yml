@@ -1,0 +1,37 @@
+name: Design
+description: A decision that needs an ADR, such as a new technology, a change to a published interface or an exception to a rule.
+labels: ["type: design", "status: needs-design"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Discuss the decision here. When it is agreed, the pull request that implements it
+        adds the ADR in `docs/decisions/` and the matching spec change.
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: The problem or force that makes a decision necessary. Facts and constraints.
+    validations:
+      required: true
+  - type: textarea
+    id: options
+    attributes:
+      label: Options
+      description: The options considered, with what each makes easier and harder.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed decision
+  - type: checkboxes
+    id: impact
+    attributes:
+      label: What it changes
+      options:
+        - label: Protocol
+        - label: WIT packages
+        - label: UI SDK, manifest format, tokens or slots
+        - label: A rule in AGENTS.md
+        - label: Security or privacy

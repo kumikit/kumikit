@@ -3,6 +3,13 @@
 Each milestone ends with exit criteria that can be checked. M0–M2 deliver the pluggable
 framework; later milestones add plugins on top of it.
 
+This page keeps the history of the milestones that are done, M0 to M10 (released as
+`v0.1.0`). From M11 on, milestones, their issues and their exit criteria are tracked as
+[GitHub milestones](https://github.com/kumikit/kumikit/milestones), and open questions as
+issues labelled [`type: design`](https://github.com/kumikit/kumikit/labels/type%3A%20design)
+([ADR 0045](../decisions/0045-github-issues-and-milestones.md)). Releases follow the
+stable and nightly channels in [10-distribution](10-distribution.md#release-channels).
+
 ## M0 — Protocol and kernel
 
 **Status:** done. The exit test (`crates/kumikit-core/tests/exit_m0.rs`) passes in CI on
@@ -30,8 +37,7 @@ events, disconnects, reconnects from its cursor and sees no gap or duplicate.
 
 **Status:** done. The exit tests (`crates/kumikit-core/tests/exit_m1.rs`) pass in CI on
 Linux, macOS and Windows, replaying recorded Claude Code transcripts through
-provider-acp; the live smoke test against real Claude Code passed on Linux. Plan:
-[M1 — Plugin host](../plans/2026-11-15-m1-plugin-host.md).
+provider-acp; the live smoke test against real Claude Code passed on Linux.
 
 **Exit:** an ACP agent runs through `provider-acp` with no provider-specific code in the
 kernel; a plugin that calls an unpermitted host function gets `permission_denied`; idle
@@ -50,8 +56,7 @@ a tool call and switches themes; closing and reopening the window resumes the ru
 
 **Status:** built. The exit test (`web/e2e-desktop/exit.test.mjs`) drives the real app over
 WebDriver with a recorded Claude Code transcript and passes on Linux and Windows (CI). macOS has no WebDriver for its webview, so the same flow runs there in the browser
-build (`web/e2e`, Playwright WebKit). A live run against real Claude Code passed. Plan:
-[M2 — Client](../plans/2026-11-16-m2-client.md).
+build (`web/e2e`, Playwright WebKit). A live run against real Claude Code passed.
 
 ## M3 — Multiple cores
 
@@ -67,7 +72,7 @@ network shows "reconnecting" only in its tabs, and the local tabs keep streaming
 over WebDriver with a remote core behind a cuttable network (`test-plugins/net-cut`) and
 recorded Claude Code transcripts; it passes on Linux and Windows (CI). The same flow runs
 in the browser build with Playwright (`web/e2e/tests/cores.spec.ts`), WebKit included on
-macOS. Plan: [M3 — Multiple cores](../plans/2026-11-17-m3-multiple-cores.md).
+macOS.
 
 ## M4 — Ecosystem
 
@@ -92,8 +97,7 @@ checker accepts, and a fresh machine; the permissions are shown before the grant
 calls outside it fail with `permission_denied`. The official registry
 (`github.com/kumikit/registry`) is live: its CI runs `kumikit-registry check` on pull
 requests and publishes `index.json` to `https://kumikit.github.io/registry/index.json`;
-the `kumikit` publisher is its only (early) publisher so far. Plan:
-[M4 — Ecosystem](../plans/2026-11-18-m4-ecosystem.md).
+the `kumikit` publisher is its only (early) publisher so far.
 
 ## M5 — Plugins
 
@@ -139,9 +143,7 @@ signed first-party plugins are live in `github.com/kumikit/registry`
 (`https://kumikit.github.io/registry/index.json`) and its starter pack, with automated
 per-repository signing, GitHub Releases and registry PR workflows. The core release binary
 is 33.7–33.9 MiB (allowed past its 32 MiB budget during M5; reported by
-`scripts/footprint.sh`, not gated); optimising it is a separate task after M5. Plan:
-[M5 — Plugins](../plans/2026-11-19-m5-plugins.md); interface freeze review:
-[freeze review](../plans/2026-11-20-freeze-review.md).
+`scripts/footprint.sh`, not gated); optimising it is a separate task after M5.
 
 ## M6 — UI design and usability
 
@@ -168,7 +170,7 @@ experience, plus Orca-inspired workspace and session organization:
   creation, remembered provider/model, thread management, settings/plugins/cores visual
   consistency, keyboard navigation across splits).
 
-**Status:** done (merged to `main`). Plan: [M6 — UI design and usability](../plans/2026-11-22-m6-ui-design.md).
+**Status:** done (merged to `main`).
 
 **Exit:**
 1. Left and right sidebars resize smoothly, collapse/expand via toolbar icons, status bar dock
@@ -198,8 +200,7 @@ features that every provider and client gets:
   (`kumikit:session@0.1.0`), `@` mentions, turn cards, per-turn changes, find in thread,
   usage-limit holds and opt-in turn checks.
 
-**Status:** done. Plan:
-[M7 — Threads](../plans/2026-11-24-m7-threads.md).
+**Status:** done.
 
 **Exit:** see the plan's exit criteria: queue held across restart; a steer lands mid-turn
 on Claude Code; a Claude Code thread hands off to an ACP agent with its history; a
@@ -235,8 +236,7 @@ distribution/desktop polish:
 
 **Status:** done (`v0.1.0-m8` and `v0.1.0-m8.1`, merged to `main` and released on GitHub
 Releases with desktop installers, CLI archives, signed `release.json` / `release.json.sig`,
-and the `release-manifest` branch). Plan:
-[M8 — Application updates and SSH remote sync](../plans/2026-11-25-m8-updates-and-remote-sync.md).
+and the `release-manifest` branch).
 
 **Exit:** see the plan's exit criteria: signed update check, download, idle-gated auto-install,
 `kumikit update` CLI, and SSH matching core install all pass deterministic tests alongside all
@@ -282,8 +282,7 @@ threads, themes, Agents page) and `v0.1.0-m9.3` (About, scheduled prompts). The
 streaming performance fixes and the spawned-thread tree are on `main` for the next
 release.
 
-**Status:** done. Plan:
-[M9 — Agent orchestration](../plans/2026-11-28-m9-agent-orchestration.md).
+**Status:** done.
 
 **Exit:** every feature above is merged with its tests, CI passed on each merge on all
 three platforms, and the spec and ADRs 0034–0038 match the shipped behavior.
@@ -320,8 +319,7 @@ followed by `v0.1.0-m10.2` (login-shell `PATH` and per-program paths, protocol 0
 remote core auto-start via `kumikit bridge --start`), `v0.1.0-m10.4` (reliable Windows
 updater shutdown and idle local core exit), and the `v0.1.0` release.
 
-**Status:** done (closed; released as `v0.1.0`). Plan:
-[M10 — Plugin surfaces and capabilities](../plans/2026-11-29-m10-plugin-surfaces.md).
+**Status:** done (closed; released as `v0.1.0`).
 
 **Exit:**
 - Test plugins in this repository drive each capability end to end:
@@ -336,11 +334,10 @@ updater shutdown and idle local core exit), and the `v0.1.0` release.
 
 ## Open questions
 
-| Question | Decide by |
-|---|---|
-| WASI 0.3 (native async) adoption timing | Decided for now: WASI 0.2 ([ADR 0010](../decisions/0010-wasi-p2-and-session-instances.md)); revisit when wasmtime ships WASI 0.3 as stable (Rust's `wasm32-wasip3` target is tier 2 since 1.100) |
-| SQL storage for plugins beyond key-value | When a plugin needs it |
-| Whether themes may ship restricted CSS in v2 | After M4, from theme authors' feedback |
-| Sidecar plugins: ship in 1.0 or later | Decided: not in 1.0 ([ADR 0021](../decisions/0021-no-sidecars-in-1-0.md)) |
-| Freezing WIT and the UI SDK at 1.0 | After M5 ([ADR 0020](../decisions/0020-interface-freeze-after-m5.md)) |
-| Mobile client over the same protocol | After 1.0 |
+Open questions are issues labelled
+[`type: design`](https://github.com/kumikit/kumikit/issues?q=label%3A%22type%3A%20design%22).
+Ones decided before that:
+
+- WASI 0.2 for now, not WASI 0.3 ([ADR 0010](../decisions/0010-wasi-p2-and-session-instances.md)).
+- No sidecar plugins in 1.0 ([ADR 0021](../decisions/0021-no-sidecars-in-1-0.md)).
+- WIT and the UI SDK freeze at 1.0 ([ADR 0020](../decisions/0020-interface-freeze-after-m5.md)).

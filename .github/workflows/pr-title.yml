@@ -1,0 +1,26 @@
+name: PR title
+
+# Pull requests are squash-merged, so the title becomes the commit message on main and a
+# line in the release notes (CONTRIBUTING.md). It must be a conventional commit.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  conventional:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          re='^(feat|fix|docs|refactor|test|chore|perf|build|ci|revert)(\([a-z0-9._/-]+\))?!?: .+'
+          if printf '%s' "$TITLE" | grep -Eq "$re"; then
+            echo "ok: $TITLE"
+          else
+            echo "::error::The title must be a conventional commit, such as 'feat: add X' or 'fix(shell): keep Y'. Got: $TITLE"
+            exit 1
+          fi

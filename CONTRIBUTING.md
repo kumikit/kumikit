@@ -1,50 +1,129 @@
 # Contributing to Kumikit
 
-Thanks for helping. Milestones M0–M5 are built (core, WebAssembly plugins, tool gateway,
-schedules, desktop app, remote cores, browser client, package signing, the official plugin
-registry and the first-party starter pack), while interfaces remain 0.x until the 1.0
-freeze. Reviews of the [specification](docs/spec/README.md), proposals as ADRs, and bug
-reports are all useful.
+Thanks for helping. This page covers how work is tracked, how a change gets merged, and
+how releases are made. The rules for the code itself are in [AGENTS.md](AGENTS.md); they
+apply to people and coding agents alike.
 
-To build and run it, and for the tools each platform needs, see
-[Building from source](docs/building.md).
+## Where things live
 
-Code conventions for humans and coding agents are in [AGENTS.md](AGENTS.md). Read it
-before your first change.
+| What | Where |
+|---|---|
+| Bugs, features, tasks | [Issues](https://github.com/kumikit/kumikit/issues) |
+| What is planned and when | [Milestones](https://github.com/kumikit/kumikit/milestones) and the [project board](https://github.com/orgs/kumikit/projects/1) |
+| Questions and ideas that are not yet tasks | [Discussions](https://github.com/kumikit/kumikit/discussions) |
+| How the system behaves | [docs/spec/](docs/spec/README.md), the source of truth |
+| Why it is built this way | [docs/decisions/](docs/decisions/README.md) (ADRs) |
+| How to build it | [docs/building.md](docs/building.md) |
 
-## Proposing a change
+The workflow is recorded in [ADR 0045](docs/decisions/0045-github-issues-and-milestones.md),
+the release channels in [ADR 0044](docs/decisions/0044-release-channels.md).
 
-- **Small fixes** (typos, broken links, unclear wording): open a pull request.
-- **Design changes**: open an issue first, or a pull request with an ADR in
-  `docs/decisions/` and the matching spec change.
-- **New plugins** do not belong in this repository unless they are part of the
-  preinstalled set; publish them through the registry ([distribution](docs/spec/10-distribution.md)).
+## Picking something to work on
 
-## Checks
+- Look for [`good first issue`](https://github.com/kumikit/kumikit/labels/good%20first%20issue)
+  and [`help wanted`](https://github.com/kumikit/kumikit/labels/help%20wanted).
+- Comment on the issue before you start so two people do not do the same work. A
+  maintainer assigns it to you.
+- For something new, open an issue first. Small fixes (typos, broken links, unclear
+  wording) can go straight to a pull request.
+- New plugins do not belong in this repository unless they are part of the preinstalled
+  set; publish them through the registry ([distribution](docs/spec/10-distribution.md)).
 
-Run before opening a pull request:
+## Issues
 
-```sh
-sh scripts/check-docs.sh
-cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-npm run check && npm test
-```
+Use the forms: **Bug**, **Feature** or **Design**.
 
-[AGENTS.md](AGENTS.md#verify) has the full list, including the end-to-end and footprint
-checks and when each applies; [Building from source](docs/building.md#tests) has the setup
-they need.
+- A **design** issue is for anything that would need an ADR: a new technology, a change to
+  a published interface (protocol, WIT, UI SDK, manifest, tokens), or an exception to a rule
+  in AGENTS.md. Discuss it there; the pull request that implements the decision adds the
+  ADR.
+- Work that spans several files or steps keeps its plan as a checklist in the issue body.
+  Tick it off as you go; it is the handoff if someone else continues. Bigger work is a
+  parent issue with sub-issues.
+
+### Labels
+
+| Group | Labels |
+|---|---|
+| Type | `type: bug`, `type: feature`, `type: docs`, `type: chore`, `type: design` |
+| Area | `area: protocol`, `area: kernel`, `area: plugin-host`, `area: providers`, `area: client`, `area: ui-sdk`, `area: themes`, `area: distribution`, `area: security`, `area: ci` |
+| Status | `status: triage`, `status: needs-design`, `status: ready`, `status: blocked` |
+| Other | `good first issue`, `help wanted`, `breaking`, `public-api`, `backport: stable` |
+
+New issues start in `status: triage`. A maintainer adds the type, area and milestone, then
+moves the issue to `status: ready`.
 
 ## Pull requests
 
-- One concern per pull request, with a description of why.
-- Update the spec and docs in the same pull request as the behavior they describe.
-- Using a coding agent is welcome; you are responsible for what it wrote, so review it
-  and run the checks.
+1. Branch from `main` (`feat/short-name`, `fix/short-name`, …), or fork.
+2. Make one focused change. It ships with tests, and updates the spec when behavior
+   changes ([AGENTS.md → How to work](AGENTS.md#how-to-work)).
+3. Run the checks that apply. The usual ones:
+   ```sh
+   sh scripts/check-docs.sh
+   cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings
+   cargo test --workspace
+   npm run check && npm test
+   ```
+   [AGENTS.md → Verify](AGENTS.md#verify) has the full list, including the end-to-end and
+   footprint checks; [Building from source](docs/building.md#tests) has the setup they need.
+4. Open the pull request with `Closes #N` in the description.
+5. Give it a [conventional commit](https://www.conventionalcommits.org) title, such as
+   `feat: add a nightly update channel` or `fix(shell): keep the window size on restore`.
+   CI checks it. The pull request is squash-merged, so the title becomes the commit
+   message on `main` and a line in the release notes.
+
+`main` only takes changes through pull requests, and the **CI ok** check must pass.
+CODEOWNERS asks a maintainer to review changes to published interfaces.
+
+If a fix should also go to the current stable release, add the `backport: stable` label.
+
+Using a coding agent is welcome; you are responsible for what it wrote, so review it and
+run the checks.
+
+## Releases
+
+Kumikit has two release channels ([ADR 0044](docs/decisions/0044-release-channels.md),
+[10-distribution](docs/spec/10-distribution.md#release-channels)):
+
+- **Nightly**: built from `main` every day that `main` changed and CI passed, as
+  `X.Y.0-nightly.YYYYMMDD`, where `X.Y` is the next minor version after the latest stable
+  release. The [Nightly workflow](.github/workflows/nightly.yml) does this; it can also be
+  started by hand.
+- **Stable**: `X.Y.Z`, cut from a release branch a few times a year.
+
+`main` has to be releasable every day: land unfinished features switched off.
+
+### Cutting a stable release (maintainers)
+
+When the milestone for `X.Y` is done and recent nightlies have no open release-blocking
+bugs:
+
+```sh
+git switch main && git pull
+git switch -c release/X.Y
+git push origin release/X.Y
+git tag -s vX.Y.0 -m "Kumikit vX.Y.0"
+git push origin vX.Y.0
+```
+
+The tag starts the [Release workflow](.github/workflows/release.yml), which builds,
+signs and publishes the release and moves the stable update manifest to it. The next
+nightly is automatically `X.(Y+1).0-nightly.*`.
+
+### Patch releases
+
+1. Merge the fix into `main` as usual, with the `backport: stable` label.
+2. Cherry-pick it onto the release branch through a pull request:
+   ```sh
+   git switch -c backport/short-name origin/release/X.Y
+   git cherry-pick -x <commit on main>
+   ```
+3. Once the backports are merged, tag `vX.Y.Z` on `release/X.Y` and push the tag.
 
 ## License
 
-By contributing you agree that your contributions are licensed under the
+By contributing you agree that your contribution is licensed under the
 [MIT License](LICENSE).
 
 ## Security

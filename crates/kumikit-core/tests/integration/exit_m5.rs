@@ -1,4 +1,4 @@
-//! M5 exit criteria in the core (`docs/plans/2026-11-19-m5-plugins.md`):
+//! M5 exit criteria in the core (M5 in `docs/spec/12-roadmap.md`):
 //! - E2 (`gateway`): an agent turn calls a read tool and an approval-gated write tool
 //!   through the real MCP gateway (`provider-acp` -> `fake-acp-agent replay` -> `kumikit
 //!   mcp`), while a provider without the `tools` grant receives no gateway.

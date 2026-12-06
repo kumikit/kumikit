@@ -1,5 +1,5 @@
 /**
- * M5 headline exit test in the browser build (E6, docs/plans/2026-11-19-m5-plugins.md):
+ * M5 headline exit test in the browser build (E6, M5 exit in docs/spec/12-roadmap.md):
  * From a fixture registry, the user installs a tool plugin (`acme.tool`), an ACP agent
  * granted `tools` (`acme.agent`) and a sandboxed UI panel (`acme.panel` requiring
  * `acme.tool`). In a workspace thread, the agent calls `acme_tool__echo` through the real

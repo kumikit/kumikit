@@ -12,53 +12,35 @@ spec, not here.
 
 ## Status
 
-M0 (protocol and kernel), M1 (plugin host), M2 (client), M3 (multiple cores), M4
-(ecosystem), M5 (plugins), M6 (UI design and usability), M7 (threads: durable queue,
-steering, handoff, deferred messages, forks, side threads, composer/transcript polish,
-usage limits and turn checks), M8 (signed application updates, idle-gated auto-install,
-`kumikit update` CLI, matching SSH remote core sync, bundled `provider-acp` + `threads` in
-`core-plugins/`, AppImage CLI forwarding, and borderless window chrome — `v0.1.0-m8.1`) and
-M9 (agent orchestration: agents start side threads shown as a tree under their parent,
-inter-thread tools on by default, usage statistics and plan limits, themes as JSON files,
-Settings → Agents, Settings → About with per-core resource usage, and repeating scheduled
-prompts — `v0.1.0-m9.3`, protocol 0.14) and M10 (plugin surfaces and capabilities: view
-tabs, placements, popovers and dialogs, plugin topics, files, PTY sessions, browser
-webviews and the port proxy, plus login-shell `PATH` and per-program paths, SSH
-`bridge --start` auto-start, and reliable Windows updater / idle local core shutdown —
-closed and released as `v0.1.0`, protocol 0.18;
-[plan](docs/plans/2026-11-29-m10-plugin-surfaces.md)) are done. Done so far:
-`kumikit serve`, the kernel, WASM plugins (WIT
-0.2.0 plus `kumikit:tool@0.1.0`, `kumikit:turn@0.1.0`, `kumikit:threads@0.2.0`,
-`kumikit:usage@0.1.0` and `kumikit:session@0.1.0`) with permissions, secrets, settings, plugin methods, core
-commands, outgoing HTTP, client interface, schedules and MCP tool gateway, bundled
+Milestones M0–M10 are done and released as `v0.1.0` (protocol 0.18, UI SDK 0.1.12); their
+history is in the [roadmap](docs/spec/12-roadmap.md). Built so far: `kumikit serve`, the
+kernel, WASM plugins (WIT 0.2.0 plus `kumikit:tool@0.1.0`, `kumikit:turn@0.1.0`,
+`kumikit:threads@0.2.0`, `kumikit:usage@0.1.0` and `kumikit:session@0.1.0`) with
+permissions, secrets, settings, plugin methods, core commands, outgoing HTTP, client
+interface, schedules and MCP tool gateway, files, PTY sessions and the port proxy, bundled
 `provider-acp` and `threads` core plugins, `kumikit plugin`, the desktop app (Tauri shell,
-Svelte UI kernel, UI SDK 0.1.12, ui-chat, ui-settings, ui-usage, bundled JSON themes), remote cores over TLS
-with pairing and device tokens or through SSH, the browser client served by a core, signed
-packages, plugin registries with installs by id, updates and lockfiles, sandboxed UI panels,
-`kumikit theme check`, plugin templates, and the external first-party plugin repositories
-(`kumikit-plugin-agents`, `kumikit-plugin-git`, `kumikit-plugin-github`,
-`kumikit-plugin-schedules`)
-([M0 plan](docs/plans/2026-11-15-m0-protocol-and-kernel.md),
-[M1 plan](docs/plans/2026-11-15-m1-plugin-host.md),
-[M2 plan](docs/plans/2026-11-16-m2-client.md),
-[M3 plan](docs/plans/2026-11-17-m3-multiple-cores.md),
-[M4 plan](docs/plans/2026-11-18-m4-ecosystem.md),
-[M5 plan](docs/plans/2026-11-19-m5-plugins.md),
-[M6 plan](docs/plans/2026-11-22-m6-ui-design.md),
-[M7 plan](docs/plans/2026-11-24-m7-threads.md),
-[M8 plan](docs/plans/2026-11-25-m8-updates-and-remote-sync.md),
-[M9 plan](docs/plans/2026-11-28-m9-agent-orchestration.md),
-[M10 plan](docs/plans/2026-11-29-m10-plugin-surfaces.md)). Build in milestone order
-([roadmap](docs/spec/12-roadmap.md)); do not start a later milestone's code before the
-earlier one's exit criteria pass.
+Svelte UI kernel, ui-chat, ui-settings, ui-usage, bundled JSON themes, view tabs,
+placements, popovers and dialogs, browser webviews), remote cores over TLS with pairing or
+through SSH (with matching core sync), the browser client served by a core, signed
+packages, plugin registries, lockfiles, sandboxed UI panels, signed application updates on
+stable and nightly channels, plugin templates, and the external first-party plugin
+repositories (`kumikit-plugin-agents`, `kumikit-plugin-git`, `kumikit-plugin-github`,
+`kumikit-plugin-schedules`).
+
+What comes next is tracked in GitHub: [milestones](https://github.com/kumikit/kumikit/milestones)
+and [issues](https://github.com/kumikit/kumikit/issues)
+([ADR 0045](docs/decisions/0045-github-issues-and-milestones.md)). Work on the current
+milestone; do not start a later milestone's code before the earlier one's exit criteria pass.
 
 ## How to work
 
 1. **Read before you change.** Find the area in the index below, read its spec section and
    the ADRs it links. The spec is the source of truth.
-2. **Plan multi-step work.** For anything that spans several files or a milestone step,
-   write a plan in `docs/plans/` first ([how](docs/plans/README.md)), then follow it and
-   tick it off.
+2. **Start from an issue; plan in it.** Read the issue first (`gh issue view N --comments`).
+   For anything that spans several files or steps, put the plan in the issue body as a
+   checklist (`gh issue edit N --body-file …`) before you start, tick it off as you go, and
+   add findings as comments: it is the handoff to the next session or person. Lasting
+   findings go into the spec or an ADR, not only the issue.
 3. **Keep the spec true.** A change in behavior updates the spec in the same commit. If
    the code and spec disagree, fix the wrong one; never leave both.
 4. **Record decisions.** Choosing a technology, changing a published interface or making
@@ -195,6 +177,12 @@ From M2 (npm commands run at the repository root, an npm workspace):
 - Branch from `main`; commit only when asked. Conventional commit prefixes: `feat:`,
   `fix:`, `docs:`, `refactor:`, `test:`, `chore:`.
 - Commit messages say why, not only what.
+- Pull requests say `Closes #N` and have a conventional-commit title (CI checks it): they
+  are squash-merged, so the title becomes the commit on `main`.
+- `main` is released as a nightly every day, so it must stay releasable: land unfinished
+  features switched off. Stable releases come from `release/X.Y` branches; fixes land on
+  `main` first and are cherry-picked (`backport: stable` label). See
+  [CONTRIBUTING.md](CONTRIBUTING.md#releases) and [ADR 0044](docs/decisions/0044-release-channels.md).
 - Do not rewrite published history.
 
 ## Area index

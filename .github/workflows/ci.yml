@@ -600,3 +600,41 @@ jobs:
             target/release/bundle/**/*.AppImage
             target/release/bundle/**/*.dmg
             target/release/bundle/**/*-setup.exe
+
+  ci-ok:
+    # The one check the main branch ruleset requires. Jobs skipped by the path filters count
+    # as passed; a failed or cancelled job fails it.
+    name: CI ok
+    if: always()
+    needs:
+      - changes
+      - docs
+      - protocol-ts
+      - web
+      - licenses
+      - rust
+      - bundle
+      - build-linux
+      - e2e-browser-linux
+      - e2e-browser-macos
+      - e2e-desktop-linux
+      - e2e-desktop-windows
+      - panel-smoke-linux
+      - panel-smoke
+      - templates
+      - footprint-core
+      - footprint-desktop
+      - installers
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every needed job passed or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do
+            case "$r" in
+              success|skipped) ;;
+              *) echo "::error::A CI job ended with: $r"; exit 1 ;;
+            esac
+          done
