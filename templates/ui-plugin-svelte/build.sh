@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the panel into package/dist and packs package/ into a .kkp, signed if KUMIKIT_KEY
-# names your private key file. Needs KUMIKIT_UI_SDK (see vite.config.ts).
+# names your private key file. Run `npm install` first.
 set -eu
 cd "$(dirname "$0")"
 npx vite build --logLevel warn

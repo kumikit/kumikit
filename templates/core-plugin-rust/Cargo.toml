@@ -12,9 +12,9 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-# The provider SDK. Until it is published to crates.io it comes from the Kumikit
-# repository; pin a tag or a commit with `tag = "…"` or `rev = "…"`.
-kumikit-provider = { git = "https://github.com/kumikit/kumikit" }
+# The provider SDK (https://crates.io/crates/kumikit-provider). It is 0.x until 1.0, so
+# a new minor version may need changes here.
+kumikit-provider = "0.1"
 
 [profile.release]
 opt-level = "s"

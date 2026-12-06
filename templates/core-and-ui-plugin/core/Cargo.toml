@@ -12,9 +12,9 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-# Until kumikit-plugin is published to crates.io it comes from the Kumikit repository;
-# pin a tag or commit with `tag = "…"` or `rev = "…"`.
-kumikit-plugin = { git = "https://github.com/kumikit/kumikit" }
+# The core plugin SDK (https://crates.io/crates/kumikit-plugin). It is 0.x until 1.0, so
+# a new minor version may need changes here.
+kumikit-plugin = "0.1"
 serde_json = "1"
 
 [profile.release]

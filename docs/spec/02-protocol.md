@@ -2,7 +2,9 @@
 
 The protocol is the only contract between a client and a core. It is defined in Rust in
 `kumikit-protocol`; TypeScript types in `@kumikit/protocol` are generated from it and never
-edited by hand.
+edited by hand. The npm package's version follows the protocol version (protocol 0.20 is
+`@kumikit/protocol` 0.20.0), and it is published with the UI SDK
+([07](07-ui-plugins.md#sdk-packages)).
 
 ## Transports
 

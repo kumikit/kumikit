@@ -19,9 +19,9 @@ pub use kumikit_plugin::{
 pub mod bindings {
     wit_bindgen::generate!({
         path: [
-            "../../wit/kumikit-host@0.2.0",
-            "../../wit/kumikit-plugin@0.2.0",
-            "../../wit/kumikit-provider@0.2.0",
+            "wit/kumikit-host@0.2.0",
+            "wit/kumikit-plugin@0.2.0",
+            "wit/kumikit-provider@0.2.0",
         ],
         world: "kumikit:provider/plugin",
         pub_export_macro: true,
@@ -47,10 +47,10 @@ pub mod bindings {
 pub mod turn_bindings {
     wit_bindgen::generate!({
         path: [
-            "../../wit/kumikit-host@0.2.0",
-            "../../wit/kumikit-plugin@0.2.0",
-            "../../wit/kumikit-provider@0.2.0",
-            "../../wit/kumikit-turn@0.1.0",
+            "wit/kumikit-host@0.2.0",
+            "wit/kumikit-plugin@0.2.0",
+            "wit/kumikit-provider@0.2.0",
+            "wit/kumikit-turn@0.1.0",
         ],
         world: "kumikit:turn/steering",
         with: {
@@ -68,8 +68,8 @@ pub mod turn_bindings {
 pub mod session_bindings {
     wit_bindgen::generate!({
         path: [
-            "../../wit/kumikit-host@0.2.0",
-            "../../wit/kumikit-session@0.1.0",
+            "wit/kumikit-host@0.2.0",
+            "wit/kumikit-session@0.1.0",
         ],
         world: "kumikit:session/provider-events",
         with: {
@@ -85,8 +85,8 @@ pub mod session_bindings {
 pub mod models_bindings {
     wit_bindgen::generate!({
         path: [
-            "../../wit/kumikit-host@0.2.0",
-            "../../wit/kumikit-models@0.1.0",
+            "wit/kumikit-host@0.2.0",
+            "wit/kumikit-models@0.1.0",
         ],
         world: "kumikit:models/provider-models",
         with: {
@@ -140,10 +140,10 @@ pub mod models {
 pub mod usage_bindings {
     wit_bindgen::generate!({
         path: [
-            "../../wit/kumikit-host@0.2.0",
-            "../../wit/kumikit-plugin@0.2.0",
-            "../../wit/kumikit-provider@0.2.0",
-            "../../wit/kumikit-usage@0.1.0",
+            "wit/kumikit-host@0.2.0",
+            "wit/kumikit-plugin@0.2.0",
+            "wit/kumikit-provider@0.2.0",
+            "wit/kumikit-usage@0.1.0",
         ],
         world: "kumikit:usage/reporter",
         with: {
@@ -159,10 +159,10 @@ pub mod usage_bindings {
 pub mod usage_reader_bindings {
     wit_bindgen::generate!({
         path: [
-            "../../wit/kumikit-host@0.2.0",
-            "../../wit/kumikit-plugin@0.2.0",
-            "../../wit/kumikit-provider@0.2.0",
-            "../../wit/kumikit-usage@0.1.0",
+            "wit/kumikit-host@0.2.0",
+            "wit/kumikit-plugin@0.2.0",
+            "wit/kumikit-provider@0.2.0",
+            "wit/kumikit-usage@0.1.0",
         ],
         world: "kumikit:usage/reader",
         pub_export_macro: true,
@@ -233,8 +233,8 @@ pub mod session {
 pub mod ask_bindings {
     wit_bindgen::generate!({
         path: [
-            "../../wit/kumikit-host@0.2.0",
-            "../../wit/kumikit-ask@0.1.0",
+            "wit/kumikit-host@0.2.0",
+            "wit/kumikit-ask@0.1.0",
         ],
         world: "kumikit:ask/provider-questions",
         with: {

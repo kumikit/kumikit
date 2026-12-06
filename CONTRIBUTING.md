@@ -121,6 +121,33 @@ nightly is automatically `X.(Y+1).0-nightly.*`.
    ```
 3. Once the backports are merged, tag `vX.Y.Z` on `release/X.Y` and push the tag.
 
+### Publishing the SDKs
+
+Stable releases also publish the plugin SDKs: the crates `kumikit-plugin`,
+`kumikit-provider` and `kumikit-tool` on crates.io, and `@kumikit/protocol` and
+`@kumikit/ui-sdk` on npm ([ADR 0048](docs/decisions/0048-publishing-the-plugin-sdks.md)).
+The Release workflow's `publish-sdks` job publishes each package whose version is not on
+its registry yet and skips the rest, so **bump an SDK's version in the change that
+changes it** (`version` in `sdk/*/Cargo.toml`, `version` in `web/sdk/package.json`;
+`@kumikit/protocol` follows the protocol version by itself).
+
+Check the packages locally with:
+
+```sh
+cargo package --locked -p kumikit-plugin -p kumikit-provider -p kumikit-tool
+node scripts/npm-packages.mjs check
+```
+
+One-time setup, before the first release that publishes them (maintainers):
+
+1. Create the `kumikit` organization on npm.
+2. Publish each package once by hand, from a clean checkout of the release tag:
+   `sh scripts/publish-crates.sh` with a crates.io token in `CARGO_REGISTRY_TOKEN`, and
+   `node scripts/npm-packages.mjs publish` logged in to npm.
+3. On crates.io and npm, add `kumikit/kumikit` with the workflow `release.yml` as a
+   trusted publisher of each package.
+4. Set the repository variable `PUBLISH_SDKS` to `true`. Until then the job is skipped.
+
 ## License
 
 By contributing you agree that your contribution is licensed under the

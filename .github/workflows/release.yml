@@ -529,3 +529,46 @@ jobs:
           done
           echo "::error::Could not publish the release manifest"
           exit 1
+
+  publish-sdks:
+    # The plugin SDKs (docs/spec/04-plugin-host.md#rust-sdk, docs/spec/07-ui-plugins.md#sdk-packages)
+    # go to crates.io and npm with stable releases only, after the GitHub release exists.
+    # Each package whose version is not on its registry yet is published; the rest are
+    # skipped. Trusted publishing (OIDC) authenticates, so no token is stored. Off until the
+    # repository variable PUBLISH_SDKS is `true` (CONTRIBUTING.md#publishing-the-sdks).
+    needs: publish
+    if: vars.PUBLISH_SDKS == 'true' && !contains(inputs.tag || github.ref_name, '-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+
+      - run: rustup show active-toolchain
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: https://registry.npmjs.org
+
+      - run: npm ci
+
+      - name: Check the packages before publishing
+        run: |
+          cargo package --locked -p kumikit-plugin -p kumikit-provider -p kumikit-tool
+          node scripts/npm-packages.mjs check
+
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: crates-io
+
+      - name: Publish the Rust SDK crates
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
+        run: sh scripts/publish-crates.sh
+
+      - name: Publish the npm packages
+        run: node scripts/npm-packages.mjs publish --provenance

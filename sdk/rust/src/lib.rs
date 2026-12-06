@@ -1,8 +1,10 @@
 //! Guest-side SDK for Kumikit core plugins.
 //!
 //! A core plugin is a WASM component built for `wasm32-wasip2`. This crate generates the
-//! bindings for Kumikit's WIT packages (`wit/` in the repository) and adds helpers on top.
-//! See `docs/spec/04-plugin-host.md` and `docs/spec/05-providers.md`.
+//! bindings for Kumikit's WIT packages (copies of the repository's `wit/` packages ship in
+//! the crate's own `wit/` folder) and adds helpers on top. See
+//! [the plugin host spec](https://github.com/kumikit/kumikit/blob/main/docs/spec/04-plugin-host.md)
+//! and [the providers spec](https://github.com/kumikit/kumikit/blob/main/docs/spec/05-providers.md).
 //!
 //! This crate targets the base world `kumikit:plugin/plugin@0.2.0` (`log`, `kv`,
 //! `process`, `secrets`, `settings`, and the exports); implement [`Plugin`] and export the
@@ -21,7 +23,7 @@ pub mod http;
 #[allow(missing_docs, clippy::all, unsafe_code)]
 pub mod bindings {
     wit_bindgen::generate!({
-        path: ["../../wit/kumikit-host@0.2.0", "../../wit/kumikit-plugin@0.2.0"],
+        path: ["wit/kumikit-host@0.2.0", "wit/kumikit-plugin@0.2.0"],
         world: "kumikit:plugin/plugin",
         pub_export_macro: true,
         export_macro_name: "__export_base_world",
@@ -38,10 +40,10 @@ pub mod bindings {
 pub mod turn_bindings {
     wit_bindgen::generate!({
         path: [
-            "../../wit/kumikit-host@0.2.0",
-            "../../wit/kumikit-plugin@0.2.0",
-            "../../wit/kumikit-provider@0.2.0",
-            "../../wit/kumikit-turn@0.1.0",
+            "wit/kumikit-host@0.2.0",
+            "wit/kumikit-plugin@0.2.0",
+            "wit/kumikit-provider@0.2.0",
+            "wit/kumikit-turn@0.1.0",
         ],
         world: "kumikit:turn/client-steering",
         with: {
@@ -63,8 +65,8 @@ pub mod turn {
 pub mod threads_bindings {
     wit_bindgen::generate!({
         path: [
-            "../../wit/kumikit-host@0.2.0",
-            "../../wit/kumikit-threads@0.2.0",
+            "wit/kumikit-host@0.2.0",
+            "wit/kumikit-threads@0.2.0",
         ],
         world: "kumikit:threads/client-threads",
         with: {
@@ -91,8 +93,8 @@ pub mod threads {
 pub mod host_v3_bindings {
     wit_bindgen::generate!({
         path: [
-            "../../wit/kumikit-host@0.2.0",
-            "../../wit/kumikit-host@0.3.0",
+            "wit/kumikit-host@0.2.0",
+            "wit/kumikit-host@0.3.0",
         ],
         world: "kumikit:host/extras@0.3.0",
         with: {
@@ -123,8 +125,8 @@ pub mod files {
 pub mod host_v4_bindings {
     wit_bindgen::generate!({
         path: [
-            "../../wit/kumikit-host@0.2.0",
-            "../../wit/kumikit-host@0.4.0",
+            "wit/kumikit-host@0.2.0",
+            "wit/kumikit-host@0.4.0",
         ],
         world: "kumikit:host/extras@0.4.0",
         with: {

@@ -19,9 +19,9 @@ pub use kumikit_plugin::{
 pub mod bindings {
     wit_bindgen::generate!({
         path: [
-            "../../wit/kumikit-host@0.2.0",
-            "../../wit/kumikit-plugin@0.2.0",
-            "../../wit/kumikit-tool@0.1.0",
+            "wit/kumikit-host@0.2.0",
+            "wit/kumikit-plugin@0.2.0",
+            "wit/kumikit-tool@0.1.0",
         ],
         world: "kumikit:tool/plugin",
         pub_export_macro: true,

@@ -70,6 +70,9 @@ Now:
 - `cargo test -p kumikit-protocol` also fails when generated TypeScript is stale;
   `KUMIKIT_BLESS=1 cargo test -p kumikit-protocol` regenerates `web/protocol/`.
 - `npx -p typescript@7.0.2 tsc --noEmit -p web/protocol` when protocol types change.
+- `cargo package --locked -p kumikit-plugin -p kumikit-provider -p kumikit-tool` and
+  `node scripts/npm-packages.mjs check` when the SDKs change: they package as published
+  ([ADR 0048](docs/decisions/0048-publishing-the-plugin-sdks.md)).
 - `sh scripts/footprint.sh`: core cold start and idle memory against the budgets, with
   remote access off and on (release build; CI runs it on Linux).
 - `cargo test -p kumikit-shell --test remote -- --ignored`: live SSH profile through the
