@@ -15,8 +15,9 @@ use std::time::Duration;
 use kumikit_protocol::local::Platform;
 use kumikit_protocol::{APP_VERSION, PROTOCOL_VERSION};
 use kumikit_registry::release::{
-    ReleaseAsset, ReleaseChannel, ReleaseClient, ReleaseError, ReleaseManifest, compare_versions,
-    current_target, normalize_version, sha256_file_hex,
+    DowngradeRefused, ReleaseAsset, ReleaseChannel, ReleaseClient, ReleaseError, ReleaseManifest,
+    check_downgrade, compare_versions, current_target, is_newer, normalize_version,
+    sha256_file_hex,
 };
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -208,6 +209,21 @@ pub struct UpdateCheckResult {
     /// Size of the downloadable installer asset in bytes, if available.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asset_size: Option<u64>,
+    /// Present when this is a nightly build and the checked stable release is older: moving
+    /// back to it (`app_update_apply { allowDowngrade }`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub downgrade: Option<DowngradeOffer>,
+}
+
+/// Whether the desktop app can move back to an older stable release.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DowngradeOffer {
+    /// True when the release can read the local core's data and has an installer here.
+    pub allowed: bool,
+    /// Why not, when not allowed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// Result of `app_update_download`.
@@ -233,6 +249,10 @@ pub struct UpdateApplyRequest {
     /// When true, refuse with `busy` if any agent turn is running or queued on the local core.
     #[serde(default = "default_true")]
     pub if_idle: bool,
+    /// Install `version` even though it is older than this app: a nightly moving back to
+    /// the stable release last checked, when that release can read the local core's data.
+    #[serde(default)]
+    pub allow_downgrade: bool,
 }
 
 fn default_true() -> bool {
@@ -403,6 +423,7 @@ impl AppUpdater {
             .await
             .map_err(release_err)?;
         let asset = self.pick_desktop_asset(&check.manifest);
+        let downgrade = self.downgrade_offer(&check.manifest, asset.is_some()).await;
         let result = UpdateCheckResult {
             current_version: check.current_version,
             latest_version: check.latest_version,
@@ -416,9 +437,63 @@ impl AppUpdater {
             can_auto_install: self.detected.can_auto_install() && asset.is_some(),
             asset_available: asset.is_some(),
             asset_size: asset.map(|a| a.size),
+            downgrade,
         };
         *self.last_manifest.lock().unwrap_or_else(|p| p.into_inner()) = Some(check.manifest);
         Ok(result)
+    }
+
+    /// Whether this nightly can move back to `manifest`'s older stable release: `None` when
+    /// that is no such move, else whether it is allowed for the local core's data.
+    async fn downgrade_offer(
+        &self,
+        manifest: &ReleaseManifest,
+        asset_available: bool,
+    ) -> Option<DowngradeOffer> {
+        match check_downgrade(&self.current_version, manifest, None) {
+            Err(DowngradeRefused::NotNightlyToStable | DowngradeRefused::NotOlder { .. }) => {
+                return None;
+            }
+            Err(refused) => {
+                return Some(DowngradeOffer {
+                    allowed: false,
+                    reason: Some(refused.to_string()),
+                });
+            }
+            Ok(()) => {}
+        }
+        if !asset_available {
+            return Some(DowngradeOffer {
+                allowed: false,
+                reason: Some(format!(
+                    "Kumikit {} has no installer for this kind of installation",
+                    manifest.version
+                )),
+            });
+        }
+        Some(match self.check_local_data(manifest).await {
+            Ok(()) => DowngradeOffer {
+                allowed: true,
+                reason: None,
+            },
+            Err(e) => DowngradeOffer {
+                allowed: false,
+                reason: Some(e.message),
+            },
+        })
+    }
+
+    /// Checks that `manifest`'s release can read the local core's data, as the running core
+    /// reports it in `core.hello`.
+    async fn check_local_data(&self, manifest: &ReleaseManifest) -> Result<(), CommandError> {
+        let Some(data) = local_data_schema(&self.local_core_address).await else {
+            return Err(CommandError::new(
+                "unavailable",
+                "cannot tell which data Kumikit's local core has; open Kumikit again and retry",
+            ));
+        };
+        check_downgrade(&self.current_version, manifest, Some(data))
+            .map_err(|e| CommandError::new("conflict", e.to_string()))
     }
 
     /// Downloads and SHA-256-verifies the latest release installer (`app_update_download`).
@@ -502,7 +577,8 @@ impl AppUpdater {
         on_core_stopping: impl FnOnce() + Send,
     ) -> Result<UpdateApplyResult, CommandError> {
         let version = normalize_version(&req.version).to_owned();
-        if !kumikit_registry::release::is_newer(&self.current_version, &version).unwrap_or(false) {
+        let downgrade = !is_newer(&self.current_version, &version).unwrap_or(false);
+        if downgrade && !req.allow_downgrade {
             return Err(CommandError::new(
                 "invalid",
                 format!(
@@ -510,6 +586,21 @@ impl AppUpdater {
                     self.current_version
                 ),
             ));
+        }
+        if downgrade {
+            let manifest = self
+                .last_manifest
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone()
+                .filter(|m| m.version == version)
+                .ok_or_else(|| {
+                    CommandError::new(
+                        "not_found",
+                        format!("check for updates again before moving back to {version}"),
+                    )
+                })?;
+            self.check_local_data(&manifest).await?;
         }
         let ver_dir = self.updates_dir.join(&version);
         let record_bytes = tokio::fs::read(ver_dir.join("staged.json"))
@@ -539,9 +630,15 @@ impl AppUpdater {
                 return Ok(UpdateApplyResult {
                     applied: false,
                     relaunching: false,
-                    message: format!(
-                        "Verified .deb package downloaded to {p}. Install it with: sudo apt install \"{p}\""
-                    ),
+                    message: if downgrade {
+                        format!(
+                            "Verified .deb package downloaded to {p}. Install it with: sudo apt install --allow-downgrades \"{p}\""
+                        )
+                    } else {
+                        format!(
+                            "Verified .deb package downloaded to {p}. Install it with: sudo apt install \"{p}\""
+                        )
+                    },
                     package_path: Some(p),
                 });
             }
@@ -550,9 +647,15 @@ impl AppUpdater {
                 return Ok(UpdateApplyResult {
                     applied: false,
                     relaunching: false,
-                    message: format!(
-                        "Verified .rpm package downloaded to {p}. Install it with: sudo dnf install \"{p}\""
-                    ),
+                    message: if downgrade {
+                        format!(
+                            "Verified .rpm package downloaded to {p}. Install it with: sudo dnf downgrade \"{p}\""
+                        )
+                    } else {
+                        format!(
+                            "Verified .rpm package downloaded to {p}. Install it with: sudo dnf install \"{p}\""
+                        )
+                    },
                     package_path: Some(p),
                 });
             }
@@ -699,6 +802,36 @@ fn release_err(e: ReleaseError) -> CommandError {
         ReleaseError::Io(_) => "internal",
     };
     CommandError::new(code, e.to_string())
+}
+
+/// The data schema the local core reports in `core.hello`; `None` when no core answers or
+/// it does not say (a core before protocol 0.19).
+pub async fn local_data_schema(address: &str) -> Option<u32> {
+    let stream = transport::connect(address).await.ok()?;
+    let (read, mut write) = tokio::io::split(stream);
+    let mut lines = BufReader::new(read).lines();
+    let hello = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "core.hello",
+        "params": {
+            "protocol": PROTOCOL_VERSION.to_string(),
+            "client": { "name": "kumikit-desktop", "version": APP_VERSION }
+        }
+    });
+    write
+        .write_all(format!("{hello}\n").as_bytes())
+        .await
+        .ok()?;
+    write.flush().await.ok()?;
+    let line = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+        .await
+        .ok()?
+        .ok()??;
+    let reply: serde_json::Value = serde_json::from_str(&line).ok()?;
+    reply["result"]["core"]["dataSchema"]
+        .as_u64()
+        .and_then(|v| u32::try_from(v).ok())
 }
 
 /// Sends `core.shutdown { ifIdle }` to the local core if one is running, and waits until
@@ -1007,6 +1140,7 @@ mod tests {
             .apply(UpdateApplyRequest {
                 version: "0.1.0-m8.1".into(),
                 if_idle: true,
+                allow_downgrade: false,
             })
             .await
             .unwrap_err();
@@ -1048,6 +1182,7 @@ mod tests {
             notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.1.0-m8".into(),
             notes: Some("M8 updates".into()),
             channel: None,
+            data_schema: None,
             core: BTreeMap::new(),
             desktop,
         };
@@ -1082,6 +1217,7 @@ mod tests {
             .apply(UpdateApplyRequest {
                 version: "0.1.0-m8".into(),
                 if_idle: true,
+                allow_downgrade: false,
             })
             .await
             .unwrap();
@@ -1090,9 +1226,9 @@ mod tests {
     }
 
     /// A nightly build follows nightly by default, refuses a stable manifest there, and
-    /// switching it to stable offers no downgrade to an older stable release.
+    /// switching it to stable installs no older stable release unless asked to.
     #[tokio::test]
-    async fn channel_switch_never_downgrades() {
+    async fn channel_switch_never_downgrades_by_itself() {
         let dir = tempfile::tempdir().unwrap();
         let (key, _) = SigningKey::generate().unwrap();
         let manifest = ReleaseManifest {
@@ -1103,6 +1239,7 @@ mod tests {
             notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.2.0".into(),
             notes: None,
             channel: Some(ReleaseChannel::Stable),
+            data_schema: None,
             core: BTreeMap::new(),
             desktop: BTreeMap::new(),
         };
@@ -1131,6 +1268,23 @@ mod tests {
         assert_eq!(check.channel, ReleaseChannel::Stable);
         assert_eq!(check.latest_version, "0.2.0");
         assert!(!check.update_available);
+        // Moving back is offered, but this release does not say which data it reads.
+        let offer = check.downgrade.unwrap();
+        assert!(!offer.allowed);
+        assert!(
+            offer.reason.unwrap().contains("does not say which data"),
+            "{:?}",
+            check.channel
+        );
+        let err = updater
+            .apply(UpdateApplyRequest {
+                version: "0.2.0".into(),
+                if_idle: true,
+                allow_downgrade: false,
+            })
+            .await
+            .unwrap_err();
+        assert!(err.message.contains("not newer"), "{}", err.message);
         // The choice sticks for later checks.
         assert_eq!(
             updater.check(None).await.unwrap().channel,
@@ -1174,6 +1328,7 @@ mod tests {
             notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.1.0-m8".into(),
             notes: None,
             channel: None,
+            data_schema: None,
             core: BTreeMap::new(),
             desktop,
         };
@@ -1204,6 +1359,7 @@ mod tests {
             .apply(UpdateApplyRequest {
                 version: "0.1.0-m8".into(),
                 if_idle: true,
+                allow_downgrade: false,
             })
             .await
             .unwrap();

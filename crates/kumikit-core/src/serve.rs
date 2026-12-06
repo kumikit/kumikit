@@ -343,7 +343,12 @@ async fn prepare_remote(
 pub async fn open_core(data_dir: &Path) -> io::Result<PluginHost> {
     let kernel = Kernel::open(KernelConfig::new(data_dir.join(DATABASE)))
         .await
-        .map_err(io::Error::other)?;
+        .map_err(|e| {
+            io::Error::other(format!(
+                "cannot open the data in {}: {e}",
+                data_dir.display()
+            ))
+        })?;
     let dirs = Dirs::new(data_dir);
     let runtime = Arc::new(Runtime::new(EngineConfig::default(), dirs.cache.clone()));
     let manager = Manager::open(kernel, dirs, runtime)

@@ -66,6 +66,24 @@
     }
     void u.installNow({ ifIdle: false });
   }
+
+  function installStableNow() {
+    const version = u.checkResult?.latestVersion;
+    if (!version) return;
+    kernel.dialog = {
+      kind: 'confirm',
+      title: `Install stable v${version} now?`,
+      message:
+        `This replaces nightly v${u.info?.currentVersion ?? ''} with the older stable v${version} and stops the ` +
+        'local core, interrupting any running agents. Stable reads the data this nightly uses, so your threads ' +
+        'stay, but anything only nightly features wrote may not show until stable gets those features.',
+      confirmLabel: `Install stable v${version}`,
+      tone: 'danger',
+      onConfirm: async () => {
+        await u.installStableNow();
+      },
+    };
+  }
 </script>
 
 <div class="updates">
@@ -107,6 +125,26 @@
 
     {#if !u.supported}
       <p class="hint">Application updates are managed from the Kumikit desktop app or via <code>kumikit update</code>.</p>
+    {:else if u.phase === 'up_to_date' && u.downgradeOffer && u.checkResult}
+      <div class="status info" role="status" data-downgrade>
+        <div class="status-body">
+          <strong>Stable v{u.checkResult.latestVersion} is older than this nightly</strong>
+          <p class="hint">
+            {#if u.downgradeOffer.allowed}
+              Kumikit moves to stable by itself once stable has a newer release, or you can go back to it now.
+            {:else}
+              Going back to it now is not possible: {u.downgradeOffer.reason}.
+            {/if}
+          </p>
+        </div>
+        {#if u.downgradeOffer.allowed}
+          <div class="status-actions">
+            <button type="button" class="kk-button" onclick={installStableNow}>
+              {u.checkResult.canAutoInstall ? 'Install stable now' : 'Download stable package'}
+            </button>
+          </div>
+        {/if}
+      </div>
     {:else if u.phase === 'up_to_date'}
       <!-- One element: `.status` is a flex row, which would split the text runs apart. -->
       <p class="status ok" role="status">
@@ -206,8 +244,8 @@
       </div>
       {#if u.info && u.channel !== u.info.channel && u.channel === 'stable'}
         <p class="hint">
-          This build is a nightly. Kumikit does not downgrade: it moves to stable when stable has a release newer than
-          v{u.info.currentVersion}.
+          This build is a nightly. It moves to stable by itself when stable has a release newer than
+          v{u.info.currentVersion}; to go back to an older stable release now, use Version and updates above.
         </p>
       {/if}
     </section>

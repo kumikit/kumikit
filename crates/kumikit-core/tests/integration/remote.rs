@@ -92,7 +92,7 @@ impl Remote {
     async fn hello(&mut self) -> Value {
         self.call(
             "core.hello",
-            json!({"protocol":"0.18", "client": {"name": "t", "version": "0"}}),
+            json!({"protocol":"0.19", "client": {"name": "t", "version": "0"}}),
         )
         .await
     }
@@ -149,7 +149,7 @@ async fn without_listen_the_core_is_local_only() {
         let hello = c
             .call(
                 "core.hello",
-                json!({"protocol":"0.18", "client": {"name": "t", "version": "0"}}),
+                json!({"protocol":"0.19", "client": {"name": "t", "version": "0"}}),
             )
             .await;
         assert!(
@@ -525,7 +525,13 @@ async fn a_busy_port_fails_before_ready() {
             .await
             .unwrap();
         assert!(!out.status.success());
-        assert!(!String::from_utf8_lossy(&out.stdout).contains("ready"));
+        // No `ready` line: only why it did not start.
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.lines().all(|l| l.starts_with("error ")), "{stdout}");
+        assert!(
+            stdout.contains(&format!("cannot listen on {}", info.addr)),
+            "{stdout}"
+        );
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
             err.contains(&format!("cannot listen on {}", info.addr)),

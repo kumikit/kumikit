@@ -140,7 +140,7 @@ describe('UpdateManager', () => {
     activity = { activeTurns: 0, readyQueued: 0, idle: true };
     const ok = await mgr.tryApplyWhenIdle();
     expect(ok).toBe(true);
-    expect(apply).toHaveBeenCalledWith('0.1.0-m8', true);
+    expect(apply).toHaveBeenCalledWith('0.1.0-m8', true, false);
     expect(mgr.phase).toBe('applied');
     expect(conn.stop).toHaveBeenCalledTimes(1);
   });
@@ -155,7 +155,7 @@ describe('UpdateManager', () => {
 
     const mgr = new UpdateManager(platform, settings, () => conn, { timers });
     await mgr.download({ autoApplyWhenIdle: true });
-    expect(busyApply).toHaveBeenCalledWith('0.1.0-m8', true);
+    expect(busyApply).toHaveBeenCalledWith('0.1.0-m8', true, false);
     expect(mgr.phase).toBe('waiting_idle');
     expect(conn.stop).not.toHaveBeenCalled();
     expect(timers.pending.size).toBeGreaterThan(0);
@@ -185,6 +185,59 @@ describe('UpdateManager', () => {
     await mgr.setChannel('stable');
     expect(settings.value.updateChannel).toBeUndefined();
     expect(parseSettings(JSON.stringify({ updateChannel: 'beta' })).updateChannel).toBeUndefined();
+  });
+
+  it('moves a nightly back to an older stable release only when asked and allowed', async () => {
+    const stableCheck = (downgrade: AppUpdateCheckResult['downgrade']): AppUpdateCheckResult => ({
+      currentVersion: '0.3.0-nightly.20270105',
+      latestVersion: '0.2.0',
+      updateAvailable: false,
+      channel: 'stable',
+      tag: 'v0.2.0',
+      publishedAt: '2026-12-01T00:00:00Z',
+      notesUrl: 'https://github.com/kumikit/kumikit/releases/tag/v0.2.0',
+      installKind: 'appimage',
+      canAutoInstall: true,
+      assetAvailable: true,
+      downgrade,
+    });
+    const check = vi
+      .fn()
+      .mockResolvedValueOnce(stableCheck({ allowed: false, reason: 'this nightly has upgraded your data' }))
+      .mockResolvedValue(stableCheck({ allowed: true }));
+    const download = vi.fn().mockResolvedValue({
+      version: '0.2.0',
+      path: '/tmp/updates/0.2.0/Kumikit.AppImage',
+      canAutoInstall: true,
+      readyToInstall: true,
+    });
+    const info = vi.fn().mockResolvedValue({
+      currentVersion: '0.3.0-nightly.20270105',
+      target: 'x86_64-unknown-linux-gnu',
+      installKind: 'appimage',
+      canAutoInstall: true,
+      channel: 'nightly',
+    });
+    const { platform, apply } = makePlatform({ check, download, info });
+    const settings = new SettingsStore(undefined);
+    const mgr = new UpdateManager(platform, settings, () => undefined, { timers: new ManualTimers() });
+    await mgr.start();
+
+    // Following stable checks it; nothing is installed by itself.
+    await mgr.setChannel('stable');
+    expect(mgr.phase).toBe('up_to_date');
+    expect(mgr.downgradeOffer).toEqual({ allowed: false, reason: 'this nightly has upgraded your data' });
+    expect(await mgr.installStableNow()).toBe(false);
+    expect(download).not.toHaveBeenCalled();
+
+    await mgr.checkNow();
+    expect(mgr.downgradeOffer?.allowed).toBe(true);
+    expect(await mgr.installStableNow()).toBe(true);
+    expect(download).toHaveBeenCalledTimes(1);
+    // The info reload that would drop the older download is skipped.
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledWith('0.2.0', false, true);
+    expect(mgr.phase).toBe('applied');
   });
 
   it('ignores a staged download from another channel', async () => {

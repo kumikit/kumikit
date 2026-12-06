@@ -210,6 +210,16 @@ export interface AppUpdateCheckResult {
   canAutoInstall: boolean;
   assetAvailable: boolean;
   assetSize?: number;
+  /**
+   * Present when this build is a nightly and the checked stable release is older: whether
+   * the app can move back to it now (it reads the local core's data), and why not.
+   */
+  downgrade?: AppDowngradeOffer;
+}
+
+export interface AppDowngradeOffer {
+  allowed: boolean;
+  reason?: string;
 }
 
 export interface AppUpdateDownloadResult {
@@ -341,7 +351,8 @@ export interface Platform {
     /** Checks `channel` (default: the last one checked, else the build's channel). */
     check(channel?: ReleaseChannel): Promise<AppUpdateCheckResult>;
     download(): Promise<AppUpdateDownloadResult>;
-    apply(version: string, ifIdle: boolean): Promise<AppUpdateApplyResult>;
+    /** `allowDowngrade`: install the older stable release last checked (a nightly moving back). */
+    apply(version: string, ifIdle: boolean, allowDowngrade: boolean): Promise<AppUpdateApplyResult>;
   };
   /** Desktop window chrome and native window controls (absent in a browser). */
   readonly window?: WindowControls;

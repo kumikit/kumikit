@@ -472,11 +472,28 @@ fn start(core: &LocalCore) -> Result<(), LocalError> {
         let _ = child.wait();
     });
     match read {
-        Ok(n) if n > 0 && line.trim_end() == format!("ready {}", core.address) => Ok(()),
+        Ok(n) if n > 0 => startup_line(&line, &core.address),
         Ok(_) => Err(LocalError::Start(
             "the core exited before it was ready".into(),
         )),
         Err(e) => Err(LocalError::Start(e.to_string())),
+    }
+}
+
+/// Reads the core's first stdout line: `ready <address>`, or `error <message>` when it
+/// could not start (`docs/spec/02-protocol.md`, Readiness).
+fn startup_line(line: &str, address: &str) -> Result<(), LocalError> {
+    let line = line.trim_end();
+    if line == format!("ready {address}") {
+        return Ok(());
+    }
+    match line.strip_prefix("error ") {
+        Some(message) if !message.trim().is_empty() => {
+            Err(LocalError::Start(message.trim().to_owned()))
+        }
+        _ => Err(LocalError::Start(
+            "the core exited before it was ready".into(),
+        )),
     }
 }
 
@@ -554,6 +571,24 @@ mod tests {
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
         move |k| map.get(k).cloned()
+    }
+
+    #[test]
+    fn the_first_line_says_ready_or_why_not() {
+        assert!(startup_line("ready /tmp/s.sock\n", "/tmp/s.sock").is_ok());
+        let err = |line: &str| match startup_line(line, "/tmp/s.sock") {
+            Err(LocalError::Start(m)) => m,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            err("error kumikit serve: the data was written by a newer Kumikit\n"),
+            "kumikit serve: the data was written by a newer Kumikit"
+        );
+        assert_eq!(
+            err("ready /other.sock\n"),
+            "the core exited before it was ready"
+        );
+        assert_eq!(err("error \n"), "the core exited before it was ready");
     }
 
     #[test]

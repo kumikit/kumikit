@@ -1,6 +1,8 @@
 //! Forward-only schema migrations; the version lives in `PRAGMA user_version`.
 
-use rusqlite::Connection;
+use std::path::Path;
+
+use rusqlite::{Connection, OpenFlags};
 
 use super::{StoreError, StoreResult};
 
@@ -27,6 +29,31 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0018_thread_options.sql"),
     include_str!("../../migrations/0019_usage.sql"),
 ];
+
+/// The data schema this build reads and writes: the version [`MIGRATIONS`] migrate to. An
+/// older build refuses data with a newer schema, so a downgrade is safe only to a release
+/// whose data schema is at least the data's (`docs/spec/10-distribution.md`).
+// A handful of migrations: the cast cannot truncate.
+#[allow(clippy::cast_possible_truncation)]
+pub const DATA_SCHEMA: u32 = MIGRATIONS.len() as u32;
+
+/// The schema version of the database at `path`, read without changing the file; `None`
+/// when there is no database yet.
+pub fn data_schema(path: &Path) -> StoreResult<Option<u32>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    Ok(Some(conn.pragma_query_value(
+        None,
+        "user_version",
+        |r| r.get(0),
+    )?))
+}
 
 /// Applies the migrations `conn` has not seen yet, each in its own transaction. Fails
 /// with [`StoreError::NewerSchema`] if the database is newer than `migrations`.
@@ -220,6 +247,34 @@ mod tests {
         let bad: &[&str] = &["CREATE TABLE a (x INTEGER); NOT SQL;"];
         assert!(migrate(&mut conn, bad).is_err());
         assert_eq!(version(&conn), 0);
+    }
+
+    #[test]
+    fn data_schema_reads_the_version_without_migrating() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("core.sqlite");
+        assert_eq!(data_schema(&path).unwrap(), None);
+        let mut conn = Connection::open(&path).unwrap();
+        migrate(&mut conn, &MIGRATIONS[..3]).unwrap();
+        drop(conn);
+        assert_eq!(data_schema(&path).unwrap(), Some(3));
+        assert_eq!(DATA_SCHEMA as usize, MIGRATIONS.len());
+    }
+
+    #[test]
+    fn newer_data_is_refused_with_what_to_do() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "user_version", 21).unwrap();
+        let message = migrate(&mut conn, &MIGRATIONS[..19])
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            message,
+            "the data was written by a newer Kumikit (data schema 21; this version reads up to \
+             19): install a newer Kumikit again, or move the data directory aside to start over"
+        );
+        // Nothing was written.
+        assert_eq!(version(&conn), 21);
     }
 
     #[test]

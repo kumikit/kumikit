@@ -6,6 +6,7 @@
 import type { CoreConnection, Timers } from '../connections/connection.svelte';
 import {
   asConnectError,
+  type AppDowngradeOffer,
   type AppUpdateCheckResult,
   type AppUpdateDownloadResult,
   type AppUpdateInfo,
@@ -116,6 +117,41 @@ export class UpdateManager {
     }
     this.phase = 'idle';
     if (this.#platform.updates) await this.checkNow();
+  }
+
+  /**
+   * When this nightly follows stable and stable is older: whether it can move back now
+   * (`installStableNow`), and why not. Never offered by automatic updates.
+   */
+  get downgradeOffer(): AppDowngradeOffer | undefined {
+    return this.phase === 'up_to_date' ? this.checkResult?.downgrade : undefined;
+  }
+
+  /**
+   * Moves this nightly back to the older stable release just checked: downloads and
+   * verifies it, then installs it at once. The shell refuses unless that release reads the
+   * local core's data.
+   */
+  async installStableNow(): Promise<boolean> {
+    const updates = this.#platform.updates;
+    if (!updates || this.#busy || !this.downgradeOffer?.allowed) return false;
+    this.#busy = true;
+    this.error = undefined;
+    this.phase = 'downloading';
+    let version: string;
+    try {
+      // Not `download()`: it reloads `info`, and the shell drops downloads older than the app.
+      version = (await updates.download()).version;
+    } catch (e) {
+      const err = asConnectError(e);
+      this.error = err.message;
+      this.phase = 'error';
+      this.#notify(`Download failed: ${err.message}`, 'danger');
+      return false;
+    } finally {
+      this.#busy = false;
+    }
+    return this.#apply(version, false, true);
   }
 
   get hasAttention(): boolean {
@@ -270,7 +306,7 @@ export class UpdateManager {
     }
     const version = this.downloaded?.version;
     if (!version) return false;
-    return this.#apply(version, options.ifIdle ?? false);
+    return this.#apply(version, options.ifIdle ?? false, false);
   }
 
   /**
@@ -304,20 +340,20 @@ export class UpdateManager {
       return false;
     }
 
-    const ok = await this.#apply(version, true);
+    const ok = await this.#apply(version, true, false);
     if (!ok && this.phase === 'waiting_idle' && this.autoUpdate && !this.#stopped) {
       this.#scheduleIdlePoll(this.#idlePollMs);
     }
     return ok;
   }
 
-  async #apply(version: string, ifIdle: boolean): Promise<boolean> {
+  async #apply(version: string, ifIdle: boolean, allowDowngrade: boolean): Promise<boolean> {
     if (!this.#platform.updates || this.#busy) return false;
     this.#busy = true;
     this.error = undefined;
     this.phase = 'applying';
     try {
-      const res = await this.#platform.updates.apply(version, ifIdle);
+      const res = await this.#platform.updates.apply(version, ifIdle, allowDowngrade);
       this.appliedMessage = res.message;
       this.packagePath = res.packagePath;
       this.phase = 'applied';

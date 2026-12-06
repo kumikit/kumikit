@@ -36,7 +36,8 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   bundled plugins (busy cores are left running). If no core answers, it starts
   the core binary bundled with it (never one from `PATH`) as
   `kumikit serve --bundled-plugins <dir> --exit-when-idle-ms 2000`, detached so running
-  agent turns keep going when the window closes, and waits for its `ready` line. Once all
+  agent turns keep going when the window closes, and waits for its `ready` line; an `error`
+  line instead is shown as why the core did not start. Once all
   clients disconnect (after the grace window, so page reloads and quick reconnects reuse
   the core) and no agent turns or ready queued messages remain, the desktop-started core
   exits cleanly; standalone `kumikit serve`, `--listen`, and SSH-started cores stay up
@@ -93,15 +94,18 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   [ADR 0044](../decisions/0044-release-channels.md); default: the last channel checked, else the
   build's; never called automatically unless the user opts into automatic updates),
   `app_update_download` (downloads and SHA-256-verifies the platform installer into
-  `<client data>/updates/`), and `app_update_apply({ version, ifIdle? })` (blocks local
+  `<client data>/updates/`), and `app_update_apply({ version, ifIdle?, allowDowngrade? })` (blocks local
   reconnects from restarting the core, stops the local core with `core.shutdown { ifIdle }`,
   closes open local bridge connections, waits until the core releases its transport,
   `core.lock` and Windows executable handle, then replaces/launches the updated app on
   AppImage, macOS `.app` or Windows NSIS — launching the installer detached with
   `/S /UPDATE /R` immediately before the shell exits so it restarts the app once installed
   — or stages the verified `.deb`/`.rpm` package for manual install on system-packaged
-  Linux installs). Overridable via `KUMIKIT_UPDATE_URL` and `KUMIKIT_UPDATE_KEY` for tests
-  and mirrors.
+  Linux installs). With `allowDowngrade`, a nightly installs the older stable release last
+  checked, only when that release reads the data the local core reports; the check result's
+  `downgrade { allowed, reason? }` says so beforehand
+  ([ADR 0046](../decisions/0046-moving-back-from-nightly-to-stable.md)). Overridable via
+  `KUMIKIT_UPDATE_URL` and `KUMIKIT_UPDATE_KEY` for tests and mirrors.
 - **Client plugin store:** `client_plugins_list`, `client_plugins_install(path)` and
   `client_plugins_remove(id)`.
   Installs UI plugin and theme packages into `<client data>/ui-plugins/<id>/<version>/`,
@@ -322,6 +326,9 @@ the core has no agent.
 - the app's version and how it was installed, the signed update check and install, the
   update channel (stable or nightly, [ADR 0044](../decisions/0044-release-channels.md)), and
   the automatic update and SSH sync options ([ADR 0031](../decisions/0031-signed-release-manifest-and-updates.md));
+  a nightly following stable can **Install stable now** when stable is older and reads the
+  data, after a confirmation, or sees why not
+  ([ADR 0046](../decisions/0046-moving-back-from-nightly-to-stable.md));
 - **Resource usage** for each connected core, from `core.stats`: the core's memory, its
   active agents (turns running or awaiting approval), the programs it runs, its database
   size and uptime. It is read when the page is shown and on **Refresh**; nothing polls. A

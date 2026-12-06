@@ -69,3 +69,4 @@ Small, local choices do not need one; a clear commit message is enough.
 | [0043](0043-login-shell-path-and-program-paths.md) | Programs found through the login shell, and per-program paths | Accepted |
 | [0044](0044-release-channels.md) | Stable and nightly release channels | Accepted |
 | [0045](0045-github-issues-and-milestones.md) | Track work in GitHub issues, milestones and a project board | Accepted |
+| [0046](0046-moving-back-from-nightly-to-stable.md) | Moving back from nightly to stable when the data allows | Accepted |

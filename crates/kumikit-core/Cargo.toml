@@ -72,6 +72,7 @@ kumikit-package.workspace = true
 kumikit-test-plugins.workspace = true
 kumikit-test-registry-fixture = { path = "../../test-plugins/registry-fixture" }
 kumikit-registry-tool = { path = "../kumikit-registry-tool" }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 tar = "0.4.46"
 tempfile = "3.27.0"

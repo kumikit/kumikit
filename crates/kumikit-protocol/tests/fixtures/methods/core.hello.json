@@ -23,6 +23,7 @@
         "workspace_events"
       ],
       "core": {
+        "dataSchema": 19,
         "name": "devbox",
         "os": "linux",
         "version": "0.1.0"

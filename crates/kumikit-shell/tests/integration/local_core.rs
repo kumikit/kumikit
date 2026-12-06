@@ -13,7 +13,9 @@ use kumikit_shell::local::{
     wait_until_stopped,
 };
 use kumikit_shell::transport::Stream;
-use kumikit_shell::updater::shutdown_local_core_full;
+use kumikit_shell::updater::{
+    AppUpdater, DetectedInstall, UpdateApplyRequest, local_data_schema, shutdown_local_core_full,
+};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -95,10 +97,10 @@ async fn hello(stream: Stream) -> BufReader<Stream> {
         &mut s,
         1,
         "core.hello",
-        json!({"protocol":"0.18", "client": {"name": "shell-test", "version": "0"}}),
+        json!({"protocol":"0.19", "client": {"name": "shell-test", "version": "0"}}),
     )
     .await;
-    assert_eq!(r["result"]["protocol"], "0.18", "{r}");
+    assert_eq!(r["result"]["protocol"], "0.19", "{r}");
     s
 }
 
@@ -158,6 +160,151 @@ async fn two_windows_starting_at_once_share_one_core() {
         assert_eq!(list["result"]["workspaces"].as_array().unwrap().len(), 1);
         drop(b);
         shutdown(a).await;
+    })
+    .await
+    .unwrap();
+}
+
+/// A core that cannot read its data (written by a newer core) says why, and the shell
+/// passes that on instead of "the core exited before it was ready".
+#[tokio::test(flavor = "multi_thread")]
+async fn a_core_refusing_newer_data_says_why() {
+    tokio::time::timeout(DEADLINE, async {
+        let d = dirs();
+        let data = d.core.data_dir.clone().unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        // Data a newer core migrated to schema 999.
+        let db = rusqlite::Connection::open(data.join("core.sqlite")).unwrap();
+        db.pragma_update(None, "user_version", 999).unwrap();
+        drop(db);
+
+        let err = connect_or_start(&d.core).await.unwrap_err();
+        let LocalError::Start(message) = &err else {
+            panic!("{err}");
+        };
+        assert!(
+            message.contains("newer Kumikit (data schema 999;")
+                && message.contains(&data.display().to_string()),
+            "{message}"
+        );
+    })
+    .await
+    .unwrap();
+}
+
+/// A nightly desktop app moves back to an older stable release only when that release
+/// reads the data schema the running local core reports.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_nightly_moves_back_to_stable_when_the_local_data_allows() {
+    use std::collections::BTreeMap;
+
+    use kumikit_package::signature::SigningKey;
+    use kumikit_registry::fetch::Fetcher;
+    use kumikit_registry::release::{
+        RELEASE_MANIFEST_FORMAT, ReleaseAsset, ReleaseChannel, ReleaseClient, ReleaseManifest,
+        sha256_bytes_hex, sign_manifest,
+    };
+
+    tokio::time::timeout(DEADLINE, async {
+        let d = dirs();
+        let (stream, _) = connect_or_start(&d.core).await.unwrap();
+        drop(hello(stream).await);
+        let data = local_data_schema(&d.core.address).await.unwrap();
+
+        let root = tempfile::tempdir().unwrap();
+        let (key, _) = SigningKey::generate().unwrap();
+        let app = root.path().join("Kumikit.AppImage");
+        std::fs::write(&app, b"nightly").unwrap();
+        let payload = b"stable-appimage";
+        let asset = root.path().join("Kumikit-v0.2.0-x86_64.AppImage");
+        std::fs::write(&asset, payload).unwrap();
+        let url = |p: &std::path::Path| {
+            let s = p.to_string_lossy().replace('\\', "/");
+            if s.starts_with('/') {
+                format!("file://{s}")
+            } else {
+                format!("file:///{s}")
+            }
+        };
+        let updater = |name: &str, readable: u32| {
+            let mut desktop = BTreeMap::new();
+            desktop.insert(
+                "linux-x86_64-appimage".to_owned(),
+                ReleaseAsset {
+                    url: url(&asset),
+                    sha256: sha256_bytes_hex(payload),
+                    size: payload.len() as u64,
+                    format: "appimage".into(),
+                },
+            );
+            let manifest = ReleaseManifest {
+                format: RELEASE_MANIFEST_FORMAT,
+                version: "0.2.0".into(),
+                tag: "v0.2.0".into(),
+                published_at: "2026-12-01T00:00:00Z".into(),
+                notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.2.0".into(),
+                notes: None,
+                channel: Some(ReleaseChannel::Stable),
+                data_schema: Some(readable),
+                core: BTreeMap::new(),
+                desktop,
+            };
+            let dir = root.path().join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let (json, sig) = sign_manifest(&manifest, &key).unwrap();
+            std::fs::write(dir.join("release.json"), &json).unwrap();
+            std::fs::write(dir.join("release.json.sig"), &sig).unwrap();
+            let client = ReleaseClient::with_config(
+                Fetcher::default(),
+                url(&dir.join("release.json")),
+                key.public(),
+            );
+            AppUpdater::with_client(
+                &dir.join("client"),
+                d.core.address.clone(),
+                "0.3.0-nightly.20270105",
+                DetectedInstall::AppImage(app.clone()),
+                client,
+            )
+        };
+        let back = UpdateApplyRequest {
+            version: "0.2.0".into(),
+            if_idle: true,
+            allow_downgrade: true,
+        };
+
+        // The release reads an older schema than the core's data: refused, app untouched.
+        let old = updater("old", data - 1);
+        let check = old.check(Some(ReleaseChannel::Stable)).await.unwrap();
+        assert!(!check.update_available);
+        let offer = check.downgrade.unwrap();
+        assert!(!offer.allowed);
+        assert!(
+            offer
+                .reason
+                .unwrap()
+                .contains("past what Kumikit 0.2.0 can read")
+        );
+        old.download().await.unwrap();
+        let err = old.apply(back.clone()).await.unwrap_err();
+        assert_eq!(err.code, "conflict", "{}", err.message);
+        assert_eq!(std::fs::read(&app).unwrap(), b"nightly");
+
+        // It reads the data: installed over the nightly, after stopping the core.
+        let ok = updater("ok", data);
+        let check = ok.check(Some(ReleaseChannel::Stable)).await.unwrap();
+        let offer = check.downgrade.unwrap();
+        assert!(offer.allowed, "{:?}", offer.reason);
+        ok.download().await.unwrap();
+        let applied = ok.apply(back).await.unwrap();
+        assert!(applied.applied, "{}", applied.message);
+        assert_eq!(std::fs::read(&app).unwrap(), payload);
+        assert!(local_data_schema(&d.core.address).await.is_none());
     })
     .await
     .unwrap();

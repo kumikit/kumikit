@@ -647,6 +647,8 @@ impl Conn {
                         version: self.info.version.clone(),
                         name: self.info.name.clone(),
                         os: self.info.os.clone(),
+                        // Opening the store migrated the data to exactly this schema.
+                        data_schema: Some(kumikit_kernel::store::DATA_SCHEMA),
                     },
                     plugins: crate::plugins::infos(&self.host),
                     capabilities: CAPABILITIES
