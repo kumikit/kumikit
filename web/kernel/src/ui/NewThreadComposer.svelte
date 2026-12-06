@@ -8,7 +8,7 @@
   import type { Kernel } from '../app.svelte';
   import type { CoreConnection } from '../connections/connection.svelte';
   import {
-    filesFromClipboard,
+    pastedFiles,
     formatBytes,
     fromPickedAttachments,
     readAttachments,
@@ -153,11 +153,11 @@
   }
 
   function onPaste(e: ClipboardEvent) {
-    const files = filesFromClipboard(e);
-    if (files.length === 0) return;
+    const files = pastedFiles(e, navigator.clipboard);
+    if (!files) return;
     const plain = e.clipboardData?.getData('text/plain') ?? '';
     if (!plain) e.preventDefault();
-    void addFiles(files, true);
+    void files.then((f) => (f.length > 0 ? addFiles(f, true) : undefined));
   }
 
   async function openAttachmentPicker() {

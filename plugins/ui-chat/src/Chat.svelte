@@ -18,7 +18,7 @@
   import { mount, tick, unmount, untrack } from 'svelte';
   import {
     attachmentImageUrl,
-    filesFromClipboard,
+    pastedFiles,
     formatBytes,
     fromPickedAttachments,
     readAttachments,
@@ -488,11 +488,11 @@
   }
 
   function onPaste(e: ClipboardEvent) {
-    const files = filesFromClipboard(e);
-    if (files.length === 0) return;
+    const files = pastedFiles(e, navigator.clipboard);
+    if (!files) return;
     const plain = e.clipboardData?.getData('text/plain') ?? '';
     if (!plain) e.preventDefault();
-    void addFiles(files, true);
+    void files.then((f) => (f.length > 0 ? addFiles(f, true) : undefined));
   }
 
   async function openAttachmentPicker() {
@@ -856,11 +856,21 @@
     mention = parseMentionAt(text, textarea.selectionStart ?? text.length);
   }
 
+  const plainPendingApprovals = $derived(
+    (view?.pendingApprovals ?? []).filter((ap) => !(ap.questions && ap.questions.length > 0)),
+  );
+
   async function approveAll() {
-    const list = view?.pendingApprovals ?? [];
-    for (const ap of list) {
+    for (const ap of plainPendingApprovals) {
       await run('approval.respond', { address, approval: ap.id, decision: 'allow' });
     }
+  }
+
+  function jumpToApproval(id: string) {
+    const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(id) : id;
+    const el = log?.querySelector<HTMLElement>(`[data-approval-id="${escaped}"]`);
+    el?.scrollIntoView?.({ block: 'nearest' });
+    el?.querySelector<HTMLElement>('input, button')?.focus();
   }
 
   function onPaneKey(e: KeyboardEvent) {
@@ -1147,7 +1157,7 @@
               {/if}
               {#if turn.ended}
                 {@const parts = cachedFinishedParts(turn.items)}
-                {#if parts.activity.length > 0 || parts.thinking}
+                {#if parts.activity.length > 0}
                   <details class="activity">
                     <summary>
                       <svg class="activity-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1162,11 +1172,11 @@
                       {#each parts.activity as a (a.index)}
                         <div class="item" use:item={{ item: a.item, address, run }}></div>
                       {/each}
-                      {#if parts.thinking}
-                        <ThinkingBox text={parts.thinking} />
-                      {/if}
                     </div>
                   </details>
+                {/if}
+                {#if parts.thinking}
+                  <ThinkingBox text={parts.thinking} />
                 {/if}
                 {#each parts.user as u (u.index)}
                   <div class="item" use:item={{ item: u.item, address, run }}></div>
@@ -1328,29 +1338,40 @@
           <span>
             {view!.pendingApprovals.length} pending {view!.pendingApprovals.length === 1 ? 'approval' : 'approvals'}
           </span>
-          {#if view!.pendingApprovals.length > 1}
+          {#if plainPendingApprovals.length > 1}
             <button type="button" class="handoff-btn primary" onclick={() => void approveAll()}>
               Approve all
             </button>
           {/if}
         </div>
         {#each view!.pendingApprovals as ap (ap.id)}
+          {@const isQuestions = (ap.questions?.length ?? 0) > 0}
           <div class="approval-row">
             <span class="approval-summary">{ap.summary}</span>
             <div class="approval-row-actions">
-              <button
-                type="button"
-                class="turn-action primary"
-                onclick={() => void run('approval.respond', { address, approval: ap.id, decision: 'allow' })}
-              >
-                Allow
-              </button>
+              {#if isQuestions}
+                <button
+                  type="button"
+                  class="turn-action primary"
+                  onclick={() => jumpToApproval(ap.id)}
+                >
+                  Answer
+                </button>
+              {:else}
+                <button
+                  type="button"
+                  class="turn-action primary"
+                  onclick={() => void run('approval.respond', { address, approval: ap.id, decision: 'allow' })}
+                >
+                  Allow
+                </button>
+              {/if}
               <button
                 type="button"
                 class="turn-action"
                 onclick={() => void run('approval.respond', { address, approval: ap.id, decision: 'deny' })}
               >
-                Deny
+                {isQuestions ? 'Decline' : 'Deny'}
               </button>
             </div>
           </div>

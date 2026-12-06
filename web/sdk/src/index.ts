@@ -14,6 +14,9 @@ import type {
   PermissionMode,
   ProviderInfo,
   ProviderModel,
+  Question,
+  QuestionAnswer,
+  QuestionOption,
   QueueEntry,
   QueueHold,
   QueueTrigger,
@@ -31,6 +34,9 @@ export type {
   PermissionMode,
   ProviderInfo,
   ProviderModel,
+  Question,
+  QuestionAnswer,
+  QuestionOption,
   QueueEntry,
   QueueHold,
   QueueTrigger,
@@ -81,7 +87,7 @@ export type TranscriptItem =
       result?: unknown;
     }
   | { kind: 'file.changed'; path: string; diff?: string }
-  | { kind: 'approval'; approval: Approval; resolution?: Resolution }
+  | { kind: 'approval'; approval: Approval; resolution?: Resolution; answers?: QuestionAnswer[] }
   | { kind: 'plugin.event'; plugin: string; event: string; data: unknown }
   /** A message the user sent with `thread.steer`, where the agent took it (since 0.1.4). */
   | { kind: 'steer'; text: string }
@@ -170,7 +176,7 @@ export interface RendererProps {
   /** The thread the item belongs to. */
   address: ThreadAddress;
   /** Runs a kernel or plugin command, for example `approval.respond` with
-   * `{ approval, decision }`. */
+   * `{ approval, decision, answers? }`. */
   run(command: string, args?: unknown): Promise<unknown>;
 }
 

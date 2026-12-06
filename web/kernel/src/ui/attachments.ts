@@ -79,6 +79,45 @@ export function filesFromClipboard(event: ClipboardEvent): File[] {
   return out;
 }
 
+/** The part of the async Clipboard API that {@link pastedFiles} reads. */
+export type ClipboardReader = Pick<Clipboard, 'read'>;
+
+/**
+ * The files a paste brings, or `undefined` when there is nothing to attach (plain text is
+ * left to the browser). Most webviews put a pasted image in the event's `clipboardData`.
+ * WebKitGTK (the Linux desktop app) leaves `clipboardData` empty for an image, with no
+ * types at all, but lets the async Clipboard API read it during the paste; so an empty paste
+ * falls back to the images `clipboard.read()` returns.
+ */
+export function pastedFiles(event: ClipboardEvent, clipboard: ClipboardReader | undefined): Promise<File[]> | undefined {
+  const files = filesFromClipboard(event);
+  if (files.length > 0) return Promise.resolve(files);
+  const types = event.clipboardData?.types ?? [];
+  if (types.length > 0 || !clipboard) return undefined;
+  return imagesFromClipboard(clipboard);
+}
+
+async function imagesFromClipboard(clipboard: ClipboardReader): Promise<File[]> {
+  let items: ClipboardItems;
+  try {
+    items = await clipboard.read();
+  } catch {
+    return [];
+  }
+  const out: File[] = [];
+  for (const item of items) {
+    const type = item.types.find((t) => t.startsWith('image/'));
+    if (!type) continue;
+    try {
+      const blob = await item.getType(type);
+      out.push(new File([blob], '', { type }));
+    } catch {
+      // The item went away or could not be read; skip it.
+    }
+  }
+  return out;
+}
+
 /** Reads `files` into pending attachments while enforcing the per-message count and size limits. */
 export async function readAttachments(
   files: readonly File[],

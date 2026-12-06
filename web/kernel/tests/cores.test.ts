@@ -118,6 +118,15 @@ describe('several cores', () => {
     await kernel.commands.run('approval.respond', { approval: 'a1', decision: 'allow' });
     expect(devbox.requests.at(-1)).toMatchObject({ method: 'thread.respondApproval', params: { approval: 'a1' } });
     expect(local.requests.some((r) => r.method === 'thread.respondApproval')).toBe(false);
+    await kernel.commands.run('approval.respond', {
+      approval: 'a2',
+      decision: 'allow',
+      answers: [{ question: 'auth', values: ['OAuth'] }],
+    });
+    expect(devbox.requests.at(-1)).toMatchObject({
+      method: 'thread.respondApproval',
+      params: { approval: 'a2', decision: 'allow', answers: [{ question: 'auth', values: ['OAuth'] }] },
+    });
     devbox.handle('thread.send', () => ({ turn: 'u2', queued: false }));
     await kernel.commands.run('thread.send', { address: { connection: 'devbox', workspace: 'w1', thread: 't1' }, text: 'hi' });
     expect(devbox.requests.at(-1)).toMatchObject({ method: 'thread.send', params: { thread: 't1' } });

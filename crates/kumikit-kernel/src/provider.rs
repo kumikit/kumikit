@@ -19,8 +19,8 @@ use kumikit_protocol::event::{
 };
 pub use kumikit_protocol::methods::{ModelOption, ModelOptionValue};
 use kumikit_protocol::model::{
-    Approval, ApprovalId, ApprovalStatus, Decision, ModelUsage, SlashCommand, ThreadId, Timestamp,
-    TurnId, UsageLimits, UserInput,
+    Approval, ApprovalId, ApprovalStatus, Decision, ModelUsage, Question, QuestionAnswer,
+    SlashCommand, ThreadId, Timestamp, TurnId, UsageLimits, UserInput,
 };
 use serde_json::Value;
 use tokio::sync::Notify;
@@ -153,6 +153,19 @@ pub trait Provider: Send + Sync + fmt::Debug {
         approval: ApprovalId,
         decision: Decision,
     ) -> BoxFuture<'_, ProviderResult<()>>;
+    /// Delivers the answers to an approval the provider asked with
+    /// [`EventSink::request_questions`] (ADR 0047), already checked against its questions.
+    /// Like [`Provider::respond_approval`], this can arrive early. Defaults to delivering
+    /// a plain `allow`, for providers that never ask questions.
+    fn respond_answers(
+        &self,
+        session: String,
+        approval: ApprovalId,
+        answers: Vec<QuestionAnswer>,
+    ) -> BoxFuture<'_, ProviderResult<()>> {
+        let _ = answers;
+        self.respond_approval(session, approval, Decision::Allow)
+    }
     /// Asks the provider to stop the running turn. The kernel also drops the `send`
     /// future afterwards, so a provider that ignores this cannot keep a turn open.
     fn cancel(&self, session: String) -> BoxFuture<'_, ()>;
@@ -505,15 +518,48 @@ impl EventSink {
         summary: impl Into<String>,
         detail: Option<Value>,
     ) -> KernelResult<ApprovalId> {
+        self.request(kind.into(), summary.into(), detail, Vec::new())
+            .await
+    }
+
+    /// Asks the person questions, as an approval with a form (ADR 0047). The questions
+    /// must pass [`crate::questions::check_questions`] (`invalid_params` otherwise) and
+    /// there must be at least one. Answers arrive through [`Provider::respond_answers`]; a
+    /// decline arrives through [`Provider::respond_approval`] as `deny`.
+    pub async fn request_questions(
+        &self,
+        kind: impl Into<String>,
+        summary: impl Into<String>,
+        detail: Option<Value>,
+        questions: Vec<Question>,
+    ) -> KernelResult<ApprovalId> {
+        if questions.is_empty() {
+            return Err(KernelError::InvalidParams(
+                "ask at least one question".into(),
+            ));
+        }
+        crate::questions::check_questions(&questions)?;
+        self.request(kind.into(), summary.into(), detail, questions)
+            .await
+    }
+
+    async fn request(
+        &self,
+        kind: String,
+        summary: String,
+        detail: Option<Value>,
+        questions: Vec<Question>,
+    ) -> KernelResult<ApprovalId> {
         self.check_open()?;
         let id = ApprovalId(self.kernel.new_id());
         let approval = Approval {
             id: id.clone(),
             thread: self.thread.clone(),
             turn: self.turn.clone(),
-            kind: kind.into(),
-            summary: summary.into(),
+            kind,
+            summary,
             detail,
+            questions,
             status: ApprovalStatus::Pending,
         };
         self.kernel

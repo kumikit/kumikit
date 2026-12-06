@@ -968,9 +968,14 @@ impl Conn {
             m::ThreadRespondApproval::NAME => {
                 let p = parse::<m::ThreadRespondApproval>(params)?;
                 // Local connections have no device id.
-                k.respond_approval(&p.approval, p.decision, self.device.clone())
-                    .await
-                    .map_err(kernel_err)?;
+                k.respond_approval_with_answers(
+                    &p.approval,
+                    p.decision,
+                    p.answers,
+                    self.device.clone(),
+                )
+                .await
+                .map_err(kernel_err)?;
                 reply::<m::ThreadRespondApproval>(Empty {})
             }
             m::ThreadArchive::NAME => {

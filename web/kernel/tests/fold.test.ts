@@ -80,6 +80,43 @@ describe('the transcript', () => {
     expect(done.turns[0]!.outcome).toBe('done');
   });
 
+  it('keeps question answers on resolved approvals', () => {
+    const q = {
+      id: 'auth',
+      header: 'Auth',
+      question: 'Which auth?',
+      options: [{ label: 'OAuth' }],
+      multiSelect: false,
+      allowOther: true,
+    };
+    const answers = [{ question: 'auth', values: ['OAuth'] }];
+    const view = foldEvents(
+      emptyView(address),
+      stamp([
+        { kind: 'turn.started', data: { turn: 'u1', input: { text: 'go' } } },
+        {
+          kind: 'approval.requested',
+          data: {
+            approval: {
+              id: 'aq1',
+              thread: fixture.thread,
+              turn: 'u1',
+              kind: 'question',
+              summary: 'Which auth?',
+              questions: [q],
+              status: 'pending',
+            },
+          },
+        },
+        { kind: 'approval.resolved', data: { approval: 'aq1', decision: 'allow', answers } },
+        { kind: 'turn.ended', data: { turn: 'u1', outcome: 'done' } },
+      ]),
+    );
+    expect(view.pendingApprovals).toEqual([]);
+    const item = view.turns[0]!.items.find((i) => i.kind === 'approval');
+    expect(item).toMatchObject({ kind: 'approval', resolution: 'allow', answers });
+  });
+
   it('collects tool output, results, files, usage and plugin events', () => {
     const t = 'u1';
     const events = stamp([

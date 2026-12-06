@@ -26,6 +26,7 @@ mod plugins;
 mod programs;
 mod proxy;
 mod pty;
+mod questions;
 mod queue;
 mod registry;
 mod remote;

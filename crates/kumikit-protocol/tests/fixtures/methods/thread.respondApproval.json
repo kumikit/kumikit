@@ -32,5 +32,27 @@
         "code": "conflict"
       }
     }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 14,
+    "method": "thread.respondApproval",
+    "params": {
+      "approval": "01JCAP00000000000000000002",
+      "decision": "allow",
+      "answers": [
+        {
+          "question": "auth",
+          "values": [
+            "OAuth"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 14,
+    "result": {}
   }
 ]

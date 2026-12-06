@@ -97,10 +97,10 @@ async fn hello(stream: Stream) -> BufReader<Stream> {
         &mut s,
         1,
         "core.hello",
-        json!({"protocol":"0.19", "client": {"name": "shell-test", "version": "0"}}),
+        json!({"protocol":"0.20", "client": {"name": "shell-test", "version": "0"}}),
     )
     .await;
-    assert_eq!(r["result"]["protocol"], "0.19", "{r}");
+    assert_eq!(r["result"]["protocol"], "0.20", "{r}");
     s
 }
 

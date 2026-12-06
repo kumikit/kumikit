@@ -3,7 +3,7 @@
  * commands, slots, theme and settings, and the kernel's own commands. Components read it;
  * nothing here names a plugin.
  */
-import type { Attachment, PermissionMode, Thread } from '@kumikit/protocol';
+import type { Attachment, PermissionMode, QuestionAnswer, Thread } from '@kumikit/protocol';
 import { PLACEMENTS } from '@kumikit/ui-sdk';
 import { untrack } from 'svelte';
 import type {
@@ -1649,9 +1649,16 @@ export class Kernel {
     });
     c.register({ id: 'approval.respond', title: 'Answer an approval', when: 'never' }, async (args) => {
       // The approval is on the active tab's core, unless the caller names the thread.
-      const a = args as { approval: string; decision: 'allow' | 'allow_always' | 'deny'; address?: ThreadAddress };
+      const a = args as {
+        approval: string;
+        decision: 'allow' | 'allow_always' | 'deny';
+        answers?: QuestionAnswer[];
+        address?: ThreadAddress;
+      };
       const connection = a.address?.connection ?? this.connection.id;
-      await this.attempt('Cannot answer the approval', () => this.threads.respond(connection, a.approval, a.decision));
+      await this.attempt('Cannot answer the approval', () =>
+        this.threads.respond(connection, a.approval, a.decision, a.answers),
+      );
     });
     c.register({ id: 'thread.send', title: 'Send a message', when: 'never' }, async (args) => {
       const a = args as { address: ThreadAddress; text: string; attachments?: Attachment[] };

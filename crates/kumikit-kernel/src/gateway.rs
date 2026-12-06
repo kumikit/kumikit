@@ -229,6 +229,7 @@ impl Kernel {
             kind: kind.to_owned(),
             summary,
             detail: Some(detail),
+            questions: Vec::new(),
             status: ApprovalStatus::Pending,
         };
         if let Err(e) = self
