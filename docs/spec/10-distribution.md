@@ -75,6 +75,13 @@ other arguments (such as `--help`, `serve`, `plugin`, or `update`) forwards dire
 bundled `kumikit` CLI without loading GTK or WebKit libraries, and `update` replaces the
 AppImage file itself.
 
+Every package carries the release's version, so package managers order them like
+[Kumikit versions](#application-updates): the release workflow gives the Tauri build the
+tag's version (`scripts/package-version.mjs`). A pre-release follows `~` in Linux packages,
+which `dpkg` and `rpm` sort before the release: `0.2.0~nightly.20261205` is older than
+`0.2.0` (a `-` would start a Debian revision and sort after it). The Windows installer's
+numeric version fields hold `X.Y.Z` only.
+
 ## Package format
 
 `<id>-<version>.kkp`: a tar.zst archive with `plugin.toml`, the component or UI bundle,
