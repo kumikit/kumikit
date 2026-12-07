@@ -4,7 +4,7 @@
  * socket by the HttpOnly cookie it set at pairing; this code never sees the token.
  */
 import type { ClientPluginEntry, Platform } from './index';
-import { ConnectError, pickWithInput, safeModeFromUrl } from './index';
+import { ConnectError, hashQuery, pickWithInput, safeModeFromUrl } from './index';
 
 /** The connection id of the core serving the page. */
 export const CORE = 'core';
@@ -67,7 +67,7 @@ export function browserPlatform(): Platform {
     // Neither picker can show the core's files; the UI asks for typed paths instead.
     pickFile: async () => null,
     pickFolder: async () => null,
-    pluginUrl: (id, path) => `/ui-plugins/${encodeURIComponent(id)}/${path.replace(/^\/+/, '')}`,
+    pluginUrl: (id, path, hash) => `/ui-plugins/${encodeURIComponent(id)}/${path.replace(/^\/+/, '')}${hashQuery(hash)}`,
     openExternal: async (url) => {
       // A new tab with no way back to this page (`noopener`, so nothing is returned).
       window.open(url, '_blank', 'noopener,noreferrer');

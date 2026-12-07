@@ -494,6 +494,7 @@ impl PluginHost {
         self.unload(id, "removed").await;
         lock(&self.inner.runs).remove(id);
         self.inner.manager.uninstall(id, delete_data).await?;
+        self.kernel().plugin_logs().clear(id);
         if was_enabled {
             self.inner.changed.send_modify(|v| *v += 1);
         }
@@ -1157,6 +1158,11 @@ impl PluginHost {
     /// Records a failure: every instance of the plugin is discarded (their sessions
     /// resume on the next turn) and the plugin goes into backoff.
     async fn failed(&self, plugin: &str, message: &str) {
+        self.kernel().plugin_log(
+            plugin,
+            kumikit_kernel::plugin_logs::LogLevel::Error,
+            &format!("plugin failed: {message}"),
+        );
         let now = self.now();
         let cfg = &self.inner.config;
         let (instances, threads) = {

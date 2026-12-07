@@ -304,15 +304,34 @@ installed → enabled → active ⇄ idle → unloaded
 - Disabling or uninstalling a plugin cancels its running turns, unloads its instances and
   removes its contributions.
 
+### Logs
+
+The core keeps each plugin's recent log lines in memory, for `plugin.logs`
+([02](02-protocol.md#additions-in-021)) and `kumikit plugin logs <id>`
+([10](10-distribution.md#local-packages); [ADR 0049](../decisions/0049-plugin-authoring-workflow.md)):
+
+- What goes in: the plugin's `log` calls (every level), its permission denials (as
+  `warn`, with the operation) and its failures (traps, limits, as `error`). The core's own
+  log gets the same lines, as before.
+- A plugin's buffer is created by its first line, so a plugin that never logs costs
+  nothing. It keeps at most 200 lines and 64 KiB of text, dropping the oldest first; a
+  longer line is cut to 64 KiB.
+- Secret values are replaced by `[secret]` when a line is stored and again when it is
+  read, as in the core's log ([03](03-kernel.md#secrets)).
+- The buffers live only as long as the core process; nothing is written to disk.
+  Removing a plugin drops its buffer.
+
 ## Permissions
 
 - Declared in the manifest, shown at install in plain words ("can start the `claude`
   program, which runs with your full user access"), granted or refused as a whole.
 - An update that widens permissions stays on the old version until the user grants the
   new set ([10](10-distribution.md#updates)). Installing an id that is already installed
-  fails with `conflict`; updates go through `plugin.update`.
+  fails with `conflict`; updates go through `plugin.update`. A plugin installed from a
+  file can be replaced in place with `plugin.install { replace: true }`; one whose new
+  build asks for more is left disabled without a grant until the user grants the new set.
 - Every host import checks the grant; a denied call returns `permission-denied` and is
-  logged with the plugin id and the operation. A turn that fails because the plugin
+  logged with the plugin id and the operation, also in the plugin's own [logs](#logs). A turn that fails because the plugin
   returns such an error ends with an error that starts `permission_denied: `. There is no API to ask for more
   permissions at runtime.
 - `spawn` is the widest permission: a spawned CLI is outside the WASM sandbox. The UI says

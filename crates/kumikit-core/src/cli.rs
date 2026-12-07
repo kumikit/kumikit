@@ -1,4 +1,4 @@
-//! `kumikit plugin add/list/remove/pack` (`docs/spec/10-distribution.md#local-packages-before-signing`).
+//! `kumikit plugin add/list/remove/pack/check/logs` (`docs/spec/10-distribution.md#local-packages`).
 //!
 //! The commands talk `plugin.*` to the running core. When none runs, they take the data
 //! directory's lock and open the plugin host in-process, then do the same calls; both
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 use kumikit_plugin_host::lifecycle::PluginHost;
-use kumikit_plugin_host::manifest::Manifest;
+use kumikit_plugin_host::manifest::{MANIFEST_FILE, Manifest};
 use kumikit_plugin_host::package;
 use kumikit_protocol::methods::{
     FilesAccess, InstalledPlugin, Method, Permissions, PluginEnable, PluginInstall, PluginList,
@@ -204,17 +204,18 @@ impl Backend {
         }
     }
 
-    async fn install(&mut self, path: &str) -> Result<InstalledPlugin, RpcError> {
+    async fn install(&mut self, path: &str, replace: bool) -> Result<InstalledPlugin, RpcError> {
         match self {
             Backend::Remote(rpc) => Ok(rpc
                 .call::<PluginInstall>(&kumikit_protocol::methods::PluginInstallParams {
                     path: Some(path.to_owned()),
                     package: None,
                     registry: None,
+                    replace: replace.then_some(true),
                 })
                 .await?
                 .plugin),
-            Backend::Local { host, .. } => crate::plugins::install(host, path).await,
+            Backend::Local { host, .. } => crate::plugins::install(host, path, replace).await,
         }
     }
 
@@ -375,22 +376,59 @@ fn peek_manifest(file: &Path) -> Result<Manifest> {
     crate::plugins::peek_manifest(file).map_err(|e| anyhow!(e))
 }
 
-/// `kumikit plugin add <file> [--yes]`.
-pub async fn add(target: &Target, file: &Path, yes: bool, out: &mut dyn Out) -> Result<()> {
-    let file =
-        std::fs::canonicalize(file).with_context(|| format!("cannot read {}", file.display()))?;
-    let manifest = peek_manifest(&file)?;
-    // The core verifies the package itself; this is only to say who signed it.
-    let signer = package::verify_package(&file)
-        .map_err(|e| anyhow!("{e}"))?
-        .key();
+/// Whether a package file or plugin folder holds a UI plugin (`kind = ["ui"]`), which
+/// goes to this computer's client plugin store rather than to a core.
+fn is_ui_target(path: &Path) -> Result<bool> {
+    if path.is_dir() {
+        return Ok(is_client_package(path));
+    }
+    let dir = tempfile::tempdir()?;
+    package::unpack(path, dir.path()).map_err(|e| anyhow!("{e}"))?;
+    Ok(is_client_package(dir.path()))
+}
+
+/// `kumikit plugin add <file|dir> [--replace] [--yes]`: a core plugin goes to the core; a
+/// UI plugin to this computer's client plugin store (ADR 0049).
+pub async fn add(
+    target: &Target,
+    path: &Path,
+    replace: bool,
+    yes: bool,
+    out: &mut dyn Out,
+) -> Result<()> {
+    let path =
+        std::fs::canonicalize(path).with_context(|| format!("cannot read {}", path.display()))?;
+    if is_ui_target(&path)? {
+        return add_ui(&ui_store(&crate::paths::process_env)?, &path, replace, out).await;
+    }
+    let manifest = if path.is_dir() {
+        Manifest::load(&path).map_err(|e| anyhow!("{e}"))?
+    } else {
+        peek_manifest(&path)?
+    };
+    // The core verifies the package itself; this is only to say who signed it. A folder
+    // is packed unsigned.
+    let signer = if path.is_dir() {
+        None
+    } else {
+        package::verify_package(&path)
+            .map_err(|e| anyhow!("{e}"))?
+            .key()
+    };
     let mut backend = Backend::open(target).await?;
-    let path = file
+    let path_str = path
         .to_str()
         .ok_or_else(|| anyhow!("the path is not UTF-8"))?;
-    let plugin = match backend.install(path).await {
+    let plugin = match backend.install(path_str, replace).await {
+        Ok(p) if replace && p.state == PluginState::Enabled => {
+            out.line(&format!(
+                "Replaced {} with {} {}; its permissions are no wider, so it stays enabled.",
+                p.id, p.id, p.version
+            ));
+            return Ok(());
+        }
         Ok(p) => p,
-        Err(e) if e.data.code == ErrorCode::Conflict => {
+        Err(e) if e.data.code == ErrorCode::Conflict && !replace => {
             // Installed earlier; finish granting it if that never happened.
             let existing = backend
                 .list()
@@ -398,18 +436,30 @@ pub async fn add(target: &Target, file: &Path, yes: bool, out: &mut dyn Out) -> 
                 .into_iter()
                 .find(|p| p.id == manifest.id)
                 .ok_or_else(|| rpc_err(e))?;
+            let local = existing.source == Some(kumikit_protocol::methods::PluginSource::File);
             if existing.state == PluginState::Enabled {
                 out.line(&format!(
-                    "{} {} is already installed and enabled.",
-                    existing.id, existing.version
+                    "{} {} is already installed and enabled.{}",
+                    existing.id,
+                    existing.version,
+                    if local {
+                        " Add --replace to install this build over it."
+                    } else {
+                        ""
+                    }
                 ));
                 return Ok(());
             }
             if existing.version != manifest.version {
                 bail!(
-                    "{} {} is installed; remove it first to install {}",
+                    "{} {} is installed; {} to install {}",
                     existing.id,
                     existing.version,
+                    if local {
+                        "add --replace"
+                    } else {
+                        "remove it first"
+                    },
                     manifest.version
                 );
             }
@@ -427,6 +477,9 @@ pub async fn add(target: &Target, file: &Path, yes: bool, out: &mut dyn Out) -> 
     }
     let publisher = plugin.id.split('.').next().unwrap_or_default();
     out.line(&format!("Publisher: {publisher}"));
+    if publisher == LOCAL_PUBLISHER {
+        out.line("A local-only plugin: no registry accepts `local.` ids.");
+    }
     if let Some(r) = &plugin.repository {
         out.line(&format!("Repository: {r}"));
     }
@@ -437,6 +490,9 @@ pub async fn add(target: &Target, file: &Path, yes: bool, out: &mut dyn Out) -> 
         )),
         None => out.line("This package is not signed; Kumikit cannot check who made it."),
     }
+    if replace && plugin.granted.is_none() && plugin.state != PluginState::Installed {
+        out.line("This build asks for more permissions than the one it replaced.");
+    }
     out.line("It asks for these permissions. It:");
     for line in describe(&plugin.requested) {
         out.line(&format!("  - {line}"));
@@ -445,7 +501,7 @@ pub async fn add(target: &Target, file: &Path, yes: bool, out: &mut dyn Out) -> 
         out.line(&format!(
             "{} is installed but not enabled. Run `kumikit plugin add {} --yes` to grant and enable it.",
             plugin.id,
-            file.display()
+            path.display()
         ));
         return Ok(());
     }
@@ -453,6 +509,118 @@ pub async fn add(target: &Target, file: &Path, yes: bool, out: &mut dyn Out) -> 
     out.line(&format!("Enabled {}.", enabled.id));
     for p in &enabled.contributes.providers {
         out.line(&format!("Provider: {p}"));
+    }
+    Ok(())
+}
+
+/// The publisher of local-only plugins, which no registry accepts.
+const LOCAL_PUBLISHER: &str = "local";
+
+/// This computer's client plugin store: `<client data>/ui-plugins/`, with the UI plugins
+/// bundled with the desktop app (which cannot be replaced) when they can be found.
+pub fn ui_store(env: crate::paths::Env<'_>) -> Result<kumikit_registry::client_store::Store> {
+    let client = kumikit_protocol::local::client_data_dir(crate::paths::Platform::current(), env)
+        .ok_or_else(|| {
+        anyhow!("cannot find the client data directory; set KUMIKIT_CLIENT_DATA_DIR")
+    })?;
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf));
+    Ok(kumikit_registry::client_store::Store {
+        bundled: bundled_ui_plugins(env, exe_dir.as_deref()),
+        installed: client.join("ui-plugins"),
+    })
+}
+
+/// The desktop app's bundled UI plugins: `KUMIKIT_BUNDLED_UI_PLUGINS`, else a
+/// `ui-plugins/` directory where the app's resources sit relative to the `kumikit` binary
+/// next to it (Windows and archives, macOS, Linux packages).
+fn bundled_ui_plugins(env: crate::paths::Env<'_>, exe_dir: Option<&Path>) -> Option<PathBuf> {
+    if let Some(dir) = env("KUMIKIT_BUNDLED_UI_PLUGINS") {
+        return Some(PathBuf::from(dir));
+    }
+    let exe_dir = exe_dir?;
+    [
+        exe_dir.join("ui-plugins"),
+        exe_dir.join("../Resources/ui-plugins"),
+        exe_dir.join("../lib/kumikit/ui-plugins"),
+        exe_dir.join("../lib/Kumikit/ui-plugins"),
+        exe_dir.join("../share/kumikit/ui-plugins"),
+    ]
+    .into_iter()
+    .find(|d| d.is_dir())
+}
+
+/// Installs (or with `replace`, reinstalls) a UI plugin into the client plugin store.
+/// Trust for inline code is the app's to ask for; nothing here grants it.
+async fn add_ui(
+    store: &kumikit_registry::client_store::Store,
+    path: &Path,
+    replace: bool,
+    out: &mut dyn Out,
+) -> Result<()> {
+    let store = store.clone();
+    let p = path.to_owned();
+    let entry = tokio::task::spawn_blocking(move || store.install_local(&p, replace))
+        .await?
+        .map_err(|e| match e {
+            kumikit_registry::client_store::StoreError::Conflict(m) if !replace => {
+                anyhow!("{m}; add --replace to install this build over a local one")
+            }
+            other => anyhow!("{other}"),
+        })?;
+    let name = entry.manifest["name"].as_str().unwrap_or(&entry.id);
+    out.line(&format!(
+        "Installed the UI plugin {name} {} ({}) on this computer.",
+        entry.version, entry.id
+    ));
+    if entry.id.split('.').next() == Some(LOCAL_PUBLISHER) {
+        out.line("A local-only plugin: no registry accepts `local.` ids.");
+    }
+    let inline = entry.manifest["ui"]["isolation"]
+        .as_str()
+        .unwrap_or("inline")
+        == "inline";
+    if inline {
+        out.line("Its code runs inside the app, so the app asks you to trust it before it runs.");
+    }
+    out.line("In the desktop app, choose Reload on it in Plugins, or run `Reload local UI plugins` from the command palette.");
+    Ok(())
+}
+
+/// `kumikit plugin logs <id> [-n <lines>]`: the plugin's recent log lines, kept in memory
+/// by the running core.
+pub async fn logs(target: &Target, id: &str, limit: Option<u32>, out: &mut dyn Out) -> Result<()> {
+    let mut rpc = Rpc::connect(&target.address).await.map_err(|_| {
+        anyhow!(
+            "no core is running at {}; plugin logs are kept by the running core only",
+            target.address
+        )
+    })?;
+    let r = rpc
+        .call::<kumikit_protocol::methods::PluginLogs>(
+            &kumikit_protocol::methods::PluginLogsParams {
+                plugin: id.to_owned(),
+                limit,
+            },
+        )
+        .await
+        .map_err(rpc_err)?;
+    if r.lines.is_empty() {
+        out.line(&format!(
+            "{id} has written no log lines since the core started."
+        ));
+        return Ok(());
+    }
+    if r.truncated {
+        out.line("(older lines are not shown)");
+    }
+    for l in r.lines {
+        let level = serde_json::to_value(l.level)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_uppercase))
+            .unwrap_or_default();
+        out.line(&format!("{} {level:5} {}", l.time, l.message));
     }
     Ok(())
 }
@@ -536,6 +704,69 @@ pub fn pack(
             k.public()
         )),
         None => out.line(&format!("Wrote {}", file.display())),
+    }
+    Ok(())
+}
+
+/// `kumikit plugin check <dir>`: every problem `pack` and install would find in a plugin
+/// folder, at once: the manifest (core or UI), its JSON Schemas, worlds, the files it
+/// names (component, icons, entry, settings schema) and the package layout. Fails if
+/// there is any.
+pub fn check(dir: &Path, out: &mut dyn Out) -> Result<()> {
+    if !dir.join(MANIFEST_FILE).is_file() {
+        bail!("{} has no {MANIFEST_FILE}", dir.display());
+    }
+    let mut problems: Vec<String> = Vec::new();
+    let mut what = None;
+    if is_client_package(dir) {
+        match kumikit_assets::ui_manifest::check(dir) {
+            Ok((id, version, manifest)) => {
+                if let Some(file) = manifest["contributes"]["settings"].as_str() {
+                    match std::fs::read_to_string(dir.join(file)) {
+                        Ok(text) => problems.extend(
+                            kumikit_plugin_host::settings::schema_file_problems(&text, &[]),
+                        ),
+                        Err(e) => problems.push(format!("cannot read {file}: {e}")),
+                    }
+                }
+                let isolation = manifest["ui"]["isolation"].as_str().unwrap_or("inline");
+                what = Some((id, version, format!("UI plugin ({isolation})")));
+            }
+            Err(e) => problems.extend(e.split("; ").map(str::to_owned)),
+        }
+    } else {
+        match Manifest::load(dir) {
+            Ok(m) => {
+                let kind = match m.world() {
+                    Some(w) => format!("core plugin, world {w}"),
+                    None => "core plugin, no component".to_owned(),
+                };
+                what = Some((m.id, m.version, kind));
+            }
+            Err(e) => problems.extend(e.problems),
+        }
+    }
+    // The package layout: what `pack` would refuse (links, unsafe paths, sizes).
+    let scratch = tempfile::tempdir()?;
+    if let Err(e) = package::pack(dir, &scratch.path().join("check.kkp")) {
+        problems.push(format!("cannot be packed: {e}"));
+    }
+    if !problems.is_empty() {
+        for p in &problems {
+            out.line(&format!("problem: {p}"));
+        }
+        bail!(
+            "{} has {} problem{}",
+            dir.display(),
+            problems.len(),
+            if problems.len() == 1 { "" } else { "s" }
+        );
+    }
+    if let Some((id, version, kind)) = what {
+        out.line(&format!("{id} {version}: {kind}; no problems found."));
+        if id.split('.').next() == Some(LOCAL_PUBLISHER) {
+            out.line("`local.` ids are for this computer only: registries do not accept them.");
+        }
     }
     Ok(())
 }

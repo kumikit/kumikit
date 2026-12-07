@@ -43,6 +43,21 @@ export function iconPath(v: unknown): string | undefined {
   return v.split('/').some((part) => part === '..' || part === '.' || part === '') ? undefined : v;
 }
 
+/** Whether `next` needs more than `prev` (10-distribution, Updates): a new network host,
+ * web pages or core ports where there were none, or inline code where there was a
+ * sandboxed panel. The shell's store decides the same for registry updates. */
+export function uiWidens(prev: ClientManifest, next: ClientManifest): boolean {
+  const hosts = (m: ClientManifest) => (Array.isArray(m.ui?.network) ? m.ui.network : []);
+  const inline = (m: ClientManifest) => m.ui !== undefined && (m.ui.isolation ?? 'inline') === 'inline';
+  const old = hosts(prev);
+  return (
+    hosts(next).some((h) => !old.includes(h)) ||
+    (next.ui?.webview === true && prev.ui?.webview !== true) ||
+    (next.ui?.ports === true && prev.ui?.ports !== true) ||
+    (inline(next) && !inline(prev))
+  );
+}
+
 /** What the UI kernel reads from a UI plugin manifest. */
 export interface ClientManifest {
   id: string;
@@ -170,7 +185,8 @@ export class ClientPlugins {
         this.#update(id, { error: undefined });
         return;
       }
-      const module = (await import(/* @vite-ignore */ k.platform.pluginUrl(id, entry))) as { default?: Plugin };
+      // The package hash in the URL makes a reinstalled local plugin a new module.
+      const module = (await import(/* @vite-ignore */ k.platform.pluginUrl(id, entry, p.entry.sha256))) as { default?: Plugin };
       const plugin = module.default;
       if (!plugin || typeof plugin.activate !== 'function') throw new Error('its module exports no plugin');
       const ctx = createContext(k, id, dispose);
@@ -192,7 +208,8 @@ export class ClientPlugins {
   #activatePanels(p: ClientPlugin, entry: string, dispose: (() => void)[]): void {
     const k = this.kernel;
     const id = p.entry.id;
-    const plugin = { id, entry, requires: (this.requiresOf(id) ?? []).map((r) => r.split('@')[0]!) };
+    const plugin: PanelPlugin = { id, entry, requires: (this.requiresOf(id) ?? []).map((r) => r.split('@')[0]!) };
+    if (p.entry.sha256) plugin.hash = p.entry.sha256;
     this.#panels.set(id, plugin);
     dispose.push(() => this.#panels.delete(id));
     for (const c of p.manifest.contributes?.slots ?? []) {
@@ -353,6 +370,49 @@ export class ClientPlugins {
     if (p.enabled && !k.platform.safeMode) await this.#activate(p);
     k.notify(`Installed ${p.manifest.name}`, 'success');
     return p;
+  }
+
+  /** Loads a local plugin's files again after it was reinstalled (`kumikit plugin add
+   * --replace`): its contributions are disposed and registered anew, so open panels
+   * remount and an inline module is imported again (ADR 0049). Inline code that now asks
+   * for more (see {@link uiWidens}) is no longer trusted. Only plugins installed from a
+   * file or folder reload. */
+  async reload(id: string): Promise<boolean> {
+    const k = this.kernel;
+    const entries = await k.attempt('Cannot list UI plugins', () => k.platform.clientPlugins.list());
+    if (!entries) return false;
+    const entry = entries.find((e) => e.id === id);
+    if (!entry?.local) {
+      k.notify(`${id} was not installed from a local file or folder, so it cannot be reloaded`, 'warning');
+      return false;
+    }
+    await this.#reloadEntry(entry);
+    k.notify(`Reloaded ${(entry.manifest as Partial<ClientManifest>).name ?? id}`, 'success');
+    return true;
+  }
+
+  /** Reloads every local UI plugin, and picks up local ones installed since the app
+   * started. Returns how many were reloaded or added. */
+  async reloadLocal(): Promise<number> {
+    const k = this.kernel;
+    const entries = await k.attempt('Cannot list UI plugins', () => k.platform.clientPlugins.list());
+    if (!entries) return 0;
+    const local = entries.filter((e) => e.local && (e.manifest as Partial<ClientManifest>).kind?.[0] === 'ui');
+    for (const entry of local) await this.#reloadEntry(entry);
+    k.notify(local.length ? `Reloaded ${local.length} local UI plugin${local.length === 1 ? '' : 's'}` : 'No local UI plugins are installed', local.length ? 'success' : 'info');
+    return local.length;
+  }
+
+  async #reloadEntry(entry: ClientPluginEntry): Promise<void> {
+    const k = this.kernel;
+    const was = this.plugins.find((x) => x.entry.id === entry.id);
+    if (was) await this.#deactivate(entry.id);
+    if (was && uiWidens(was.manifest, entry.manifest as ClientManifest)) {
+      k.settings.update({ trustedPlugins: k.settings.value.trustedPlugins.filter((x) => x !== entry.id) });
+    }
+    const p = this.#describe(entry);
+    this.plugins = was ? this.plugins.map((x) => (x.entry.id === entry.id ? p : x)) : [...this.plugins, p];
+    if (p.enabled && !k.platform.safeMode) await this.#activate(p);
   }
 
   async remove(id: string): Promise<void> {

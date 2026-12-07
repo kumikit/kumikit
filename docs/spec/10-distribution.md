@@ -192,7 +192,10 @@ yanked = false
 
 ```sh
 kumikit plugin add acme.probe[@0.1.0] [--registry <url>] [--yes]   # from a registry
-kumikit plugin add ./my-plugin-0.1.0.kkp [--yes]                   # a local file
+kumikit plugin add ./my-plugin-0.1.0.kkp [--replace] [--yes]       # a local file
+kumikit plugin add ./my-plugin/ [--replace] [--yes]                # a plugin folder
+kumikit plugin check ./my-plugin/
+kumikit plugin logs <id> [-n <lines>]
 kumikit plugin search <words>
 kumikit plugin update [<id>] [--yes] [--allow-wider]
 kumikit plugin registry list | add <url> | remove <url>
@@ -200,8 +203,8 @@ kumikit plugin lock export [-o <file>] | import <file> [--yes]
 kumikit plugin list | remove <id> [--yes] [--keep-data]
 ```
 
-The argument of `add` is a file when it names an existing file or ends in `.kkp`, and an
-id otherwise. The desktop plugin manager, and Settings → Agents for agents
+The argument of `add` is a package or folder when it names an existing path or ends in
+`.kkp`, and an id otherwise. The desktop plugin manager, and Settings → Agents for agents
 ([06](06-client.md#agents)), do the same through the protocol
 (`plugin.install` with `registry`, `path` or `package`) for core plugins, and through the
 shell's client plugin store for UI plugins ([06](06-client.md#shell-rust-kumikit-shell)).
@@ -226,9 +229,9 @@ A failure in steps 2–5 installs nothing and is reported as untrusted
 
 ### Local packages
 
-- `kumikit plugin add <file.kkp> [--yes]`, `kumikit plugin list`, `kumikit plugin remove
-  <id> [--yes] [--keep-data]` and `kumikit plugin pack`. All take `--socket` and
-  `--data-dir`.
+- `kumikit plugin add <file.kkp|folder> [--replace] [--yes]`, `kumikit plugin list`,
+  `kumikit plugin remove <id> [--yes] [--keep-data]`, `kumikit plugin pack`, `kumikit
+  plugin check` and `kumikit plugin logs`. All take `--socket` and `--data-dir`.
 - The commands talk to the running core through `plugin.*`. When no core runs, they open
   the data directory themselves (holding its lock) and do the same work.
 - `add` unpacks and validates the package, then prints the plugin's name, publisher,
@@ -245,6 +248,36 @@ A failure in steps 2–5 installs nothing and is reported as untrusted
 - The SHA-256 of the package is recorded for the lockfile. Adding an id that is already
   installed fails; use `update`. Adding the same version of a plugin that is installed but
   not enabled asks again for the grant.
+
+The authoring loop ([ADR 0049](../decisions/0049-plugin-authoring-workflow.md)):
+
+- `add` takes a plugin folder (with a `plugin.toml`) as well as a `.kkp`; a folder is
+  packed first, unsigned, exactly as `pack` would.
+- `add --replace` replaces a plugin installed earlier from a file or folder, also by the
+  same version (`plugin.install { replace }`, [02](02-protocol.md#additions-in-021)). Its
+  kv store and data directory are kept, and a pinned signing key is checked as for an
+  update. If the new build asks for no more permissions, the plugin keeps its grant and
+  stays enabled; if it asks for more, they are shown and granted as on a first install
+  (`--yes`, or a yes on a terminal), and until then the plugin stays disabled. A plugin
+  from a registry (use `update`) or bundled with Kumikit is never replaced this way.
+- A UI plugin (`kind = ["ui"]`) given to `add` goes to this computer's client plugin
+  store, `<client data>/ui-plugins/` (`KUMIKIT_CLIENT_DATA_DIR` overrides it), not to the
+  core: the same store and checks the desktop app uses ([06](06-client.md#shell-rust-kumikit-shell)).
+  `--replace` works as for core plugins; a UI plugin bundled with the app
+  (`KUMIKIT_BUNDLED_UI_PLUGINS`, or the app's `ui-plugins/` found next to the `kumikit`
+  binary) or one from a registry is never replaced. `add` never trusts inline code: the
+  app asks for trust before it runs. The app then picks up the new files with **Reload**.
+- `check <folder>` reports every problem `pack` and install would find, all at once: the
+  manifest (core or UI) against its JSON Schema and rules, the worlds, the files it names
+  (component, icons, entry, settings schema, which must describe an object) and the
+  package layout. It exits non-zero when there is any. It reads only the folder.
+- `logs <id> [-n <lines>]` prints the plugin's recent log lines from the running core
+  (`plugin.logs`; [04](04-plugin-host.md#logs)). They are kept in memory, so it needs a
+  running core.
+- **Local-only ids.** A plugin meant only for this computer uses the `local` publisher,
+  `local.<name>`, and needs no signing key. No registry accepts `local.` ids (a reserved
+  publisher, [below](#registry)), so one can never collide with a published plugin;
+  `add` and `check` say so.
 
 ### Remote access commands
 

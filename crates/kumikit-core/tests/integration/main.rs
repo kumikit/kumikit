@@ -12,6 +12,7 @@ mod client_api;
 mod client_interface;
 mod commands;
 mod defer;
+mod dev_loop;
 mod exit_m4;
 mod exit_m5;
 mod exit_m7;

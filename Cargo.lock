@@ -3031,6 +3031,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "kumikit-assets",
  "kumikit-package",
  "kumikit-protocol",
  "rcgen",

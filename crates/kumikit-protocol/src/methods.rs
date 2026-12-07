@@ -179,7 +179,8 @@ methods! {
         /// `plugin.list`: every installed core plugin.
         PluginList = "plugin.list" (Empty) -> PluginListResult;
         /// `plugin.install`: install a `.kkp` file from the core's machine; nothing is
-        /// granted or enabled.
+        /// granted or enabled (with `replace`, a local plugin keeps its grant when its
+        /// permissions are no wider).
         PluginInstall = "plugin.install" (PluginInstallParams) -> PluginResult;
         /// `plugin.enable`: grant a plugin's permissions (as a whole) and enable it.
         PluginEnable = "plugin.enable" (PluginEnableParams) -> PluginResult;
@@ -259,6 +260,9 @@ methods! {
         /// `plugin.programs.set`: sets or clears the user's path for one of those programs
         /// (since 0.18).
         PluginProgramsSet = "plugin.programs.set" (PluginProgramsSetParams) -> PluginProgramsResult;
+        /// `plugin.logs`: a plugin's recent log lines, kept in memory by this core run
+        /// (since 0.21).
+        PluginLogs = "plugin.logs" (PluginLogsParams) -> PluginLogsResult;
     }
     notifications {
         /// `events.event`: one event on a subscribed topic.
@@ -690,6 +694,12 @@ pub struct PluginInstallParams {
     /// A plugin from the core's registries, which the core downloads and checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry: Option<RegistryRef>,
+    /// With `path` or `package`: replace a plugin of the same id that was installed from
+    /// a file (never one from a registry or bundled), also by the same version. Its data
+    /// is kept; it stays enabled if its permissions are no wider, and otherwise waits for
+    /// a new grant (since 0.21).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replace: Option<bool>,
 }
 
 /// A plugin in a registry, for `plugin.install { registry }`.
@@ -2001,6 +2011,56 @@ pub struct PtyResizeParams {
 pub struct PtyCloseParams {
     /// Session id.
     pub id: String,
+}
+
+/// Params of `plugin.logs` (since 0.21).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct PluginLogsParams {
+    /// Plugin id.
+    pub plugin: String,
+    /// At most this many of the newest lines; default all that are kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// How serious a log line is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum LogLevel {
+    /// Fine-grained detail.
+    Trace,
+    /// Detail for debugging.
+    Debug,
+    /// Normal operation.
+    Info,
+    /// Something unexpected that the plugin handled.
+    Warn,
+    /// A failure.
+    Error,
+}
+
+/// One log line of a plugin (since 0.21).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginLogLine {
+    /// When it was written (RFC 3339).
+    pub time: String,
+    /// Its level.
+    pub level: LogLevel,
+    /// The text, with secret values replaced by `[secret]`.
+    pub message: String,
+}
+
+/// Result of `plugin.logs` (since 0.21).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginLogsResult {
+    /// Oldest first.
+    pub lines: Vec<PluginLogLine>,
+    /// Older lines were dropped to stay within the buffer's bounds.
+    pub truncated: bool,
 }
 
 /// Params of `plugin.programs` (since 0.18).

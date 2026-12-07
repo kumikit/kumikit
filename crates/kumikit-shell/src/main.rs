@@ -583,14 +583,22 @@ async fn client_plugins_list(shell: State<'_, Shell>) -> Result<Vec<Entry>, Stri
         .map_err(|e| e.to_string())
 }
 
-/// Installs a UI plugin or theme package.
+/// Installs a UI plugin package or a plugin folder (with a `plugin.toml`); with `replace`,
+/// over one installed earlier from a file or folder (ADR 0049).
 #[tauri::command]
-async fn client_plugins_install(shell: State<'_, Shell>, path: String) -> Result<Entry, String> {
+async fn client_plugins_install(
+    shell: State<'_, Shell>,
+    path: String,
+    replace: Option<bool>,
+) -> Result<Entry, String> {
     let store = shell.store.clone();
-    tauri::async_runtime::spawn_blocking(move || store.install(std::path::Path::new(&path)))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
+    let replace = replace.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        store.install_local(std::path::Path::new(&path), replace)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
 }
 
 /// Installs a UI plugin or theme from the client's registries.

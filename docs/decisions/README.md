@@ -72,3 +72,4 @@ Small, local choices do not need one; a clear commit message is enough.
 | [0046](0046-moving-back-from-nightly-to-stable.md) | Moving back from nightly to stable when the data allows | Accepted |
 | [0047](0047-structured-questions-on-approvals.md) | Structured questions on approvals | Accepted |
 | [0048](0048-publishing-the-plugin-sdks.md) | Publishing the plugin SDKs as 0.x packages | Accepted |
+| [0049](0049-plugin-authoring-workflow.md) | The plugin authoring workflow and built-in LLM guidance | Accepted |

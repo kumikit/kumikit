@@ -11,6 +11,7 @@ mod git;
 pub mod grants;
 pub mod handoff;
 mod kernel;
+pub mod plugin_logs;
 pub mod plugins;
 pub mod process;
 pub mod provider;

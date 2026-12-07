@@ -524,28 +524,7 @@ fn spawn_detached(command: &mut Command) -> io::Result<std::process::Child> {
     }
 }
 
-/// The client data directory (`docs/spec/01-architecture.md#data-directories`), or
-/// `KUMIKIT_CLIENT_DATA_DIR`.
-pub fn client_data_dir(platform: Platform, env: Env<'_>) -> Option<PathBuf> {
-    if let Some(dir) = env("KUMIKIT_CLIENT_DATA_DIR") {
-        return Some(PathBuf::from(dir));
-    }
-    match platform {
-        Platform::Linux => env("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| env("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-            .map(|d| d.join("kumikit").join("client")),
-        Platform::MacOs => env("HOME").map(|h| {
-            PathBuf::from(h)
-                .join("Library/Application Support")
-                .join("dev.kumikit")
-                .join("client")
-        }),
-        Platform::Windows => {
-            env("APPDATA").map(|d| PathBuf::from(d).join("kumikit").join("client"))
-        }
-    }
-}
+pub use kumikit_protocol::local::client_data_dir;
 
 /// The current user id (Unix); 0 elsewhere, where the address does not use it.
 pub fn current_uid() -> u32 {
@@ -589,30 +568,6 @@ mod tests {
             "the core exited before it was ready"
         );
         assert_eq!(err("error \n"), "the core exited before it was ready");
-    }
-
-    #[test]
-    fn client_data_dirs() {
-        let e = env(&[("HOME", "/home/u")]);
-        assert_eq!(
-            client_data_dir(Platform::Linux, &e).unwrap(),
-            PathBuf::from("/home/u/.local/share/kumikit/client")
-        );
-        let e = env(&[("HOME", "/Users/u")]);
-        assert_eq!(
-            client_data_dir(Platform::MacOs, &e).unwrap(),
-            PathBuf::from("/Users/u/Library/Application Support/dev.kumikit/client")
-        );
-        let e = env(&[("APPDATA", "C:/A")]);
-        assert_eq!(
-            client_data_dir(Platform::Windows, &e).unwrap(),
-            PathBuf::from("C:/A/kumikit/client")
-        );
-        let e = env(&[("HOME", "/h"), ("KUMIKIT_CLIENT_DATA_DIR", "/x")]);
-        assert_eq!(
-            client_data_dir(Platform::Linux, &e).unwrap(),
-            PathBuf::from("/x")
-        );
     }
 
     #[test]

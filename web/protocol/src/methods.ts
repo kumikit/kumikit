@@ -25,6 +25,8 @@ import type { PluginEnableParams } from "./PluginEnableParams";
 import type { PluginInstallParams } from "./PluginInstallParams";
 import type { PluginListResult } from "./PluginListResult";
 import type { PluginLockResult } from "./PluginLockResult";
+import type { PluginLogsParams } from "./PluginLogsParams";
+import type { PluginLogsResult } from "./PluginLogsResult";
 import type { PluginProgramsParams } from "./PluginProgramsParams";
 import type { PluginProgramsResult } from "./PluginProgramsResult";
 import type { PluginProgramsSetParams } from "./PluginProgramsSetParams";
@@ -105,7 +107,7 @@ import type { WorktreeDeleteParams } from "./WorktreeDeleteParams";
 import type { WorktreeListResult } from "./WorktreeListResult";
 
 /** Protocol version spoken by this package, `MAJOR.MINOR`. */
-export const PROTOCOL_VERSION = "0.20";
+export const PROTOCOL_VERSION = "0.21";
 
 /** Every request method with its params and result types. */
 export type Methods = {
@@ -193,6 +195,7 @@ export type Methods = {
   "proxy.attach": { params: ProxyAttachParams; result: Empty };
   "plugin.programs": { params: PluginProgramsParams; result: PluginProgramsResult };
   "plugin.programs.set": { params: PluginProgramsSetParams; result: PluginProgramsResult };
+  "plugin.logs": { params: PluginLogsParams; result: PluginLogsResult };
 };
 
 /** Every notification the core sends, with its params type. */

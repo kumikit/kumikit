@@ -640,8 +640,9 @@ impl Manager {
         Ok(view)
     }
 
-    /// Replaces an installed plugin with another version of it (an update). The plugin
-    /// must not be enabled (the host disables it around the swap). A package signed by
+    /// Replaces an installed plugin with another version of it (an update), or a plugin
+    /// installed from a file with a new build of the same version. The plugin must not be
+    /// enabled (the host disables it around the swap). A package signed by
     /// another key than the pinned one, or unsigned where one is pinned, is untrusted.
     /// `grant` becomes its grant; its state is kept.
     pub async fn replace(
@@ -669,10 +670,17 @@ impl Manager {
                 staged.manifest.id
             )));
         }
+        // A bundled copy is put back when its files changed; a local file is reinstalled
+        // whenever asked (`plugin add --replace`, while it is being written).
         let same_version = staged.manifest.version == current.record.version;
         let allow_same_version = same_version
-            && source == PluginSource::Bundled
-            && (staged.sha256 != current.record.sha256 || current.error.is_some());
+            && match source {
+                PluginSource::Bundled => {
+                    staged.sha256 != current.record.sha256 || current.error.is_some()
+                }
+                PluginSource::File => current.record.source == PluginSource::File,
+                PluginSource::Registry(_) => false,
+            };
         if same_version && !allow_same_version {
             return Err(HostError::Conflict(format!(
                 "{id} {} is already installed",

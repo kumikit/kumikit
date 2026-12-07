@@ -212,5 +212,69 @@
         "code": "not_found"
       }
     }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 60,
+    "method": "plugin.install",
+    "params": {
+      "path": "/home/user/code/hello-plugin",
+      "replace": true
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 60,
+    "result": {
+      "plugin": {
+        "id": "local.hello",
+        "name": "Hello",
+        "version": "0.1.0",
+        "state": "enabled",
+        "requested": {
+          "spawn": [],
+          "network": [],
+          "files": "none",
+          "secrets": [],
+          "tools": false
+        },
+        "granted": {
+          "spawn": [],
+          "network": [],
+          "files": "none",
+          "secrets": [],
+          "tools": false
+        },
+        "contributes": {
+          "providers": [],
+          "commands": [
+            "hello.greet"
+          ],
+          "settings": false
+        },
+        "signed": false,
+        "source": "file"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 61,
+    "method": "plugin.install",
+    "params": {
+      "path": "/home/user/acme.probe-0.2.0.kkp",
+      "replace": true
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 61,
+    "error": {
+      "code": -32000,
+      "message": "acme.probe was installed from a registry; update it with plugin.update, or remove it first",
+      "data": {
+        "code": "conflict"
+      }
+    }
   }
 ]

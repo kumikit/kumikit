@@ -277,6 +277,11 @@ impl HostState {
             %reason,
             "permission denied"
         );
+        self.kernel.plugin_log(
+            &self.id.plugin,
+            kumikit_kernel::plugin_logs::LogLevel::Warn,
+            &format!("permission denied ({op}): {reason}"),
+        );
         err(ErrorCode::PermissionDenied, reason)
     }
 }
@@ -287,7 +292,16 @@ impl types::Host for HostState {}
 
 impl log::Host for HostState {
     async fn log(&mut self, level: log::Level, message: String) {
+        use kumikit_kernel::plugin_logs::LogLevel;
         let plugin = self.id.plugin.as_str();
+        let kept = match level {
+            log::Level::Trace => LogLevel::Trace,
+            log::Level::Debug => LogLevel::Debug,
+            log::Level::Info => LogLevel::Info,
+            log::Level::Warn => LogLevel::Warn,
+            log::Level::Error => LogLevel::Error,
+        };
+        self.kernel.plugin_log(plugin, kept, &message);
         match level {
             log::Level::Trace => tracing::trace!(target: "plugin", plugin, "{message}"),
             log::Level::Debug => tracing::debug!(target: "plugin", plugin, "{message}"),
@@ -409,7 +423,7 @@ impl wit_process::Host for HostState {
             .supervisor()
             .spawn(&ctx, request)
             .await
-            .map_err(process_err)?;
+            .map_err(|e| self.process_refused("process.spawn", e))?;
         self.table
             .push(ChildRes(child))
             .map_err(|e| err(ErrorCode::Internal, e.to_string()))
@@ -417,6 +431,14 @@ impl wit_process::Host for HostState {
 }
 
 impl HostState {
+    /// A process error as a guest error; a refusal is a denial, logged as one.
+    fn process_refused(&self, op: &str, e: ProcessError) -> Error {
+        match e {
+            ProcessError::PermissionDenied(reason) => self.deny(op, reason),
+            other => process_err(other),
+        }
+    }
+
     fn child(&self, r: &Resource<ChildRes>) -> Result<process::Child, Error> {
         self.table
             .get(r)
@@ -1094,7 +1116,7 @@ impl super::bindings::host_v4::kumikit::host0_4_0::pty::Host for HostState {
             .supervisor()
             .open_pty(&ctx, request)
             .await
-            .map_err(process_err)?;
+            .map_err(|e| self.process_refused("pty.open", e))?;
         Ok(
             super::bindings::host_v4::kumikit::host0_4_0::pty::SessionInfo {
                 id: info.id,

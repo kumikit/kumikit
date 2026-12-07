@@ -25,6 +25,7 @@ impl Backend {
                     path: None,
                     package: None,
                     registry: Some(r.clone()),
+                    replace: None,
                 })
                 .await?
                 .plugin),

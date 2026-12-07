@@ -6,6 +6,7 @@
 //! top of this crate.
 
 pub mod client;
+pub mod client_store;
 pub mod confusable;
 pub mod fetch;
 pub mod index;

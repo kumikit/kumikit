@@ -18,7 +18,7 @@ import type {
   SshProbeResult,
   SshSyncResult,
 } from './index';
-import { ConnectError, asConnectError, pickWithInput, safeModeFromUrl } from './index';
+import { ConnectError, asConnectError, hashQuery, pickWithInput, safeModeFromUrl } from './index';
 
 /** A profile endpoint: failures carry the shell's `{ code, message }`. */
 async function profileCall<T>(path: string, init?: RequestInit): Promise<T> {
@@ -85,7 +85,7 @@ export function relayPlatform(): Platform {
     },
     pickFile: async () => (await json<{ path: string | null }>('/test/pick')).path,
     pickFolder: async () => (await json<{ path: string | null }>('/test/pick')).path,
-    pluginUrl: (id, path) => `/plugins/${id}/${path.replace(/^\/+/, '')}`,
+    pluginUrl: (id, path, hash) => `/plugins/${id}/${path.replace(/^\/+/, '')}${hashQuery(hash)}`,
     openExternal: async (url) => {
       // A new tab with no way back to this page (`noopener`, so nothing is returned).
       window.open(url, '_blank', 'noopener,noreferrer');

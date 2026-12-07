@@ -59,8 +59,11 @@
     if (p) grantFor(p);
   }
 
-  async function installClient() {
-    const path = await kernel.platform.pickFile('Install a UI plugin', ['kkp']);
+  async function installClient(kind: 'file' | 'folder') {
+    const path =
+      kind === 'file'
+        ? await kernel.platform.pickFile('Install a UI plugin', ['kkp'])
+        : await kernel.platform.pickFolder('Install a UI plugin folder (with a plugin.toml)');
     if (!path) return;
     const p = await client.install(path);
     if (p?.needsTrust) trusting = p;
@@ -187,7 +190,8 @@
         </div>
         <div class="head-actions">
           {#if kernel.platform.kind !== 'browser'}
-            <button type="button" class="kk-button" onclick={installClient}>Install from file…</button>
+            <button type="button" class="kk-button" onclick={() => installClient('file')}>Install from file…</button>
+            <button type="button" class="kk-button" onclick={() => installClient('folder')}>Install from folder…</button>
           {/if}
         </div>
       </div>
@@ -197,7 +201,7 @@
             <div class="card-top">
               <div class="title-col">
                 <strong>{p.manifest.name}</strong>
-                <span class="sub-id">{p.entry.id} · v{p.entry.version} · UI plugin{p.entry.source === 'bundled' ? ' · bundled' : ''}</span>
+                <span class="sub-id">{p.entry.id} · v{p.entry.version} · UI plugin{p.entry.source === 'bundled' ? ' · bundled' : ''}{p.entry.local ? ' · local' : ''}</span>
               </div>
               <span class="badge {p.enabled ? 'enabled' : 'disabled'}">
                 <span class="badge-dot {p.enabled ? 'enabled' : 'disabled'}" aria-hidden="true"></span>
@@ -212,6 +216,9 @@
                 <button type="button" class="kk-button primary" onclick={() => (trusting = p)}>Trust and enable…</button>
               {:else}
                 <button type="button" class="kk-button" onclick={() => client.setEnabled(p.entry.id, !p.enabled)}>{p.enabled ? 'Disable' : 'Enable'}</button>
+              {/if}
+              {#if p.entry.local}
+                <button type="button" class="kk-button" title="Load its files again after `kumikit plugin add --replace`" onclick={() => client.reload(p.entry.id)}>Reload</button>
               {/if}
               {#if p.entry.source === 'installed'}
                 <button type="button" class="kk-button danger" onclick={() => client.remove(p.entry.id)}>Remove</button>

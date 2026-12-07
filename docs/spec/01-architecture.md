@@ -40,7 +40,7 @@ crates/
   kumikit-protocol/      # protocol types, method table, local address; generates TypeScript
   kumikit-package/       # .kkp packing and defensive unpacking, shared by core and shell
   kumikit-assets/        # UI files: path checks, MIME types, CSPs, UI manifest structure; shell, core, registry checker
-  kumikit-registry/      # registry index, signed release manifests, fetching, resolution, install-time checks
+  kumikit-registry/      # registry index, signed release manifests, fetching, resolution, install-time checks, the client plugin store
   kumikit-registry-tool/ # `kumikit-registry check | build-index | release-manifest`, run by CI
   kumikit-theme/         # theme checks (token types, contrast) for `kumikit theme check`
   kumikit-kernel/        # domain model, event log, storage, secrets, processes, permissions
@@ -82,7 +82,7 @@ kumikit-package   ←  kumikit-plugin-host, kumikit-registry, kumikit-core, kumi
 kumikit-registry  ←  kumikit-core, kumikit-shell, kumikit-registry-tool
 kumikit-plugin-host ← kumikit-registry-tool (to validate core manifests as install does)
 kumikit-theme     ←  kumikit-core
-kumikit-assets    ←  kumikit-core, kumikit-shell, kumikit-registry-tool
+kumikit-assets    ←  kumikit-core, kumikit-shell, kumikit-registry, kumikit-registry-tool
 @kumikit/protocol ←  web/kernel, web/sdk
 @kumikit/ui-sdk   ←  web/kernel, plugins/ui-*
 wit/              ←  kumikit-plugin-host, sdk/rust*, plugins/*, test-plugins/*
@@ -91,8 +91,10 @@ wit/              ←  kumikit-plugin-host, sdk/rust*, plugins/*, test-plugins/*
 - `kumikit-protocol` depends on nothing in the workspace. It has no I/O.
 - `kumikit-package` and `kumikit-assets` depend on nothing in the workspace and know no
   kernel types.
-- `kumikit-registry` depends only on `kumikit-package` and `kumikit-protocol`;
-  `kumikit-theme` on nothing in the workspace. Neither knows kernel types.
+- `kumikit-registry` depends only on `kumikit-package`, `kumikit-protocol` and
+  `kumikit-assets`; `kumikit-theme` on nothing in the workspace. Neither knows kernel
+  types. The client plugin store lives in `kumikit-registry` so that the shell and
+  `kumikit plugin add` share it ([ADR 0049](../decisions/0049-plugin-authoring-workflow.md)).
 - `templates/` are built like third-party projects: outside the cargo and npm workspaces,
   against the public SDKs only.
 - `kumikit-shell` and `web/` never depend on `kumikit-kernel`: the client knows the core

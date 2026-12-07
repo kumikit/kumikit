@@ -73,6 +73,10 @@ export interface ClientPluginEntry {
   manifest: unknown;
   /** Who signed it, and the registry it came from (10-distribution). */
   publisher?: { key: string; registry?: string };
+  /** Installed from a local file or folder: it can be reloaded while it is written. */
+  local?: boolean;
+  /** SHA-256 of the installed package; it changes with each reinstall. */
+  sha256?: string;
 }
 
 /** What a UI plugin needs: how its code runs, the hosts it may contact, its core plugins. */
@@ -320,8 +324,9 @@ export interface Platform {
   /** A path on the core's machine, or null if the user cancelled. */
   pickFile(title: string, extensions: string[]): Promise<string | null>;
   pickFolder(title: string): Promise<string | null>;
-  /** The URL of a file inside a UI plugin. */
-  pluginUrl(id: string, path: string): string;
+  /** The URL of a file inside a UI plugin. `hash` (the package's SHA-256) goes into the
+   * query (`?h=`), so a reinstalled local plugin is fetched again, not from a cache. */
+  pluginUrl(id: string, path: string, hash?: string): string;
   /** Opens a checked `https` (or loopback `http`) link outside the app: the system browser,
    * or a new browser tab. Absent where links cannot be opened. */
   openExternal?(url: string): Promise<void>;
@@ -329,7 +334,8 @@ export interface Platform {
   readonly webviews?: PlatformWebviews;
   clientPlugins: {
     list(): Promise<ClientPluginEntry[]>;
-    install(path: string): Promise<ClientPluginEntry>;
+    /** A `.kkp` file or a plugin folder; `replace` reinstalls over a local one. */
+    install(path: string, replace?: boolean): Promise<ClientPluginEntry>;
     remove(id: string): Promise<void>;
   };
   /** UI plugins and themes from registries, through the shell (absent in a browser).
@@ -429,4 +435,9 @@ export async function loadPlatform(): Promise<Platform> {
 /** `?safe` in the start URL. */
 export function safeModeFromUrl(url: string): boolean {
   return new URL(url).searchParams.has('safe');
+}
+
+/** `?h=<hash>` for {@link Platform.pluginUrl}, or nothing without a hash. */
+export function hashQuery(hash: string | undefined): string {
+  return hash ? `?h=${encodeURIComponent(hash)}` : '';
 }

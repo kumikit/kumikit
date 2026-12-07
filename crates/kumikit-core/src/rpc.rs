@@ -1126,10 +1126,19 @@ impl Conn {
             }
             m::PluginInstall::NAME => {
                 let p = parse::<m::PluginInstall>(params)?;
+                let replace = p.replace.unwrap_or(false);
                 let plugin = match (&p.path, &p.package, &p.registry) {
-                    (Some(path), None, None) => crate::plugins::install(&self.host, path).await?,
+                    (Some(path), None, None) => {
+                        crate::plugins::install(&self.host, path, replace).await?
+                    }
                     (None, Some(package), None) => {
-                        crate::plugins::install_package(&self.host, package).await?
+                        crate::plugins::install_package(&self.host, package, replace).await?
+                    }
+                    (None, None, Some(_)) if replace => {
+                        return Err(RpcError::new(
+                            ErrorCode::InvalidParams,
+                            "replace is for path and package; use plugin.update for registry plugins",
+                        ));
                     }
                     (None, None, Some(r)) => self.registry()?.install(&self.host, r).await?,
                     _ => {
@@ -1140,6 +1149,10 @@ impl Conn {
                     }
                 };
                 reply::<m::PluginInstall>(PluginResult { plugin })
+            }
+            m::PluginLogs::NAME => {
+                let p = parse::<m::PluginLogs>(params)?;
+                reply::<m::PluginLogs>(crate::plugins::logs(&self.host, &p.plugin, p.limit)?)
             }
             m::PluginEnable::NAME => {
                 let p = parse::<m::PluginEnable>(params)?;

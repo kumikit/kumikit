@@ -79,7 +79,7 @@ bundler; the templates use Vite.
   `@kumikit/ui-sdk/api/<version>/slots.json` and `tokens.json`. Each has compiled
   JavaScript and declarations, and works with `bundler` and `nodenext` resolution.
 - **Versions.** `@kumikit/ui-sdk` has the version in [Versions](#versions);
-  `@kumikit/protocol` has the protocol's (`0.20.0` for protocol 0.20,
+  `@kumikit/protocol` has the protocol's (`0.21.0` for protocol 0.21,
   [02](02-protocol.md)). The published `@kumikit/ui-sdk` depends on
   `^<protocol package version>`.
 - **Building.** The packages in `web/sdk` and `web/protocol` point at their TypeScript
@@ -102,10 +102,13 @@ plugins ([08](08-themes.md), [ADR 0037](../decisions/0037-themes-as-resource-fil
 | Code | `[runtime]` (WASM) | `[ui] entry`, `isolation` |
 | Permissions | `[permissions]` | none; `[requires] core`, `[ui] network` for panels, `[ui] webview` and `ports`, and trust for third-party inline code |
 | Contributes | providers, commands, settings, … | `slots`, `commands`, `settings` |
-| Installed by | the core (`plugin.install`) | the shell's client plugin store |
+| Installed by | the core (`plugin.install`) | the shell's client plugin store, or `kumikit plugin add` into the same store |
 
 A package is either a core plugin or a UI plugin (`kind = ["ui"]`); each installer
-refuses the other's packages. `isolation = "inline"` is level 3; `"iframe"` is level 2,
+refuses the other's packages, except `kumikit plugin add`, which sends a UI plugin to this
+computer's client plugin store instead of to the core ([10](10-distribution.md#local-packages)).
+While a local UI plugin is being written, the app reloads it after each reinstall
+([06](06-client.md#ui-kernel-svelte-webkernel), Reload). `isolation = "inline"` is level 3; `"iframe"` is level 2,
 whose `entry` is an HTML file. The shell checks the structure and that the files exist; the UI kernel
 checks the contents when it loads a plugin (slot names).
 `requires.core` lists core plugins as `<plugin id>@<semver range>` (for example
