@@ -21,7 +21,7 @@ import type {
   WebviewPageEvent,
   WindowChrome,
 } from './index';
-import { asConnectError, pickWithInput, safeModeFromUrl } from './index';
+import { asConnectError, hashQuery, pickWithInput, safeModeFromUrl } from './index';
 
 /** Invokes a shell command; its `{ code, message }` failures become ConnectErrors. */
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -87,13 +87,13 @@ export function tauriPlatform(): Platform {
       const path = await open({ title, multiple: false, directory: true });
       return typeof path === 'string' ? path : null;
     },
-    pluginUrl(id, path) {
-      const rel = path.replace(/^\/+/, '');
+    pluginUrl(id, path, hash) {
+      const rel = path.replace(/^\/+/, '') + hashQuery(hash);
       return windows ? `http://kumikit-plugin.localhost/${id}/${rel}` : `kumikit-plugin://${id}/${rel}`;
     },
     clientPlugins: {
       list: () => invoke<ClientPluginEntry[]>('client_plugins_list'),
-      install: (path) => invoke<ClientPluginEntry>('client_plugins_install', { path }),
+      install: (path, replace) => invoke<ClientPluginEntry>('client_plugins_install', { path, replace: replace ?? false }),
       remove: (id) => invoke<void>('client_plugins_remove', { id }),
     },
     registry: {

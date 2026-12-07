@@ -1,6 +1,6 @@
 {
   "name": "@kumikit/protocol",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "description": "Kumikit client–core protocol types, generated from crates/kumikit-protocol. Do not edit.",
   "license": "MIT",
   "private": true,

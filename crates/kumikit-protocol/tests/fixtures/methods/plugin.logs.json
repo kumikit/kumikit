@@ -1,0 +1,49 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "method": "plugin.logs",
+    "params": {
+      "plugin": "local.hello",
+      "limit": 2
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "result": {
+      "lines": [
+        {
+          "time": "2026-12-07T10:00:00Z",
+          "level": "info",
+          "message": "activated"
+        },
+        {
+          "time": "2026-12-07T10:00:01Z",
+          "level": "warn",
+          "message": "permission denied: network access to api.example.com is not granted"
+        }
+      ],
+      "truncated": true
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 5,
+    "method": "plugin.logs",
+    "params": {
+      "plugin": "acme.nobody"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 5,
+    "error": {
+      "code": -32000,
+      "message": "plugin acme.nobody is not installed",
+      "data": {
+        "code": "not_found"
+      }
+    }
+  }
+]

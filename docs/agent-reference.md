@@ -254,7 +254,7 @@ is about the code.
   registry for the old version and fails (M5's first push).
 - **`@kumikit/protocol` is the exception:** workspace packages depend on it as `*`,
   because its version follows the protocol version and changes with every protocol bump.
-  `scripts/npm-packages.mjs` writes the real range (`^0.20.0`) into the published
+  `scripts/npm-packages.mjs` writes the real range (`^0.21.0`) into the published
   `@kumikit/ui-sdk` (ADR 0048).
 
 ## UI kernel (`web/kernel`)

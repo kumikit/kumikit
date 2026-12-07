@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Kernel } from '../src/app.svelte';
 import { isViewTab } from '../src/layout/layout';
 import { iconPath } from '../src/plugins/client.svelte';
-import type { ClientPluginEntry, Platform } from '../src/platform/index';
+import { hashQuery, type ClientPluginEntry, type Platform } from '../src/platform/index';
 import { closeOverlaysOf, openOverlayCount } from '../src/ui/overlay';
 import { buttonOpen, pressPanelButton } from '../src/ui/panel-button';
 import StatusBar from '../src/ui/StatusBar.svelte';
@@ -24,11 +24,11 @@ const manifest = (slots: object[], requires?: string[]): ClientPluginEntry['mani
   contributes: { slots },
 });
 
-async function setup(slots: object[], requires?: string[]) {
+async function setup(slots: object[], requires?: string[], extra: Partial<ClientPluginEntry> = {}) {
   const c = new FakeCore();
   if (requires?.length) {
     c.handle('core.hello', () => ({
-      protocol: '0.20',
+      protocol: '0.21',
       core: { version: '0', name: 'fake', os: 'linux' },
       plugins: requires.map((r) => ({ id: r.split('@')[0]!, version: '0.1.0', contributes: { providers: [], commands: [], settings: false } })),
       capabilities: ['threads', 'approvals', 'plugins', 'providers', 'workspace_events', 'plugin_topics', 'confirm'],
@@ -38,9 +38,9 @@ async function setup(slots: object[], requires?: string[]) {
   c.handle('thread.list', () => ({ threads: [] }));
   const platform: Platform = {
     ...c.platform(),
-    pluginUrl: (id, path) => `kk-test://${id}/${path}`,
+    pluginUrl: (id, path, hash) => `kk-test://${id}/${path}${hashQuery(hash)}`,
     clientPlugins: {
-      list: async () => [{ id: 'acme.prs', version: '1.0.0', source: 'installed', manifest: manifest(slots, requires) }],
+      list: async () => [{ id: 'acme.prs', version: '1.0.0', source: 'installed', manifest: manifest(slots, requires), ...extra }],
       install: async () => {
         throw new Error('no');
       },
@@ -119,6 +119,18 @@ describe('pressing a button', () => {
     await h!.closed;
     expect(buttonOpen('acme.prs/snip')).toBe(false);
     expect(openOverlayCount()).toBe(0);
+  });
+
+  it('loads a local panel with its package hash, so a reinstall is fetched afresh', async () => {
+    const k = await setup([compose], undefined, { local: true, sha256: 'abc123' });
+    const anchor = document.createElement('button');
+    document.body.append(anchor);
+    const button = k.slotsIn('composer.button')[0]!.contribution as PanelButton;
+    const h = pressPanelButton(k, 'acme.prs', button, anchor);
+    const frame = document.querySelector<HTMLIFrameElement>('[role="dialog"][aria-label="Snippets"] iframe')!;
+    expect(frame.getAttribute('src')).toBe('kk-test://acme.prs/index.html?h=abc123');
+    h?.close();
+    await h?.closed;
   });
 
   it('a tab button opens or focuses its view', async () => {

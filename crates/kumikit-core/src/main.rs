@@ -214,17 +214,35 @@ enum LockAction {
 
 #[derive(Debug, Subcommand)]
 enum PluginAction {
-    /// Install a plugin by id from a registry, or a .kkp file; show its permissions and,
-    /// if you agree, enable it.
+    /// Install a plugin by id from a registry, or a .kkp file or plugin folder; show its
+    /// permissions and, if you agree, enable it. UI plugins go to this computer's app.
     Add {
-        /// A plugin id (`acme.probe`, `acme.probe@0.2.0`) or a .kkp file.
+        /// A plugin id (`acme.probe`, `acme.probe@0.2.0`), a .kkp file, or a folder with
+        /// plugin.toml.
         target: String,
         /// Use this registry (an index URL) instead of the configured ones.
         #[arg(long, value_name = "URL")]
         registry: Option<String>,
+        /// Replace a plugin installed earlier from a file or folder, even the same
+        /// version; its data is kept, and it stays enabled unless it asks for more.
+        #[arg(long, conflicts_with = "registry")]
+        replace: bool,
         /// Grant the permissions without asking.
         #[arg(long)]
         yes: bool,
+    },
+    /// Check a plugin folder for every problem pack and install would find.
+    Check {
+        /// Directory with plugin.toml and the files it names.
+        dir: PathBuf,
+    },
+    /// Show a plugin's recent log lines, kept in memory by the running core.
+    Logs {
+        /// Plugin id.
+        id: String,
+        /// Only the newest this many lines.
+        #[arg(short = 'n', long)]
+        lines: Option<u32>,
     },
     /// Search the registries for core plugins.
     Search {
@@ -496,14 +514,23 @@ async fn run_plugin(
         PluginAction::Add {
             target: what,
             registry,
+            replace,
             yes,
         } => {
             let t = target(socket, data_dir)?;
             if registry.is_none() && cli::is_package_path(&what) {
-                cli::add(&t, std::path::Path::new(&what), yes, out).await
+                cli::add(&t, std::path::Path::new(&what), replace, yes, out).await
+            } else if replace {
+                anyhow::bail!(
+                    "--replace is for a .kkp file or a plugin folder; `{what}` is neither (use `kumikit plugin update` for registry plugins)"
+                )
             } else {
                 cli::add_by_id(&t, &what, registry.as_deref(), yes, out).await
             }
+        }
+        PluginAction::Check { dir } => cli::check(&dir, out),
+        PluginAction::Logs { id, lines } => {
+            cli::logs(&target(socket, data_dir)?, &id, lines, out).await
         }
         PluginAction::Search { words } => {
             cli::search(&target(socket, data_dir)?, &words, out).await

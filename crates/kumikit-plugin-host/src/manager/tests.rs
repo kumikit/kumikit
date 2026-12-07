@@ -360,3 +360,32 @@ async fn a_tampered_package_is_untrusted_and_nothing_is_installed() {
         .collect();
     assert!(left.is_empty(), "{left:?}");
 }
+
+#[tokio::test]
+async fn a_file_install_is_replaced_by_the_same_version_but_a_registry_one_is_not() {
+    let e = env().await;
+    let file = kkp(e.dir.path(), "p", DECLARATIVE, &[]);
+    e.manager.install(&file, PluginSource::File).await.unwrap();
+    let rebuilt = kkp(
+        e.dir.path(),
+        "p2",
+        &DECLARATIVE.replace("name = \"Declarative\"", "name = \"Rebuilt\""),
+        &[],
+    );
+    let view = e
+        .manager
+        .replace("test.declarative", &rebuilt, PluginSource::File, None, None)
+        .await
+        .unwrap();
+    assert_eq!(view.record.version, "0.1.0");
+    assert_eq!(view.manifest.unwrap().name, "Rebuilt");
+    assert_eq!(view.record.sha256, package::sha256_file(&rebuilt).unwrap());
+
+    let registry = PluginSource::Registry("https://r.example/index.json".into());
+    let err = e
+        .manager
+        .replace("test.declarative", &file, registry, None, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, HostError::Conflict(_)), "{err}");
+}

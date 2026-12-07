@@ -98,6 +98,29 @@ pub fn default_home_dir(platform: Platform, env: Env<'_>) -> Option<String> {
     }
 }
 
+/// The client data directory (`docs/spec/01-architecture.md#data-directories`), or
+/// `KUMIKIT_CLIENT_DATA_DIR`.
+pub fn client_data_dir(platform: Platform, env: Env<'_>) -> Option<std::path::PathBuf> {
+    if let Some(dir) = env("KUMIKIT_CLIENT_DATA_DIR") {
+        return Some(std::path::PathBuf::from(dir));
+    }
+    match platform {
+        Platform::Linux => env("XDG_DATA_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| env("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")))
+            .map(|d| d.join("kumikit").join("client")),
+        Platform::MacOs => env("HOME").map(|h| {
+            std::path::PathBuf::from(h)
+                .join("Library/Application Support")
+                .join("dev.kumikit")
+                .join("client")
+        }),
+        Platform::Windows => {
+            env("APPDATA").map(|d| std::path::PathBuf::from(d).join("kumikit").join("client"))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -132,6 +155,30 @@ mod tests {
         assert_eq!(
             default_address(Platform::Windows, &e, 0),
             r"\\.\pipe\kumikit-Ana_Lee"
+        );
+    }
+
+    #[test]
+    fn client_data_dirs() {
+        let e = env(&[("HOME", "/home/u")]);
+        assert_eq!(
+            client_data_dir(Platform::Linux, &e).unwrap(),
+            std::path::PathBuf::from("/home/u/.local/share/kumikit/client")
+        );
+        let e = env(&[("HOME", "/Users/u")]);
+        assert_eq!(
+            client_data_dir(Platform::MacOs, &e).unwrap(),
+            std::path::PathBuf::from("/Users/u/Library/Application Support/dev.kumikit/client")
+        );
+        let e = env(&[("APPDATA", "C:/A")]);
+        assert_eq!(
+            client_data_dir(Platform::Windows, &e).unwrap(),
+            std::path::PathBuf::from("C:/A/kumikit/client")
+        );
+        let e = env(&[("HOME", "/h"), ("KUMIKIT_CLIENT_DATA_DIR", "/x")]);
+        assert_eq!(
+            client_data_dir(Platform::Linux, &e).unwrap(),
+            std::path::PathBuf::from("/x")
         );
     }
 

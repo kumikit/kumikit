@@ -1625,6 +1625,9 @@ export class Kernel {
       this.main = { kind: 'plugins' };
     });
     c.register({ id: 'plugins.starter', title: 'Starter pack: common plugins from the registry' }, () => this.openStarterPack());
+    c.register({ id: 'plugins.reloadLocal', title: 'Reload local UI plugins' }, async () => {
+      await this.clientPlugins.reloadLocal();
+    });
     c.register({ id: 'plugins.updates', title: 'Check for plugin updates' }, async () => {
       this.main = { kind: 'plugins' };
       await this.registries.checkUpdates();

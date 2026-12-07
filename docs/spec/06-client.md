@@ -106,13 +106,19 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   `downgrade { allowed, reason? }` says so beforehand
   ([ADR 0046](../decisions/0046-moving-back-from-nightly-to-stable.md)). Overridable via
   `KUMIKIT_UPDATE_URL` and `KUMIKIT_UPDATE_KEY` for tests and mirrors.
-- **Client plugin store:** `client_plugins_list`, `client_plugins_install(path)` and
-  `client_plugins_remove(id)`.
+- **Client plugin store:** `client_plugins_list`, `client_plugins_install(path,
+  replace?)` and `client_plugins_remove(id)`.
   Installs UI plugin and theme packages into `<client data>/ui-plugins/<id>/<version>/`,
   checks the structure of their manifest ([07](07-ui-plugins.md#manifest)) and their
   signature ([04](04-plugin-host.md#signatures)), pins the publisher key, refuses core
   plugin packages, and lists the plugins bundled with the app (read-only) next to the
   installed ones. Packages are checked as the core checks them ([10](10-distribution.md#install)).
+  `path` is a `.kkp` file or a folder holding a `plugin.toml`, which is packed first.
+  With `replace`, a plugin installed earlier from a file or folder is replaced in place,
+  also by the same version; one from a registry, or bundled, is refused. Each listed
+  entry says whether it is `local` (installed from a file or folder) and carries its
+  package's `sha256`. The store's code is shared with `kumikit plugin add`, which
+  installs UI plugins into the same directory ([ADR 0049](../decisions/0049-plugin-authoring-workflow.md)).
 - **Client registry** ([ADR 0018](../decisions/0018-package-signing-and-registry.md)): the
   shell fetches UI plugins and themes from the client's registries, only when the user
   asks. `client_registry_search(query, refresh)` searches them (UI plugins and themes),
@@ -224,6 +230,14 @@ still load.
   full access to the app and to every connected core. Sandboxed panels and themes need no
   trust; panels show the methods and network hosts they may use. A disabled UI plugin's
   contributions disappear at once; its module stays loaded until the app restarts.
+- **Reload:** a local UI plugin (installed from a file or folder, for example with
+  `kumikit plugin add <folder> --replace`) has a **Reload** button, and the palette has
+  **Reload local UI plugins**, which also picks up local plugins installed since the app
+  started. Reloading disposes the plugin's contributions and registers them again with
+  its files fetched afresh (`?h=<sha256>` in the URL): open sandboxed panels remount, and
+  an inline module is imported again. Inline code that now asks for more (new network
+  hosts, web pages, core ports, or inline code where there was a panel) loses its trust
+  and waits to be trusted again. The old module stays in memory until the app restarts.
 - **Updates:** "Check for updates" (per core, and for this app) lists what the registries
   offer, apart from agents' updates, which it points to on the Agents page; nothing is
   applied until the user chooses an update. An update that widens

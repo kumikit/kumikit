@@ -132,6 +132,8 @@ pub(crate) struct Inner {
     pub(crate) default_home_dir: PathBuf,
     /// The database file, for its size in `stats`.
     database: PathBuf,
+    /// Recent log lines per plugin.
+    plugin_logs: crate::plugin_logs::PluginLogs,
 }
 
 /// What a kernel uses and runs now, for `core.stats`.
@@ -189,6 +191,7 @@ impl Kernel {
                 usage: Default::default(),
                 default_home_dir: config.default_home_dir,
                 database,
+                plugin_logs: Default::default(),
             }),
         };
         kernel.recover().await?;
@@ -245,6 +248,18 @@ impl Kernel {
     /// The current time from the configured clock.
     pub fn now(&self) -> Timestamp {
         self.inner.clock.now()
+    }
+
+    /// Recent log lines per plugin (`plugin.logs`).
+    pub fn plugin_logs(&self) -> &crate::plugin_logs::PluginLogs {
+        &self.inner.plugin_logs
+    }
+
+    /// Adds a line to a plugin's log buffer, stamped with the kernel's clock.
+    pub fn plugin_log(&self, plugin: &str, level: crate::plugin_logs::LogLevel, message: &str) {
+        self.inner
+            .plugin_logs
+            .push(plugin, self.now().0, level, message);
     }
 
     // ---- core config & activity ----

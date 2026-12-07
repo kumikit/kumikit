@@ -132,6 +132,8 @@ export interface PanelPlugin {
   id: string;
   entry: string;
   requires: string[];
+  /** The installed package's SHA-256: a reinstall loads the frame afresh. */
+  hash?: string;
 }
 
 function overlayProps(slot: string, props: unknown): PanelOverlayProps | undefined {
@@ -438,7 +440,7 @@ export function mountPanel(
     });
     cleanups.push(k.theme.onChange(() => send({ type: 'theme', tokens: { ...k.theme.tokens }, appearance: k.theme.appearance })));
   });
-  frame.src = k.platform.pluginUrl(plugin.id, plugin.entry);
+  frame.src = k.platform.pluginUrl(plugin.id, plugin.entry, plugin.hash);
   el.append(frame);
   return () => close();
 }

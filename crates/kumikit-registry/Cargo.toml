@@ -1,6 +1,6 @@
 [package]
 name = "kumikit-registry"
-description = "Kumikit plugin registries: the index format, fetching, install checks and the registry checker"
+description = "Kumikit plugin registries: the index format, fetching, install checks, the registry checker and the client plugin store"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,6 +17,7 @@ archive = ["dep:flate2", "dep:tar"]
 
 [dependencies]
 flate2 = { version = "1", optional = true }
+kumikit-assets.workspace = true
 kumikit-package.workspace = true
 kumikit-protocol.workspace = true
 semver = "1.0.28"

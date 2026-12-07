@@ -213,8 +213,12 @@ pub fn peek_manifest(file: &Path) -> Result<Manifest, String> {
 }
 
 /// Installs a package file, or a directory holding a `plugin.toml`, which is packed
-/// first exactly as `kumikit plugin pack` would.
-pub async fn install(host: &PluginHost, path: &str) -> Result<InstalledPlugin, RpcError> {
+/// first exactly as `kumikit plugin pack` would. With `replace`, see [`install_file`].
+pub async fn install(
+    host: &PluginHost,
+    path: &str,
+    replace: bool,
+) -> Result<InstalledPlugin, RpcError> {
     let path = Path::new(path);
     if !path.is_absolute() {
         return Err(RpcError::new(
@@ -222,22 +226,21 @@ pub async fn install(host: &PluginHost, path: &str) -> Result<InstalledPlugin, R
             "path must be absolute (a file or directory on the core's machine)",
         ));
     }
-    let view = if path.is_dir() {
+    if path.is_dir() {
         let packed = pack_dir(path.to_owned()).await?;
-        host.install(&packed.path().join("plugin.kkp"), PluginSource::File)
-            .await
-            .map_err(host_err)?
+        install_file(host, &packed.path().join("plugin.kkp"), replace).await
     } else {
-        host.install(path, PluginSource::File)
-            .await
-            .map_err(host_err)?
-    };
-    Ok(installed(host, &view).await)
+        install_file(host, path, replace).await
+    }
 }
 
 /// Installs a `.kkp` sent as bytes (base64) by a client on another machine. It is
 /// written to a private temporary file and installed like a file on this machine.
-pub async fn install_package(host: &PluginHost, base64: &str) -> Result<InstalledPlugin, RpcError> {
+pub async fn install_package(
+    host: &PluginHost,
+    base64: &str,
+    replace: bool,
+) -> Result<InstalledPlugin, RpcError> {
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(base64.trim())
@@ -255,8 +258,66 @@ pub async fn install_package(host: &PluginHost, base64: &str) -> Result<Installe
     .await
     .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?
     .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?;
+    install_file(host, &dir.path().join("plugin.kkp"), replace).await
+}
+
+/// Installs a package file as `source = "file"`. With `replace` and a plugin of the same id
+/// installed from a file, that plugin is replaced in place, also by the same version
+/// (`docs/spec/10-distribution.md#local-packages`): its data stays, and it keeps its grant
+/// and state when the new permissions are no wider. Wider ones leave it waiting for a new
+/// grant. A plugin from a registry, or bundled, is never replaced this way; a pinned
+/// signing key is checked as for an update.
+async fn install_file(
+    host: &PluginHost,
+    file: &Path,
+    replace: bool,
+) -> Result<InstalledPlugin, RpcError> {
+    let current = if replace {
+        let f = file.to_owned();
+        let manifest = tokio::task::spawn_blocking(move || peek_manifest(&f))
+            .await
+            .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?
+            .map_err(|e| RpcError::new(ErrorCode::InvalidParams, e))?;
+        host.manager()
+            .get(&manifest.id)
+            .ok()
+            .map(|view| (view, manifest))
+    } else {
+        None
+    };
+    let Some((view, manifest)) = current else {
+        let view = host
+            .install(file, PluginSource::File)
+            .await
+            .map_err(host_err)?;
+        return Ok(installed(host, &view).await);
+    };
+    let id = view.record.id.clone();
+    match &view.record.source {
+        PluginSource::File => {}
+        PluginSource::Registry(_) => {
+            return Err(RpcError::new(
+                ErrorCode::Conflict,
+                format!(
+                    "{id} was installed from a registry; update it with plugin.update, or remove it first"
+                ),
+            ));
+        }
+        PluginSource::Bundled => {
+            return Err(RpcError::new(
+                ErrorCode::Conflict,
+                format!("{id} is bundled with Kumikit; it cannot be replaced"),
+            ));
+        }
+    }
+    let widens = kumikit_registry::resolve::widens(
+        &crate::registry::current_permissions(&view),
+        &manifest.requested(),
+    );
+    let grant =
+        (view.record.granted.is_some() && !widens).then(|| manifest.permissions.to_grants());
     let view = host
-        .install(&dir.path().join("plugin.kkp"), PluginSource::File)
+        .update(&id, file, PluginSource::File, None, grant)
         .await
         .map_err(host_err)?;
     Ok(installed(host, &view).await)
@@ -279,6 +340,31 @@ async fn pack_dir(dir: std::path::PathBuf) -> Result<tempfile::TempDir, RpcError
     })
     .await
     .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?
+}
+
+/// `plugin.logs`: a plugin's recent log lines. Fails for a plugin that is not installed.
+pub fn logs(
+    host: &PluginHost,
+    id: &str,
+    limit: Option<u32>,
+) -> Result<kumikit_protocol::methods::PluginLogsResult, RpcError> {
+    host.manager().get(id).map_err(host_err)?;
+    let (lines, truncated) = host
+        .manager()
+        .kernel()
+        .plugin_logs()
+        .read(id, limit.map(|n| n as usize));
+    Ok(kumikit_protocol::methods::PluginLogsResult {
+        lines: lines
+            .into_iter()
+            .map(|l| kumikit_protocol::methods::PluginLogLine {
+                time: l.time,
+                level: l.level,
+                message: l.message,
+            })
+            .collect(),
+        truncated,
+    })
 }
 
 /// Grants and enables a plugin.

@@ -2,8 +2,8 @@
 
 The protocol is the only contract between a client and a core. It is defined in Rust in
 `kumikit-protocol`; TypeScript types in `@kumikit/protocol` are generated from it and never
-edited by hand. The npm package's version follows the protocol version (protocol 0.20 is
-`@kumikit/protocol` 0.20.0), and it is published with the UI SDK
+edited by hand. The npm package's version follows the protocol version (protocol 0.21 is
+`@kumikit/protocol` 0.21.0), and it is published with the UI SDK
 ([07](07-ui-plugins.md#sdk-packages)).
 
 ## Transports
@@ -216,7 +216,7 @@ and both sides ignore fields they do not know.
 | `core.shutdown` | `ifIdle?` | `{}`, sent before the core stops. When `ifIdle` is true and any turn is active or an unpaused queued message is ready to start, fails with `conflict` and leaves the core running (since 0.10). Otherwise running turns end as on any stop: the next start ends them as `core_restarted`. |
 | `provider.list` | — | `providers`: `{ id (qualified), name, plugin, icon?, readsLimits? }` for every available provider, read from manifests without activating anything. `icon` (since 0.11) is the manifest icon as a `data:` URL of an SVG or PNG. `readsLimits` (since 0.12) is present and true when a plugin's component exports the plan limits reader for it. |
 | `provider.models` | `provider` (qualified id) | `models`: `{ id, label, capabilities, options? }`. Activates the provider's plugin; an unknown provider gives `not_found`. `options` (since 0.11) lists the model's settings: `{ id, label, kind?, values: [{ value, label, description? }], default? }` ([05](05-providers.md#model-settings)). |
-| `plugin.install` | Exactly one of `path` on the core's machine (a `.kkp` file, or a directory holding a `plugin.toml`, packed as `kumikit plugin pack` would, and the packed archive's SHA-256 recorded), `package`, the bytes of a `.kkp` in base64 (so a client can install on a core on another machine; limited by the 8 MiB message), and `registry { id, version?, sha256?, registry? }` (`registry`: one index URL to use instead of the core's list), fetched by the core from its registries ([10](10-distribution.md#install)) | `plugin`, in state `installed`. Invalid packages and manifests fail with `invalid_params`, listing the problems; an id that is already installed fails with `conflict`; a hash, signature, pinned-key or index mismatch fails with `untrusted`; a registry that cannot be reached with `unavailable`; an id no registry lists with `not_found`. |
+| `plugin.install` | Exactly one of `path` on the core's machine (a `.kkp` file, or a directory holding a `plugin.toml`, packed as `kumikit plugin pack` would, and the packed archive's SHA-256 recorded), `package`, the bytes of a `.kkp` in base64 (so a client can install on a core on another machine; limited by the 8 MiB message), and `registry { id, version?, sha256?, registry? }` (`registry`: one index URL to use instead of the core's list), fetched by the core from its registries ([10](10-distribution.md#install)); `replace?` with `path` or `package` (since 0.21, see below) | `plugin`, in state `installed`. Invalid packages and manifests fail with `invalid_params`, listing the problems; an id that is already installed fails with `conflict`; a hash, signature, pinned-key or index mismatch fails with `untrusted`; a registry that cannot be reached with `unavailable`; an id no registry lists with `not_found`. |
 | `plugin.updates` | `refresh?` (revalidate the indexes now) | `updates`: `{ plugin, from, to, registry, requested, widens }` for each installed registry plugin whose registry offers a higher version. Applies nothing. |
 | `plugin.update` | `plugin`, `version`, `grant?` | `plugin`. Downloads and checks the version like an install, then replaces the old one. When `requested` widens the current grant, `grant` must equal the new `requested`, otherwise `conflict` and nothing changes; `conflict` also while one of the plugin's turns runs. |
 | `plugin.lock` | — | `lock`: the text of the core's `plugins.lock` ([10](10-distribution.md#lockfiles)) |
@@ -230,6 +230,25 @@ and both sides ignore fields they do not know.
 | `usage.summary` | `provider?` (qualified id), `days` (1–400, today included), `tzOffsetMinutes?` (the client's offset from UTC, east positive, −1080 to 1080; default 0) | `totals` (`{ inputTokens, outputTokens, cachedInputTokens, cost?, turns }`), `threads` (threads with a counted turn), `models` (`{ provider, model, …totals }`, most tokens first), `daily` (`{ date, tokens, cost? }`, the client's days, oldest first, days without usage left out). Counts the turns this core ran that reported usage, by the day they started ([03](03-kernel.md#usage)). `inputTokens` includes cached input; `cost` adds up the turns that reported one and is absent when none did. Out-of-range `days` or offset gives `invalid_params`. |
 | `usage.limits` | `provider?` | `providers`: `{ provider, limits?, observed? }` for every available provider in `provider.list` order, or the one asked for (`not_found` if unknown). `limits` is the latest snapshot (`{ plan?, account?, accountUrl?, windows }`, each window `{ id, label, group?, usedPercent (0–100), resetsAt?, model? }`); absent when none was reported or the provider said it has none. `observed` is when it was taken. |
 | `usage.refresh` | `provider` | `{ provider, limits?, observed }`. Asks the provider to read its plan limits now ([05](05-providers.md#usage-and-limits)). Within 60 s of the last refresh of that provider it returns the stored snapshot instead. `unsupported` for a provider without a reader (`ProviderInfo.readsLimits` absent), `plugin_failed` when the reader fails, `not_found` for an unknown provider. |
+
+### Additions in 0.21
+
+The plugin authoring loop ([ADR 0049](../decisions/0049-plugin-authoring-workflow.md)):
+
+- `plugin.install` gains `replace?`. With `path` or `package` and `replace: true`, a
+  plugin of the same id that was installed from a file (`source: "file"`) is replaced in
+  place, also by the same version, as an update would replace it: refused while one of
+  its turns runs, its kv and data directory kept, a pinned signing key checked. It keeps
+  its grant and state when the new permissions are no wider; wider ones leave it
+  disabled without a grant, waiting for `plugin.enable`. A plugin installed from a
+  registry or bundled is refused with `conflict`; `replace` with `registry` is
+  `invalid_params`. Without an installed plugin of that id, `replace` installs as usual.
+- `plugin.logs { plugin, limit? }` → `{ lines, truncated }`: the plugin's recent log
+  lines, oldest first, each `{ time, level, message }` (`level`: `trace`, `debug`,
+  `info`, `warn`, `error`), with secret values replaced by `[secret]`. `limit` keeps the
+  newest that many; `truncated` says older lines are missing. The lines are what the
+  plugin logged, its permission denials and its failures in this core run
+  ([04](04-plugin-host.md#logs)). `not_found` for a plugin that is not installed.
 
 ### Additions in 0.20
 

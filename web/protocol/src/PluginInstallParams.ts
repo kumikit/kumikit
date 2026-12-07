@@ -19,4 +19,11 @@ package?: string,
 /**
  * A plugin from the core's registries, which the core downloads and checks.
  */
-registry?: RegistryRef, };
+registry?: RegistryRef, 
+/**
+ * With `path` or `package`: replace a plugin of the same id that was installed from
+ * a file (never one from a registry or bundled), also by the same version. Its data
+ * is kept; it stays enabled if its permissions are no wider, and otherwise waits for
+ * a new grant (since 0.21).
+ */
+replace?: boolean, };
