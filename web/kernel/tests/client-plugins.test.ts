@@ -8,7 +8,7 @@ import { FakeCore, settle } from './fake-core';
 
 type Files = Record<string, string>;
 
-const ui = (id: string): ClientPluginEntry['manifest'] => ({ id, name: id, version: '1.0.0', kind: ['ui'], ui: { entry: 'index.js' } });
+const ui = (id: string): ClientManifest => ({ id, name: id, version: '1.0.0', kind: ['ui'], ui: { entry: 'index.js' } });
 
 const BUNDLED_THEMES = [
   { id: 'kumikit-light', name: 'Kumikit Light', appearance: 'light', tokens: { accent: '#00f', 'surface.panel': '#fff' } },
