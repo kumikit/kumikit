@@ -1,37 +1,38 @@
 # A Kumikit core plugin in Rust
 
 A provider that answers every message with the message itself: the smallest complete
-core plugin. Copy this folder to start your own.
+core plugin. Start a project from it with `kumikit plugin init core-rust <name>`.
 
 ## What you need
 
 - Rust with the `wasm32-wasip2` target: `rustup target add wasm32-wasip2`.
-- The `kumikit` command (it packs, signs and installs plugins).
+- The `kumikit` command (it checks, packs, signs and installs plugins).
 
 ## Make it yours
 
-1. In `package/plugin.toml`, set `id` to `<your publisher name>.<plugin name>`, and the
-   name, description and repository.
+1. In `package/plugin.toml`, set the name, description and repository. The id is
+   `<publisher>.<name>`; `local.<name>` is for your own computer only.
 2. Write your provider in `src/lib.rs`. If it starts a program, list the program in
    `[permissions] spawn`: users see "can start the `x` program, which runs with your full
-   user access" and grant it before anything runs.
-3. Make a publisher key once, outside any repository: `kumikit plugin keygen --name
-   yourname`. It prints your public key; keep the private key file secret and backed up.
+   user access" and grant it before anything runs. `kumikit plugin docs core-rust` lists
+   the host calls and the permissions they need.
 
-## Build, sign and try it
+## Build and try it
 
 ```sh
-KUMIKIT_KEY=~/.config/kumikit/keys/yourname.key ./build.sh
-kumikit plugin add yourname.echo-0.1.0.kkp
+./build.sh
+kumikit plugin check package
+kumikit plugin add package --replace
 ```
 
-`kumikit plugin add` shows who signed the package and what it may do, then asks. Start a
-thread with the Echo provider in the app.
+`kumikit plugin add` shows what the plugin may do, then asks. Start a thread with the
+Echo provider in the app. After a change, run `./build.sh` and `add --replace` again;
+`kumikit plugin logs yourname.echo` shows what it logged.
 
 ## Publish it
 
-Upload the `.kkp` (for example as a GitHub release asset) and open a pull request on the
-registry with `publishers/<you>.toml` (your public key) and `plugins/<you>/<name>.toml`
-(see [docs/spec/10-distribution.md](../../docs/spec/10-distribution.md#registry)).
-Kumikit's interfaces are 0.x until 1.0: the official registry accepts early publishers
-only until then.
+Make a publisher key once, outside any repository (`kumikit plugin keygen --name
+<publisher>`), build signed with `KUMIKIT_KEY=<key file> ./build.sh`, upload the `.kkp`
+and write the registry entry with `kumikit plugin registry-entry`. `kumikit plugin docs
+publish` has the steps. Kumikit's interfaces are 0.x until 1.0: the official registry
+accepts early publishers only until then.

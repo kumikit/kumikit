@@ -95,8 +95,9 @@ runtime only if it is missing when you install.
 - [Remote connectivity](docs/remote.md): connecting to remote cores over TLS with pairing,
   through SSH, or via the browser client.
 - [Specification](docs/spec/README.md): how Kumikit works.
-- [Plugin templates](templates/README.md): start a core plugin (Rust), a UI plugin (Svelte)
-  or a theme; sign it with `kumikit plugin keygen` and `kumikit plugin pack --key`.
+- [Plugin templates](templates/README.md): start an ACP agent provider, a core plugin
+  (Rust), a UI plugin (Svelte) or both with `kumikit plugin init`; `kumikit plugin docs`
+  has the guides, and `kumikit plugin keygen` and `kumikit plugin pack --key` sign it.
 - [Decisions](docs/decisions/README.md): why it works that way.
 - [Contributing](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) (rules for humans and coding agents).
 - [Security](SECURITY.md).

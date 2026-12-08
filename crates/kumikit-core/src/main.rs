@@ -236,6 +236,54 @@ enum PluginAction {
         /// Directory with plugin.toml and the files it names.
         dir: PathBuf,
     },
+    /// Start a plugin project from a template, with an AGENTS.md for its loop.
+    Init {
+        /// provider-acp, core-rust, ui-panel or core-and-ui.
+        kind: String,
+        /// The project's name: its folder, crate and npm package (lowercase, digits, dashes).
+        name: String,
+        /// The plugin id. Default: local.<name>, for this computer only.
+        #[arg(long, value_name = "PUBLISHER.NAME")]
+        id: Option<String>,
+        /// Where to write it. Default: ./<name>.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Print a guide to writing plugins, or the list of guides.
+    Docs {
+        /// The topic, for example overview, core-rust, ui-panel or manifest-core.
+        topic: Option<String>,
+    },
+    /// Print the plugin guides as an agent skill (SKILL.md), or write it into a skills
+    /// folder.
+    Skill {
+        /// Write <dir>/kumikit-plugins/SKILL.md instead of printing it.
+        #[arg(long, value_name = "DIR")]
+        out: Option<PathBuf>,
+        /// Replace an existing SKILL.md.
+        #[arg(long, requires = "out")]
+        force: bool,
+    },
+    /// Write a registry entry (publisher and plugin files) for a signed .kkp.
+    RegistryEntry {
+        /// The signed package.
+        file: PathBuf,
+        /// Where the package is downloaded from (https).
+        #[arg(long)]
+        url: String,
+        /// The registry checkout to write into. Default: the current directory.
+        #[arg(long, value_name = "DIR", default_value = ".")]
+        out: PathBuf,
+        /// A GitHub login that may change the publisher's files (repeatable).
+        #[arg(long, value_name = "LOGIN")]
+        github: Vec<String>,
+        /// The publisher's display name, for a new publisher file.
+        #[arg(long, value_name = "NAME")]
+        publisher_name: Option<String>,
+        /// Mark the publisher early (the official registry before 1.0).
+        #[arg(long)]
+        early: bool,
+    },
     /// Show a plugin's recent log lines, kept in memory by the running core.
     Logs {
         /// Plugin id.
@@ -529,6 +577,32 @@ async fn run_plugin(
             }
         }
         PluginAction::Check { dir } => cli::check(&dir, out),
+        PluginAction::Init {
+            kind,
+            name,
+            id,
+            dir,
+        } => cli::init(&kind, &name, id.as_deref(), dir.as_deref(), out),
+        PluginAction::Docs { topic } => cli::docs(topic.as_deref(), out),
+        PluginAction::Skill { out: dir, force } => cli::skill(dir.as_deref(), force, out),
+        PluginAction::RegistryEntry {
+            file,
+            url,
+            out: registry,
+            github,
+            publisher_name,
+            early,
+        } => cli::registry_entry(
+            &file,
+            &cli::EntryOptions {
+                url,
+                registry,
+                github,
+                publisher_name,
+                early,
+            },
+            out,
+        ),
         PluginAction::Logs { id, lines } => {
             cli::logs(&target(socket, data_dir)?, &id, lines, out).await
         }

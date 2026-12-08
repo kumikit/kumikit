@@ -279,6 +279,63 @@ The authoring loop ([ADR 0049](../decisions/0049-plugin-authoring-workflow.md)):
   publisher, [below](#registry)), so one can never collide with a published plugin;
   `add` and `check` say so.
 
+### Authoring
+
+```sh
+kumikit plugin init <kind> <name> [--id <publisher>.<name>] [--dir <dir>]
+kumikit plugin docs [<topic>]
+kumikit plugin skill [--out <dir>] [--force]
+kumikit plugin registry-entry <file.kkp> --url <url> [--out <registry>] [--github <login>]… [--publisher-name <name>] [--early]
+```
+
+These commands help a person or a coding agent write a plugin
+([ADR 0049](../decisions/0049-plugin-authoring-workflow.md)). They read only what the
+`kumikit` binary carries and local files; none talks to a core or the network. What they
+carry is embedded at build time by `kumikit-authoring`: the guides in
+`docs/plugin-authoring/`, the templates in `templates/`, the manifest JSON Schemas
+(`sdk/schema/`), the newest UI SDK API snapshot (`web/sdk/api/`: slots and tokens), the UI
+SDK's TypeScript API, and the WIT packages the Rust SDK crates carry. So the guidance always
+matches the installed Kumikit's SDKs and interfaces; guides name versions through
+placeholders filled in at build time.
+
+- `init` makes a project from a template: `provider-acp` (a manifest-only provider for
+  an ACP agent), `core-rust` (a Rust provider), `ui-panel` (a sandboxed Svelte panel) or
+  `core-and-ui` (a Rust core plugin with methods, topics and workspace files, plus a panel
+  that requires it). `<name>` (lowercase letters, digits and dashes, starting with a
+  letter) names the folder (default `./<name>`), the crate and the npm package; the id
+  defaults to `local.<name>`. Each template's `kumikit-template.toml` lists the literal
+  strings `init` replaces in every text file, in one pass, longest first, and the
+  project's packages. The folder must not exist or must be empty. The project depends on
+  the published `0.x` SDKs only and gets an `AGENTS.md` with its build, `check`, `add
+  --replace`, Reload, `logs` and publishing steps.
+- `docs` prints a topic: `overview`, `core-rust`, `provider-acp`, `tool-plugin`,
+  `ui-panel`, `ui-inline`, `manifest-core`, `manifest-ui`, `wit`, `ui-sdk`, `tokens`,
+  `local-dev`, `publish`. A topic is its guide followed by the sources it covers
+  (`manifest-core` and `manifest-ui` their JSON Schemas, `ui-sdk` the slots, `tokens` the
+  tokens, `wit` the list of current packages, `overview` the templates). Also
+  `wit/<package>[@<version>]`, `ui-sdk/panel`, `ui-sdk/index` and `schema/<name>` print
+  one source. Without a topic it lists them; an unknown topic fails.
+- `skill` prints the same guidance as a standard agent skill (`SKILL.md`, name
+  `kumikit-plugins`) that points at `kumikit plugin docs`, for agents used outside
+  Kumikit. With `--out <dir>` it writes `<dir>/kumikit-plugins/SKILL.md`, refusing to
+  replace one without `--force`. Nothing writes a skill unless asked.
+- `registry-entry` writes the files a [registry](#registry) pull request needs for a
+  signed package: `publishers/<publisher>.toml` (the package's key, `--github` logins,
+  `--publisher-name`, `--early`) and `plugins/<publisher>/<name>.toml` (the manifest's
+  name, description, repository, license and kind, and a `[[versions]]` entry with the
+  URL, the package's SHA-256 and the fields the registry copies from the manifest). In an
+  existing checkout (`--out`, default the current directory) it adds the version to the
+  plugin file and logins to the publisher file. It refuses an unsigned package, a `local`
+  or `test` id, a URL that is not `https` (or `http` on a loopback host), a version the
+  plugin file already has, and a key other than the publisher file's. The files are read
+  back as the registry's checker reads them before anything is written.
+- CI keeps this true: unit tests check that every topic resolves with no placeholder
+  left, that embedded versions equal the SDK crates' and `@kumikit/ui-sdk`'s, that the
+  templates depend on those versions and name current worlds and real tokens;
+  `scripts/check-docs.sh` checks that every topic has a guide; and
+  `scripts/check-templates.sh` runs `init`, `check`, the project's `build.sh` (build and
+  pack, signed) and install for every template kind.
+
 ### Remote access commands
 
 - `kumikit serve --listen <host[:port]> [--tls-cert <pem> --tls-key <pem>] [--web <dir>]`

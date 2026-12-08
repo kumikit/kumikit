@@ -1,0 +1,34 @@
+# plugin.toml for UI plugins
+
+```toml
+id = "local.my-panel"
+name = "My panel"
+version = "0.1.0"
+description = "One line."
+license = "MIT"
+repository = "https://github.com/you/my-panel"
+kind = ["ui"]
+api = "{{ui_api_range}}"                 # the UI SDK version range it targets
+
+[ui]
+entry = "index.html"            # iframe: an HTML file; inline: an ES module
+isolation = "iframe"            # iframe (sandboxed panel) | inline (trusted module)
+network = []                    # iframe only: https hosts it may fetch from
+webview = false                 # may open browser webviews
+ports = false                   # may open forwarded ports
+
+[requires]
+core = ["local.my-plugin@^0.1"] # core plugins it needs, enabled at these versions
+
+[contributes]
+slots = [
+  { slot = "inspector.tab", id = "main", title = "Main", placements = ["inspector.tab", "sidebar.section", "view"] },
+  { slot = "statusbar.button", id = "count", title = "Count", text = "0", opens = { in = "popover" } },
+]
+settings = "settings.schema.json"   # a settings page drawn by the app; values in client storage
+```
+
+The slots, and which isolation may use each, are in `kumikit plugin docs ui-sdk`. Its
+contributions show only while the tab's core meets every `requires.core` entry. Beyond the
+schema below, `kumikit plugin check` checks the files it names and the settings schema; the
+app checks slot names when it loads the plugin.

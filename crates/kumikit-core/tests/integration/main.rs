@@ -7,6 +7,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod authoring;
 mod cli;
 mod client_api;
 mod client_interface;

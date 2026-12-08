@@ -1,0 +1,8 @@
+# Read by `kumikit plugin init provider-acp`; not copied into the project.
+kind = "provider-acp"
+summary = "an agent provider for an agent that speaks ACP: a manifest, no code"
+packages = [{ dir = "package", id = "{id}", side = "core" }]
+
+[replace]
+"yourname.my-agent" = "{id}"
+"https://github.com/yourname/kumikit-my-agent" = "https://github.com/{publisher}/{name}"

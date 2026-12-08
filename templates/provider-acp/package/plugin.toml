@@ -1,0 +1,19 @@
+# A provider for an agent that speaks the Agent Client Protocol. It has no code: Kumikit's
+# ACP backend (kumikit.provider-acp) runs the program in `acp`. `kumikit plugin docs
+# provider-acp` lists every field of the `acp` table.
+id = "yourname.my-agent"
+name = "My agent"
+version = "0.1.0"
+description = "Runs my agent through the Agent Client Protocol."
+license = "MIT"
+repository = "https://github.com/yourname/kumikit-my-agent"
+kind = ["provider"]
+api = "^0.2"
+
+# The program; users see "can start the `my-agent-acp` program, which runs with your full
+# user access" and grant it before anything runs.
+[permissions]
+spawn = ["my-agent-acp"]
+
+[contributes]
+providers = [{ id = "agent", name = "My agent", acp = { command = "my-agent-acp", args = [] } }]

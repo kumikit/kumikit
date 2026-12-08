@@ -1,0 +1,10 @@
+# Read by `kumikit plugin init ui-panel`; not copied into the project.
+kind = "ui-panel"
+summary = "a sandboxed UI panel in Svelte and Vite (it lists the core's plugins)"
+needs = ["Node.js 24 or newer; run `npm install` once."]
+packages = [{ dir = "package", id = "{id}", side = "ui" }]
+
+[replace]
+"yourname.panel" = "{id}"
+"my-panel" = "{name}"
+"https://github.com/yourname/kumikit-panel" = "https://github.com/{publisher}/{name}"

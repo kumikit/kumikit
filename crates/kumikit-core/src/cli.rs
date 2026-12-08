@@ -1,4 +1,5 @@
-//! `kumikit plugin add/list/remove/pack/check/logs` (`docs/spec/10-distribution.md#local-packages`).
+//! `kumikit plugin add/list/remove/pack/check/logs` (`docs/spec/10-distribution.md#local-packages`),
+//! and the authoring commands `init/docs/skill/registry-entry` (`authoring`).
 //!
 //! The commands talk `plugin.*` to the running core. When none runs, they take the data
 //! directory's lock and open the plugin host in-process, then do the same calls; both
@@ -22,8 +23,10 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::lock::DataDirLock;
 
+mod authoring;
 mod registry;
 mod update;
+pub use authoring::{EntryOptions, docs, init, registry_entry, skill};
 pub use registry::{
     add_by_id, is_package_path, lock_export, lock_import, registry_add, registry_list,
     registry_remove, search, update,

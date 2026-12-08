@@ -40,6 +40,7 @@ crates/
   kumikit-protocol/      # protocol types, method table, local address; generates TypeScript
   kumikit-package/       # .kkp packing and defensive unpacking, shared by core and shell
   kumikit-assets/        # UI files: path checks, MIME types, CSPs, UI manifest structure; shell, core, registry checker
+  kumikit-authoring/     # plugin guides, templates, schemas, slots, tokens and WIT, embedded at build time
   kumikit-registry/      # registry index, signed release manifests, fetching, resolution, install-time checks, the client plugin store
   kumikit-registry-tool/ # `kumikit-registry check | build-index | release-manifest`, run by CI
   kumikit-theme/         # theme checks (token types, contrast) for `kumikit theme check`
@@ -59,6 +60,7 @@ sdk/
   rust-provider/         # kumikit-provider crate: the provider world, on top of kumikit-plugin
   rust-tool/             # kumikit-tool crate: the tool world (tool gateway), on top of kumikit-plugin
   schema/                # JSON Schema of plugin.toml
+docs/plugin-authoring/   # the guides `kumikit plugin docs` prints
 plugins/                 # preinstalled first-party plugins, built with the public SDKs only
   provider-acp/
   threads/
@@ -66,7 +68,7 @@ plugins/                 # preinstalled first-party plugins, built with the publ
   ui-settings/
   ui-usage/
 themes/                  # bundled theme resource files (*.json)
-templates/               # plugin author templates: core plugin (Rust), UI plugin (Svelte)
+templates/               # plugin author templates for `kumikit plugin init`: ACP provider, core (Rust), UI (Svelte), both
 test-plugins/            # plugins and helper programs used only by tests
 docs/
   spec/                  # this specification
@@ -81,6 +83,8 @@ kumikit-protocol  ←  kumikit-shell
 kumikit-package   ←  kumikit-plugin-host, kumikit-registry, kumikit-core, kumikit-shell
 kumikit-registry  ←  kumikit-core, kumikit-shell, kumikit-registry-tool
 kumikit-plugin-host ← kumikit-registry-tool (to validate core manifests as install does)
+kumikit-registry-tool ← kumikit-core (`kumikit plugin registry-entry`)
+kumikit-authoring ←  kumikit-core
 kumikit-theme     ←  kumikit-core
 kumikit-assets    ←  kumikit-core, kumikit-shell, kumikit-registry, kumikit-registry-tool
 @kumikit/protocol ←  web/kernel, web/sdk
@@ -95,6 +99,11 @@ wit/              ←  kumikit-plugin-host, sdk/rust*, plugins/*, test-plugins/*
   `kumikit-assets`; `kumikit-theme` on nothing in the workspace. Neither knows kernel
   types. The client plugin store lives in `kumikit-registry` so that the shell and
   `kumikit plugin add` share it ([ADR 0049](../decisions/0049-plugin-authoring-workflow.md)).
+- `kumikit-authoring` depends on nothing in the workspace and does no I/O: its build
+  script embeds `docs/plugin-authoring/`, `templates/`, `sdk/schema/`, the newest
+  `web/sdk/api/` snapshot, the UI SDK's TypeScript API and the WIT packages the SDK crates
+  carry, so a future core plugin can serve the same guides
+  ([ADR 0049](../decisions/0049-plugin-authoring-workflow.md)).
 - `templates/` are built like third-party projects: outside the cargo and npm workspaces,
   against the public SDKs only.
 - `kumikit-shell` and `web/` never depend on `kumikit-kernel`: the client knows the core
