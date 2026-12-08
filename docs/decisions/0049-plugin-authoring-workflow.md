@@ -39,7 +39,9 @@ registry or bundled plugins must keep their provenance.
    topics: `overview`, `core-rust`, `provider-acp`, `tool-plugin`, `ui-panel`,
    `ui-inline`, `manifest-core`, `manifest-ui`, `wit`, `ui-sdk`, `tokens`, `local-dev`,
    `publish`. `kumikit plugin check` stays in the CLI, so the plugin needs no file
-   permissions. (#54)
+   permissions. It reads the guides from `kumikit-authoring`, a data-only crate; that is
+   the one dependency of a first-party plugin outside the public SDKs, allowed because it
+   gives no host access ([01](../spec/01-architecture.md#dependency-rules)). (#54)
 3. **One source of truth, checked in CI.** The machine-readable sources (`sdk/schema/`,
    the current `wit/` packages, `web/sdk/api/`, `templates/`) are embedded at build time
    next to curated prose (`docs/plugin-authoring/`), shared by `kumikit plugin docs`,

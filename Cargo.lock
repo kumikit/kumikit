@@ -2968,6 +2968,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kumikit-plugin-dev"
+version = "0.1.0"
+dependencies = [
+ "kumikit-authoring",
+ "kumikit-tool",
+ "serde_json",
+]
+
+[[package]]
 name = "kumikit-plugin-host"
 version = "0.1.0"
 dependencies = [

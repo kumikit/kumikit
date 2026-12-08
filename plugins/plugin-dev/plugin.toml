@@ -1,0 +1,23 @@
+# Plugin authoring guidance for agents, through Kumikit's MCP tool gateway (ADR 0049).
+id = "kumikit.plugin-dev"
+name = "Plugin authoring guide"
+version = "0.1.0"
+description = "Gives agents Kumikit's plugin authoring guides, schemas, WIT and UI SDK reference, matched to this core's version."
+license = "MIT"
+repository = "https://github.com/kumikit/kumikit"
+kind = ["tool"]
+api = "^0.2"
+
+[runtime]
+wasm = "plugin.wasm"
+worlds = ["kumikit:tool/plugin@0.1.0"]
+
+# No permissions: it only returns text built into it.
+[permissions]
+
+[[contributes.tools]]
+name = "plugin_guide"
+title = "Kumikit plugin guide"
+description = "Guides for writing Kumikit plugins. No topic: index."
+input = "tools/plugin_guide.schema.json"
+effect = "read"

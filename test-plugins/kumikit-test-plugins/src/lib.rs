@@ -61,3 +61,9 @@ pub const THREADS_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_THREADS");
 
 /// The `kumikit.threads` plugin's directory (manifest and tool schemas).
 pub const THREADS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/threads");
+
+/// The `kumikit.plugin-dev` plugin's component (`plugins/plugin-dev`).
+pub const PLUGIN_DEV_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_PLUGIN_DEV");
+
+/// The `kumikit.plugin-dev` plugin's directory (manifest and tool schema).
+pub const PLUGIN_DEV_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/plugin-dev");

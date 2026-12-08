@@ -63,6 +63,7 @@ sdk/
 docs/plugin-authoring/   # the guides `kumikit plugin docs` prints
 plugins/                 # preinstalled first-party plugins, built with the public SDKs only
   provider-acp/
+  plugin-dev/
   threads/
   ui-chat/
   ui-settings/
@@ -84,7 +85,7 @@ kumikit-package   ←  kumikit-plugin-host, kumikit-registry, kumikit-core, kumi
 kumikit-registry  ←  kumikit-core, kumikit-shell, kumikit-registry-tool
 kumikit-plugin-host ← kumikit-registry-tool (to validate core manifests as install does)
 kumikit-registry-tool ← kumikit-core (`kumikit plugin registry-entry`)
-kumikit-authoring ←  kumikit-core
+kumikit-authoring ←  kumikit-core, plugins/plugin-dev
 kumikit-theme     ←  kumikit-core
 kumikit-assets    ←  kumikit-core, kumikit-shell, kumikit-registry, kumikit-registry-tool
 @kumikit/protocol ←  web/kernel, web/sdk
@@ -102,14 +103,18 @@ wit/              ←  kumikit-plugin-host, sdk/rust*, plugins/*, test-plugins/*
 - `kumikit-authoring` depends on nothing in the workspace and does no I/O: its build
   script embeds `docs/plugin-authoring/`, `templates/`, `sdk/schema/`, the newest
   `web/sdk/api/` snapshot, the UI SDK's TypeScript API and the WIT packages the SDK crates
-  carry, so a future core plugin can serve the same guides
+  carry, so `kumikit.plugin-dev` serves the same guides
   ([ADR 0049](../decisions/0049-plugin-authoring-workflow.md)).
 - `templates/` are built like third-party projects: outside the cargo and npm workspaces,
   against the public SDKs only.
 - `kumikit-shell` and `web/` never depend on `kumikit-kernel`: the client knows the core
   only through the protocol.
 - `plugins/*` and `test-plugins/*` depend only on `wit/`, `sdk/`, `web/sdk` and
-  `@kumikit/protocol` (test helpers may also use test-only crates).
+  `@kumikit/protocol` (test helpers may also use test-only crates). One exception:
+  `plugins/plugin-dev` also depends on `kumikit-authoring`, which is data only (embedded
+  text, no host access), so the guides it serves are the ones `kumikit plugin docs`
+  prints ([ADR 0049](../decisions/0049-plugin-authoring-workflow.md)). `kumikit-authoring`
+  must therefore keep building for `wasm32-wasip2`.
 - No crate or package outside `plugins/` and `test-plugins/` names a plugin;
   `scripts/check-plugin-names.sh` checks `crates/`, `web/kernel/src` and `web/sdk/src`.
 

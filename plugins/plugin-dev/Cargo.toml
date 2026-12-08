@@ -1,0 +1,21 @@
+[package]
+name = "kumikit-plugin-dev"
+description = "The plugin_guide agent tool: Kumikit's plugin authoring guides, matched to the core that serves them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+# Data only: the guides, templates, schemas and WIT embedded at build time (ADR 0049).
+kumikit-authoring.workspace = true
+kumikit-tool.workspace = true
+serde_json = "1.0.154"

@@ -142,6 +142,7 @@ jobs:
           cargo build --locked --release --target wasm32-wasip2 \
             -p kumikit-provider-acp \
             -p kumikit-threads \
+            -p kumikit-plugin-dev \
             -p kumikit-test-probe
 
       - name: Stage and pack production kumikit and kumikit-registry
@@ -161,7 +162,7 @@ jobs:
           "./stage/cli/kumikit${BIN_EXT}" --version
           "./stage/registry/kumikit-registry${BIN_EXT}" --help >/dev/null
 
-          # Pack bundled core plugins (provider-acp, threads) alongside the CLI binary so
+          # Pack bundled core plugins (provider-acp, threads, plugin-dev) alongside the CLI binary so
           # headless servers and SSH-synced remote cores have them out of the box.
           pack_core_plugin() {
             local src="$1"
@@ -183,6 +184,7 @@ jobs:
           }
           pack_core_plugin plugins/provider-acp target/wasm32-wasip2/release/kumikit_provider_acp.wasm acp.schema.json
           pack_core_plugin plugins/threads target/wasm32-wasip2/release/kumikit_threads.wasm tools
+          pack_core_plugin plugins/plugin-dev target/wasm32-wasip2/release/kumikit_plugin_dev.wasm tools
 
           pack_dir() {
             local src="$1"
