@@ -164,7 +164,7 @@ fn template_text(t: &Template, rel: &str) -> String {
 
 #[test]
 fn templates_use_the_current_sdks_and_interfaces() {
-    let kinds: Vec<String> = templates().into_iter().map(|t| t.kind).collect();
+    let kinds: Vec<&str> = templates().iter().map(|t| t.kind).collect();
     assert_eq!(
         kinds,
         ["provider-acp", "core-rust", "ui-panel", "core-and-ui"]
@@ -174,9 +174,9 @@ fn templates_use_the_current_sdks_and_interfaces() {
         v[..v.rfind('.').unwrap()].to_owned()
     };
     for t in templates() {
-        for p in &t.packages {
+        for p in t.packages {
             let m: toml::Value =
-                toml::from_str(&template_text(&t, &format!("{}/plugin.toml", p.dir))).unwrap();
+                toml::from_str(&template_text(t, &format!("{}/plugin.toml", p.dir))).unwrap();
             let api = m["api"].as_str().unwrap();
             match p.side {
                 Side::Core => {
@@ -201,8 +201,8 @@ fn templates_use_the_current_sdks_and_interfaces() {
         }
     }
     let req = |t: &str, file: &str, krate: &str, key: &str| {
-        let t = templates().into_iter().find(|x| x.kind == t).unwrap();
-        let text = template_text(&t, file);
+        let t = templates().iter().find(|x| x.kind == t).unwrap();
+        let text = template_text(t, file);
         assert!(
             text.contains(&format!("{krate} = \"{}\"", version(key).unwrap())),
             "{file} of {} depends on {krate} {}",
@@ -226,9 +226,9 @@ fn templates_use_the_current_sdks_and_interfaces() {
         ("ui-panel", "package.json"),
         ("core-and-ui", "ui/package.json"),
     ] {
-        let t = templates().into_iter().find(|x| x.kind == kind).unwrap();
+        let t = templates().iter().find(|x| x.kind == kind).unwrap();
         assert!(
-            template_text(&t, file).contains(&format!(
+            template_text(t, file).contains(&format!(
                 "\"@kumikit/ui-sdk\": \"^{}\"",
                 version("ui_sdk_version").unwrap()
             )),
@@ -270,14 +270,14 @@ fn every_css_token_named_is_a_token() {
 #[test]
 fn generate_replaces_the_template_names() {
     for t in templates() {
-        let files = generate(&t.kind, "notes-app", Some("acme.notes")).unwrap();
+        let files = generate(t.kind, "notes-app", Some("acme.notes")).unwrap();
         assert!(files.iter().any(|f| f.path == "AGENTS.md"));
         assert!(!files.iter().any(|f| f.path == TEMPLATE_FILE));
         for f in &files {
             let text = s(&f.contents);
-            for old in t.replace.keys() {
+            for (old, _) in t.replace {
                 assert!(
-                    !text.contains(old.as_str()),
+                    !text.contains(old),
                     "{}: {} still has {old}",
                     t.kind,
                     f.path
@@ -291,7 +291,7 @@ fn generate_replaces_the_template_names() {
             );
             assert_eq!(f.executable, f.path.ends_with(".sh"));
         }
-        for p in &t.packages {
+        for p in t.packages {
             let m = files
                 .iter()
                 .find(|f| f.path == format!("{}/plugin.toml", p.dir))

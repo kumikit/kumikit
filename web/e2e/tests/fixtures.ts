@@ -13,6 +13,11 @@ import { test as base, expect, type Locator, type Page } from '@playwright/test'
 
 import { writeKkp } from './kkp';
 
+/** How long a test waits for the core's bundled plugins: the core seeds them after it is
+ * ready, compiling each component in turn (a debug build on a slow runner takes seconds
+ * per plugin). */
+export const SEEDING_TIMEOUT = 45_000;
+
 export const ROOT = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const TARGET = process.env.CARGO_TARGET_DIR ?? join(ROOT, 'target');
 const BUNDLE = join(ROOT, 'target/bundle');

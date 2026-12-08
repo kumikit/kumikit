@@ -13,7 +13,7 @@ import { createInterface } from 'node:readline';
 import AxeBuilder from '@axe-core/playwright';
 import { test as base, expect, type Page } from '@playwright/test';
 
-import { command, openAgents, ROOT, chooseAgent } from './fixtures';
+import { command, openAgents, ROOT, chooseAgent, SEEDING_TIMEOUT } from './fixtures';
 import { writeKkp } from './kkp';
 
 const TARGET = process.env.CARGO_TARGET_DIR ?? join(ROOT, 'target');
@@ -138,7 +138,7 @@ test('pair a browser, then the M2 flow through the core it came from', async ({ 
   await expect(region.getByRole('listitem').filter({ hasText: 'test.recorded' })).toContainText('Enabled');
   // The recorded provider runs on provider-acp, which the core seeds after it is ready.
   await command(page, 'Manage plugins');
-  await expect(page.getByRole('region', { name: /On this core/ }).getByRole('listitem').filter({ hasText: 'kumikit.provider-acp' })).toContainText('Enabled');
+  await expect(page.getByRole('region', { name: /On this core/ }).getByRole('listitem').filter({ hasText: 'kumikit.provider-acp' })).toContainText('Enabled', { timeout: SEEDING_TIMEOUT });
   await page.getByRole('button', { name: 'Close', exact: true }).click();
 
   // A folder on the core's machine is typed.
