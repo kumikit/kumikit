@@ -2859,6 +2859,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kumikit-authoring"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror 2.0.21",
+ "toml 1.2.1+spec-1.1.0",
+]
+
+[[package]]
 name = "kumikit-core"
 version = "0.1.0"
 dependencies = [
@@ -2875,6 +2884,7 @@ dependencies = [
  "jiff",
  "jsonschema",
  "kumikit-assets",
+ "kumikit-authoring",
  "kumikit-kernel",
  "kumikit-package",
  "kumikit-plugin-host",

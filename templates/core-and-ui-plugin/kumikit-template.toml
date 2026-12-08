@@ -1,0 +1,17 @@
+# Read by `kumikit plugin init core-and-ui`; not copied into the project.
+kind = "core-and-ui"
+summary = "a core plugin in Rust with methods, topics and workspace files, plus a Svelte panel that shows them"
+needs = [
+  "Rust with the `wasm32-wasip2` target (`rustup target add wasm32-wasip2`).",
+  "Node.js 24 or newer; run `npm install` in `ui/` once.",
+]
+packages = [
+  { dir = "core/package", id = "{id}", side = "core" },
+  { dir = "ui/package", id = "{id}-ui", side = "ui" },
+]
+
+[replace]
+"yourname.files" = "{id}"
+"my-files" = "{name}"
+"my_files" = "{name_snake}"
+"https://github.com/yourname/kumikit-files" = "https://github.com/{publisher}/{name}"

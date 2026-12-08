@@ -1,0 +1,12 @@
+# Read by `kumikit plugin init core-rust`; not copied into the project.
+kind = "core-rust"
+summary = "an agent provider in Rust, built as a WASM component (it echoes each message)"
+needs = ["Rust with the `wasm32-wasip2` target (`rustup target add wasm32-wasip2`)."]
+packages = [{ dir = "package", id = "{id}", side = "core" }]
+
+# Literal text replaced in every file, longest first, in one pass.
+[replace]
+"yourname.echo" = "{id}"
+"my-provider" = "{name}"
+"my_provider" = "{name_snake}"
+"https://github.com/yourname/kumikit-echo" = "https://github.com/{publisher}/{name}"

@@ -57,7 +57,7 @@
     margin: 0;
     background: var(--kk-surface-panel, Canvas);
     color: var(--kk-text-primary, CanvasText);
-    font: var(--kk-font-size-body, 13px) var(--kk-font-ui, sans-serif);
+    font: var(--kk-font-size-base, 13px) var(--kk-font-ui, sans-serif);
   }
   .files {
     padding: 8px;

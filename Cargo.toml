@@ -5,6 +5,7 @@ members = [
   "crates/kumikit-kernel",
   "crates/kumikit-package",
   "crates/kumikit-assets",
+  "crates/kumikit-authoring",
   "crates/kumikit-registry",
   "crates/kumikit-registry-tool",
   "crates/kumikit-theme",
@@ -45,6 +46,7 @@ kumikit-protocol = { path = "crates/kumikit-protocol" }
 kumikit-kernel = { path = "crates/kumikit-kernel" }
 kumikit-package = { path = "crates/kumikit-package" }
 kumikit-assets = { path = "crates/kumikit-assets" }
+kumikit-authoring = { path = "crates/kumikit-authoring" }
 kumikit-registry = { path = "crates/kumikit-registry" }
 kumikit-plugin-host = { path = "crates/kumikit-plugin-host" }
 kumikit-plugin = { path = "sdk/rust", version = "0.1.0" }

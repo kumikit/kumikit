@@ -1,0 +1,7 @@
+core/target/
+core/Cargo.lock
+core/package/plugin.wasm
+ui/node_modules/
+ui/package/dist/
+*.kkp
+*.key

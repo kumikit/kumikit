@@ -1,5 +1,6 @@
 #!/bin/sh
-# Documentation checks: AGENTS.md stays small, and relative Markdown links resolve.
+# Documentation checks: AGENTS.md stays small, relative Markdown links resolve, and every
+# plugin authoring topic has its guide.
 # Usage: sh scripts/check-docs.sh   (run from the repository root)
 set -eu
 
@@ -37,6 +38,19 @@ if [ -s /tmp/kumikit-check-docs.$$ ]; then
   status=1
 fi
 rm -f /tmp/kumikit-check-docs.$$
+
+# Every plugin authoring topic (`kumikit plugin docs <topic>`) has its guide.
+topics=$(sed -n 's/^ *name: "\([a-z-]*\)",$/\1/p' crates/kumikit-authoring/src/lib.rs)
+if [ -z "$topics" ]; then
+  echo "no plugin authoring topics found in crates/kumikit-authoring/src/lib.rs" >&2
+  status=1
+fi
+for topic in $topics; do
+  if [ ! -f "docs/plugin-authoring/$topic.md" ]; then
+    echo "plugin authoring topic $topic has no docs/plugin-authoring/$topic.md" >&2
+    status=1
+  fi
+done
 
 if [ "$status" -eq 0 ]; then
   echo "docs ok"

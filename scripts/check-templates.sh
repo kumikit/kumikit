@@ -1,10 +1,11 @@
 #!/bin/sh
-# Builds, packs, signs and installs every plugin template (templates/), the way an author
-# would, so the templates cannot rot (CI's `templates` job). Each template is copied into
-# target/template-check/ (inside the repository, so the UI template finds the workspace's
-# Svelte and Vite) and uses the SDK packages built from this checkout exactly as they would
-# be published: the `.crate` files from `cargo package` (through `[patch.crates-io]`) and
-# the npm tarballs from `scripts/npm-packages.mjs`. A publisher key is made for the run,
+# Generates, checks, builds, packs, signs and installs a project from every plugin template
+# (templates/), the way an author would, so the templates cannot rot (CI's `templates`
+# job). Each project is made with `kumikit plugin init` in target/template-check/ (inside
+# the repository, so the UI template finds the workspace's Svelte and Vite) and uses the
+# SDK packages built from this checkout exactly as they would be published: the `.crate`
+# files from `cargo package` (through `[patch.crates-io]`) and the npm tarballs from
+# `scripts/npm-packages.mjs`. A publisher key is made for the run,
 # outside the repository, and removed afterwards. Linux and macOS.
 set -eu
 root=$(pwd)
@@ -48,17 +49,30 @@ store="$root/target/debug/client-store"
 "$kumikit" plugin keygen --out "$keys/template.key" >/dev/null
 key="$keys/template.key"
 
+# Projects are made the way an author makes them: `kumikit plugin init`, then the
+# project's own build.sh (which needs `kumikit` on the PATH), then `kumikit plugin check`.
+export PATH="$root/target/debug:$PATH"
+export KUMIKIT_KEY="$key"
+export CARGO_TARGET_DIR="$root/target/template-check-target"
+chmod 700 "$core"
+
+echo "== ACP provider (manifest only)"
+"$kumikit" plugin init provider-acp my-agent --id yourname.my-agent --dir "$work/acp"
+"$kumikit" plugin check "$work/acp/package"
+"$work/acp/build.sh"
+"$kumikit" plugin verify "$work/acp/yourname.my-agent-0.1.0.kkp"
+"$kumikit" plugin add "$work/acp/yourname.my-agent-0.1.0.kkp" --yes --data-dir "$core/data" --socket "$core/s.sock" | tee "$work/acp-add.txt"
+grep -q "Enabled yourname.my-agent" "$work/acp-add.txt"
+
 echo "== core plugin (Rust)"
-cp -R templates/core-plugin-rust "$work/core"
+"$kumikit" plugin init core-rust echo --id yourname.echo --dir "$work/core"
 grep -q '^kumikit-provider = "' "$work/core/Cargo.toml"
 use_crates "$work/core"
-(cd "$work/core" && CARGO_TARGET_DIR="$root/target/template-check-target" cargo build -q --release --target wasm32-wasip2 \
-  && CARGO_TARGET_DIR="$root/target/template-check-target" cargo clippy -q --release --target wasm32-wasip2 -- -D warnings)
-cp "$root/target/template-check-target/wasm32-wasip2/release/my_provider.wasm" "$work/core/package/plugin.wasm"
-"$kumikit" plugin pack "$work/core/package" -o "$work/echo.kkp" --key "$key"
-"$kumikit" plugin verify "$work/echo.kkp"
-chmod 700 "$core"
-"$kumikit" plugin add "$work/echo.kkp" --yes --data-dir "$core/data" --socket "$core/s.sock" | tee "$work/add.txt"
+(cd "$work/core" && cargo clippy -q --release --target wasm32-wasip2 -- -D warnings)
+"$work/core/build.sh"
+"$kumikit" plugin check "$work/core/package"
+"$kumikit" plugin verify "$work/core/yourname.echo-0.1.0.kkp"
+"$kumikit" plugin add "$work/core/yourname.echo-0.1.0.kkp" --yes --data-dir "$core/data" --socket "$core/s.sock" | tee "$work/add.txt"
 grep -q "Signed by key" "$work/add.txt"
 grep -q "Enabled yourname.echo" "$work/add.txt"
 mkdir -p "$core/proj"
@@ -69,28 +83,26 @@ node scripts/template-turn.mjs "$core/s.sock" "$core/proj" yourname.echo/echo "h
 kill "$serve_pid"; serve_pid=
 
 echo "== UI plugin (Svelte)"
-cp -R templates/ui-plugin-svelte "$work/ui"
+"$kumikit" plugin init ui-panel panel --id yourname.panel --dir "$work/ui"
 use_npm_packages "$work/ui"
-(cd "$work/ui" && npx vite build --logLevel warn)
-"$kumikit" plugin pack "$work/ui/package" -o "$work/panel.kkp" --key "$key"
-"$store" "$work/client/ui-plugins" "$work/panel.kkp" | tee "$work/ui.txt"
+"$work/ui/build.sh"
+"$kumikit" plugin check "$work/ui/package"
+"$store" "$work/client/ui-plugins" "$work/ui/yourname.panel-0.1.0.kkp" | tee "$work/ui.txt"
 grep -q "installed yourname.panel 0.1.0 signed" "$work/ui.txt"
 
 echo "== core + UI plugin (Rust + Svelte)"
-cp -R templates/core-and-ui-plugin "$work/files"
+"$kumikit" plugin init core-and-ui files --id yourname.files --dir "$work/files"
 grep -q '^kumikit-plugin = "' "$work/files/core/Cargo.toml"
 use_crates "$work/files/core"
-(cd "$work/files/core" && CARGO_TARGET_DIR="$root/target/template-check-target" cargo build -q --release --target wasm32-wasip2 \
-  && CARGO_TARGET_DIR="$root/target/template-check-target" cargo clippy -q --release --target wasm32-wasip2 -- -D warnings)
-cp "$root/target/template-check-target/wasm32-wasip2/release/my_files.wasm" "$work/files/core/package/plugin.wasm"
-"$kumikit" plugin pack "$work/files/core/package" -o "$work/files-core.kkp" --key "$key"
-"$kumikit" plugin verify "$work/files-core.kkp"
-"$kumikit" plugin add "$work/files-core.kkp" --yes --data-dir "$core/data" --socket "$core/s.sock" | tee "$work/files-add.txt"
-grep -q "Enabled yourname.files" "$work/files-add.txt"
 use_npm_packages "$work/files/ui"
-(cd "$work/files/ui" && npx vite build --logLevel warn)
-"$kumikit" plugin pack "$work/files/ui/package" -o "$work/files-ui.kkp" --key "$key"
-"$store" "$work/client/ui-plugins" "$work/files-ui.kkp" | tee "$work/files-ui.txt"
+(cd "$work/files/core" && cargo clippy -q --release --target wasm32-wasip2 -- -D warnings)
+"$work/files/build.sh"
+"$kumikit" plugin check "$work/files/core/package"
+"$kumikit" plugin check "$work/files/ui/package"
+"$kumikit" plugin verify "$work/files/yourname.files-0.1.0.kkp"
+"$kumikit" plugin add "$work/files/yourname.files-0.1.0.kkp" --yes --data-dir "$core/data" --socket "$core/s.sock" | tee "$work/files-add.txt"
+grep -q "Enabled yourname.files" "$work/files-add.txt"
+"$store" "$work/client/ui-plugins" "$work/files/yourname.files-ui-0.1.0.kkp" | tee "$work/files-ui.txt"
 grep -q "installed yourname.files-ui 0.1.0 signed" "$work/files-ui.txt"
 
 echo "== bundled themes"
