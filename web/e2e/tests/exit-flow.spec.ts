@@ -3,7 +3,7 @@
  * approve a tool call, switch themes; reopening the page resumes the running turn.
  * The agent replays a recorded Claude Code transcript.
  */
-import { command, openAgents, expect, open, test, chooseAgent } from './fixtures';
+import { command, openAgents, expect, open, test, chooseAgent, SEEDING_TIMEOUT } from './fixtures';
 
 test('install a provider, approve a tool call across a reopen, switch themes', async ({ page, kk }) => {
   await open(page, kk);
@@ -11,7 +11,7 @@ test('install a provider, approve a tool call across a reopen, switch themes', a
   // provider-acp is preinstalled on the core from the bundle.
   await command(page, 'Manage plugins');
   const core = page.getByRole('region', { name: /On this core/ });
-  await expect(core.getByRole('listitem').filter({ hasText: 'kumikit.provider-acp' })).toContainText('Enabled');
+  await expect(core.getByRole('listitem').filter({ hasText: 'kumikit.provider-acp' })).toContainText('Enabled', { timeout: SEEDING_TIMEOUT });
 
   // Install a declarative provider from its folder in Settings → Agents; its permission
   // is shown in words.

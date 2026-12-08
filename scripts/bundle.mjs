@@ -4,7 +4,7 @@
 //                  the browser build, bundled.json, themes/, and the bundled UI plugins in ui-plugins/
 //   ui-browser-test/ the browser-test build, for Playwright
 //   ui-plugins/<id>/ the bundled UI plugins, unpacked (read-only)
-//   core-plugins/  provider-acp and threads as .kkp packages, seeded with --bundled-plugins
+//   core-plugins/  provider-acp, threads and plugin-dev as .kkp packages, seeded with --bundled-plugins
 //   test-ui-plugins/<id>/ UI plugins for the tests only, unpacked (never shipped)
 // Usage: node scripts/bundle.mjs   (from the repository root)
 import { execFileSync } from 'node:child_process';
@@ -83,11 +83,12 @@ for (const dir of ['test-plugins/ui-web']) {
 cpSync(join(OUT, 'ui-plugins'), join(OUT, 'ui-browser', 'ui-plugins'), { recursive: true });
 
 // Bundled core plugins: release components, packed like `kumikit plugin pack`.
-// CI can pass KUMIKIT_BIN, KUMIKIT_PROVIDER_ACP_WASM, and KUMIKIT_THREADS_WASM to reuse
-// already-built artifacts.
+// CI can pass KUMIKIT_BIN, KUMIKIT_PROVIDER_ACP_WASM, KUMIKIT_THREADS_WASM and
+// KUMIKIT_PLUGIN_DEV_WASM to reuse already-built artifacts.
 const target = process.env.CARGO_TARGET_DIR ?? 'target';
 let acpWasm = process.env.KUMIKIT_PROVIDER_ACP_WASM;
 let threadsWasm = process.env.KUMIKIT_THREADS_WASM;
+let pluginDevWasm = process.env.KUMIKIT_PLUGIN_DEV_WASM;
 const toBuild = [];
 if (!acpWasm) {
   toBuild.push('-p', 'kumikit-provider-acp');
@@ -96,6 +97,10 @@ if (!acpWasm) {
 if (!threadsWasm) {
   toBuild.push('-p', 'kumikit-threads');
   threadsWasm = join(target, 'wasm32-wasip2/release/kumikit_threads.wasm');
+}
+if (!pluginDevWasm) {
+  toBuild.push('-p', 'kumikit-plugin-dev');
+  pluginDevWasm = join(target, 'wasm32-wasip2/release/kumikit_plugin_dev.wasm');
 }
 if (toBuild.length > 0) {
   run('cargo', ['build', '-q', '--release', ...toBuild, '--target', 'wasm32-wasip2']);
@@ -122,4 +127,5 @@ function packCorePlugin(srcDir, wasmPath, extraFiles) {
 
 packCorePlugin('plugins/provider-acp', acpWasm, ['acp.schema.json']);
 packCorePlugin('plugins/threads', threadsWasm, ['tools']);
+packCorePlugin('plugins/plugin-dev', pluginDevWasm, ['tools']);
 console.log(`bundle ready in ${OUT}`);

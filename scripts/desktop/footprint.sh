@@ -11,7 +11,17 @@ cargo build -q --release -p kumikit-core
 cargo build -q --release -p kumikit-shell --features test-hooks
 work=$(mktemp -d /tmp/kkfXXXX)
 chmod 700 "$work"
-trap 'pkill -f "kumikit serve --socket $work" 2>/dev/null || true; rm -rf "$work"' EXIT
+# The shell leaves its core running; stop the cores and wait for them to exit before
+# removing their data, since a core may still be writing (compiling bundled plugins).
+cleanup() {
+  pkill -f "kumikit serve --socket $work" 2>/dev/null || true
+  for _ in $(seq 1 100); do
+    pgrep -f "kumikit serve --socket $work" >/dev/null || break
+    sleep 0.1
+  done
+  rm -rf "$work"
+}
+trap cleanup EXIT
 export KUMIKIT_UI_DIR="$PWD/target/bundle/ui" KUMIKIT_BUNDLED_UI_PLUGINS="$PWD/target/bundle/ui-plugins"
 export KUMIKIT_BUNDLED_CORE_PLUGINS="$PWD/target/bundle/core-plugins" KUMIKIT_CORE_BIN="$target/release/kumikit"
 export WEBKIT_DISABLE_DMABUF_RENDERER=1

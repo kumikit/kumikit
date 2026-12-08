@@ -17,6 +17,7 @@ members = [
   "sdk/rust-tool",
   "plugins/provider-acp",
   "plugins/threads",
+  "plugins/plugin-dev",
   "test-plugins/fake-acp-agent",
   "test-plugins/fake-ssh",
   "test-plugins/net-cut",

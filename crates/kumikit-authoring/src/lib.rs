@@ -7,10 +7,6 @@
 //! UI SDK's slots, tokens and TypeScript API, and the current WIT packages. `kumikit plugin
 //! docs`, `kumikit plugin init` and `kumikit plugin skill` read it; the crate does no I/O.
 
-use std::collections::BTreeMap;
-
-use serde::Deserialize;
-
 mod embedded {
     include!(concat!(env!("OUT_DIR"), "/embedded.rs"));
 }
@@ -269,43 +265,38 @@ pub fn index() -> String {
     out
 }
 
-/// A template `kumikit plugin init` can generate.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// A template `kumikit plugin init` can generate, read at build time from its
+/// `kumikit-template.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Template {
     /// The kind given to `init`: `provider-acp`, `core-rust`, `ui-panel`, `core-and-ui`.
-    pub kind: String,
+    pub kind: &'static str,
     /// One line about it.
-    pub summary: String,
+    pub summary: &'static str,
     /// What building it needs, besides `kumikit`.
-    #[serde(default)]
-    pub needs: Vec<String>,
+    pub needs: &'static [&'static str],
     /// The plugin packages it builds.
-    pub packages: Vec<Package>,
+    pub packages: &'static [Package],
     /// Literal strings replaced in every text file, with patterns over `{id}`, `{name}`,
     /// `{name_snake}` and `{publisher}`.
-    #[serde(default)]
-    pub replace: BTreeMap<String, String>,
-    /// The directory under `templates/`, set when it is read.
-    #[serde(skip)]
-    pub dir: String,
+    pub replace: &'static [(&'static str, &'static str)],
+    /// The directory under `templates/`.
+    pub dir: &'static str,
 }
 
 /// A plugin package inside a template.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Package {
     /// The folder with its `plugin.toml`, relative to the project.
-    pub dir: String,
+    pub dir: &'static str,
     /// Its id, a pattern like the replacements.
-    pub id: String,
-    /// `core` or `ui`.
+    pub id: &'static str,
+    /// Where it is installed.
     pub side: Side,
 }
 
 /// Where a package is installed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     /// A core plugin, installed into the core.
     Core,
@@ -316,27 +307,9 @@ pub enum Side {
 /// The file in a template folder that describes it; `init` does not copy it.
 pub const TEMPLATE_FILE: &str = "kumikit-template.toml";
 
-/// Every template, by kind.
-pub fn templates() -> Vec<Template> {
-    let mut out: Vec<Template> = embedded::FILES
-        .iter()
-        .filter_map(|(p, bytes)| {
-            let dir = p
-                .strip_prefix("templates/")?
-                .strip_suffix(&format!("/{TEMPLATE_FILE}"))?;
-            let mut t: Template = toml::from_str(std::str::from_utf8(bytes).ok()?).ok()?;
-            t.dir = dir.to_owned();
-            Some(t)
-        })
-        .collect();
-    let order = ["provider-acp", "core-rust", "ui-panel", "core-and-ui"];
-    out.sort_by_key(|t| {
-        order
-            .iter()
-            .position(|k| *k == t.kind)
-            .unwrap_or(order.len())
-    });
-    out
+/// Every template, in the order `init` lists kinds.
+pub fn templates() -> &'static [Template] {
+    embedded::TEMPLATES
 }
 
 /// A problem with `init`'s arguments.
@@ -414,7 +387,7 @@ fn replace_all(text: &str, map: &[(String, String)]) -> String {
 pub fn generate(kind: &str, name: &str, id: Option<&str>) -> Result<Vec<GeneratedFile>, InitError> {
     let all = templates();
     let Some(t) = all.iter().find(|t| t.kind == kind) else {
-        let kinds: Vec<&str> = all.iter().map(|t| t.kind.as_str()).collect();
+        let kinds: Vec<&str> = all.iter().map(|t| t.kind).collect();
         return Err(InitError::UnknownKind(kind.to_owned(), kinds.join(", ")));
     };
     if !is_project_name(name) {
@@ -436,7 +409,7 @@ pub fn generate(kind: &str, name: &str, id: Option<&str>) -> Result<Vec<Generate
     let mut map: Vec<(String, String)> = t
         .replace
         .iter()
-        .map(|(k, v)| (k.clone(), fill(v)))
+        .map(|(k, v)| ((*k).to_owned(), fill(v)))
         .collect();
     map.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
 
@@ -470,7 +443,7 @@ pub fn generate(kind: &str, name: &str, id: Option<&str>) -> Result<Vec<Generate
 
 fn agents_md(t: &Template, id: &str, name: &str, fill: &dyn Fn(&str) -> String) -> String {
     let mut needs = String::new();
-    for n in &t.needs {
+    for n in t.needs {
         needs.push_str(&format!("- {n}\n"));
     }
     needs.push_str("- The `kumikit` command.\n");
@@ -478,8 +451,8 @@ fn agents_md(t: &Template, id: &str, name: &str, fill: &dyn Fn(&str) -> String) 
     let mut add = String::new();
     let mut logs = String::new();
     let mut reload = String::new();
-    for p in &t.packages {
-        let pid = fill(&p.id);
+    for p in t.packages {
+        let pid = fill(p.id);
         check.push_str(&format!("kumikit plugin check {}\n", p.dir));
         add.push_str(&format!("kumikit plugin add {} --replace\n", p.dir));
         match p.side {
@@ -519,8 +492,8 @@ fn agents_md(t: &Template, id: &str, name: &str, fill: &dyn Fn(&str) -> String) 
         &[
             ("id", id),
             ("name", name),
-            ("kind", &t.kind),
-            ("summary", &t.summary),
+            ("kind", t.kind),
+            ("summary", t.summary),
             ("needs", needs.trim_end()),
             ("check", check.trim_end()),
             ("add", add.trim_end()),

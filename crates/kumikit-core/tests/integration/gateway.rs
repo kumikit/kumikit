@@ -704,3 +704,164 @@ async fn kumikit_threads_list_models_and_start_thread_end_to_end() {
     })
     .await;
 }
+
+/// `kumikit.plugin-dev` packed as the distributions pack it (`scripts/bundle.mjs`).
+fn plugin_dev_package(dirs: &Dirs) -> PathBuf {
+    let src = Path::new(kumikit_test_plugins::PLUGIN_DEV_DIR);
+    let manifest = std::fs::read_to_string(src.join("plugin.toml")).unwrap();
+    let wasm = std::fs::read(kumikit_test_plugins::PLUGIN_DEV_WASM).unwrap();
+    let schema = std::fs::read(src.join("tools/plugin_guide.schema.json")).unwrap();
+    std::fs::create_dir_all(dirs.root().join("plugin-dev-src/tools")).unwrap();
+    kkp(
+        dirs,
+        "plugin-dev",
+        &manifest,
+        &[
+            ("plugin.wasm", &wasm),
+            ("tools/plugin_guide.schema.json", &schema),
+        ],
+    )
+}
+
+async fn tool_names(agent: &mut Agent) -> Vec<String> {
+    agent.call("tools/list", json!({})).await["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// The bundled `kumikit.plugin-dev` (ADR 0049): seeded and enabled with no grant, listed
+/// compactly, answers topics during a turn without an approval, and goes away while
+/// disabled.
+#[tokio::test(flavor = "multi_thread")]
+async fn plugin_dev_serves_the_authoring_guide_through_the_gateway() {
+    within(async {
+        let dirs = Dirs::new();
+        let bundle = dirs.root().join("bundle");
+        std::fs::create_dir_all(&bundle).unwrap();
+        std::fs::copy(plugin_dev_package(&dirs), bundle.join("plugin-dev.kkp")).unwrap();
+        let args = [
+            std::ffi::OsStr::new("--bundled-plugins"),
+            bundle.as_os_str(),
+        ];
+        let (_core, _) = Core::start_with_args(&dirs, Some(&bin_dir()), &args).await;
+        let mut c = Client::hello(&dirs.address).await;
+        // Seeding runs after `ready`; asking for nothing, the plugin is enabled.
+        let plugin = loop {
+            let list = c.call("plugin.list", json!({})).await;
+            let found = list["plugins"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["id"] == "kumikit.plugin-dev" && p["state"] == "enabled")
+                .cloned();
+            if let Some(p) = found {
+                break p;
+            }
+            c.notification("core.pluginsChanged").await;
+        };
+        assert_eq!(plugin["source"], "bundled", "{plugin}");
+
+        install(&mut c, &probe(&dirs, true)).await;
+        let ws = c
+            .call("workspace.open", json!({ "path": dirs.workspace() }))
+            .await["workspace"]
+            .clone();
+        let (thread, record) = session(&mut c, &ws["id"]).await;
+        let mut agent = Agent::start(&record);
+        agent
+            .call(
+                "initialize",
+                json!({ "protocolVersion": "2025-11-25", "capabilities": {} }),
+            )
+            .await;
+        let list = agent.call("tools/list", json!({})).await;
+        let tool = list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "kumikit_plugin_dev__plugin_guide")
+            .cloned()
+            .expect("plugin_guide is listed");
+        // Compact: every session lists it, so it must cost little.
+        assert!(tool.to_string().len() < 400, "{tool}");
+
+        c.call(
+            "thread.send",
+            json!({ "thread": thread, "input": { "text": "hang" } }),
+        )
+        .await;
+        c.events_until("turn.started").await;
+        // A read tool: it answers without an approval.
+        let r = agent
+            .tool("kumikit_plugin_dev__plugin_guide", json!({}))
+            .await;
+        let text = r["content"][0]["text"].as_str().unwrap();
+        assert_ne!(r["isError"], true, "{r}");
+        assert!(text.starts_with("# Writing Kumikit plugins"), "{text}");
+        assert!(
+            text.contains("kumikit plugin add <dir> --replace"),
+            "{text}"
+        );
+        let r = agent
+            .tool(
+                "kumikit_plugin_dev__plugin_guide",
+                json!({ "topic": "manifest-core" }),
+            )
+            .await;
+        assert_eq!(
+            r["content"][0]["text"].as_str().unwrap(),
+            kumikit_authoring::topic("manifest-core").unwrap(),
+            "the same guide as `kumikit plugin docs`"
+        );
+        let r = agent
+            .tool(
+                "kumikit_plugin_dev__plugin_guide",
+                json!({ "topic": "nope" }),
+            )
+            .await;
+        assert_eq!(r["isError"], true, "{r}");
+        assert!(
+            r["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("`ui-panel`"),
+            "{r}"
+        );
+
+        // Disabled, it is gone; enabled again, it is back.
+        c.call("plugin.disable", json!({ "plugin": "kumikit.plugin-dev" }))
+            .await;
+        assert!(
+            !tool_names(&mut agent)
+                .await
+                .contains(&"kumikit_plugin_dev__plugin_guide".to_owned())
+        );
+        let r = agent
+            .tool("kumikit_plugin_dev__plugin_guide", json!({}))
+            .await;
+        assert_eq!(r["isError"], true, "{r}");
+        c.call(
+            "plugin.enable",
+            json!({ "plugin": "kumikit.plugin-dev", "grant": plugin["requested"] }),
+        )
+        .await;
+        assert!(
+            tool_names(&mut agent)
+                .await
+                .contains(&"kumikit_plugin_dev__plugin_guide".to_owned())
+        );
+        let r = agent
+            .tool(
+                "kumikit_plugin_dev__plugin_guide",
+                json!({ "topic": "local-dev" }),
+            )
+            .await;
+        assert_ne!(r["isError"], true, "{r}");
+        c.call("thread.cancel", json!({ "thread": thread })).await;
+        c.events_until("turn.ended").await;
+    })
+    .await;
+}

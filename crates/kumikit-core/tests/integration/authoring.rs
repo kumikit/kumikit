@@ -51,7 +51,7 @@ fn init_makes_a_project_that_checks_for_every_kind() {
     let tmp = tempfile::tempdir().unwrap();
     for t in kumikit_authoring::templates() {
         let name = format!("my-{}", t.kind);
-        let r = kumikit(tmp.path(), &["init", &t.kind, &name]);
+        let r = kumikit(tmp.path(), &["init", t.kind, &name]);
         assert!(r.ok, "{}: {}", t.kind, r.out);
         assert!(
             r.out.contains(&format!("plugin id local.{name}")),
@@ -71,8 +71,8 @@ fn init_makes_a_project_that_checks_for_every_kind() {
             assert_eq!(mode & 0o111, 0o111, "build.sh is executable");
         }
         fake_build(&project);
-        for p in &t.packages {
-            let r = kumikit(&project, &["check", &p.dir]);
+        for p in t.packages {
+            let r = kumikit(&project, &["check", p.dir]);
             assert!(r.ok, "{} {}: {}", t.kind, p.dir, r.out);
             assert!(r.out.contains("no problems found"), "{}", r.out);
             assert!(r.out.contains(&format!("local.{name}")), "{}", r.out);

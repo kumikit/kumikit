@@ -23,6 +23,7 @@ const GUESTS: &[(&str, &str)] = &[
     // First-party plugins, built here so end-to-end tests can install them.
     ("kumikit-provider-acp", "kumikit_provider_acp"),
     ("kumikit-threads", "kumikit_threads"),
+    ("kumikit-plugin-dev", "kumikit_plugin_dev"),
 ];
 
 /// Host programs: (package, binary name).
@@ -62,7 +63,18 @@ fn main() {
         .unwrap_or_else(|| root.join("target"))
         .join("kumikit-test");
 
-    for dir in ["wit", "sdk", "test-plugins", "plugins", "Cargo.lock"] {
+    // `kumikit.plugin-dev` embeds the authoring guides and templates (kumikit-authoring).
+    for dir in [
+        "wit",
+        "sdk",
+        "test-plugins",
+        "plugins",
+        "Cargo.lock",
+        "crates/kumikit-authoring",
+        "docs/plugin-authoring",
+        "templates",
+        "web/sdk/api",
+    ] {
         let path = root.join(dir);
         // A path that does not exist would make cargo rerun this script on every build.
         if path.exists() {

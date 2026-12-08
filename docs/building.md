@@ -97,7 +97,7 @@ node scripts/bundle.mjs
 ```
 
 This builds the UI kernel (desktop, browser and test builds), the first-party UI plugins
-and themes, and the bundled core plugins (`provider-acp` and `threads` for `wasm32-wasip2`),
+and themes, and the bundled core plugins (`provider-acp`, `threads` and `plugin-dev` for `wasm32-wasip2`),
 and assembles them in `target/bundle/`:
 
 | Directory | What |
@@ -106,7 +106,7 @@ and assembles them in `target/bundle/`:
 | `ui-browser/` | The browser client, with its UI plugins |
 | `ui-browser-test/` | The build the Playwright tests use |
 | `ui-plugins/` | The bundled UI plugins and themes |
-| `core-plugins/` | `provider-acp` and `threads` as `.kkp` packages, synced on a core started with `--bundled-plugins` (or auto-discovered next to `kumikit`) |
+| `core-plugins/` | `provider-acp`, `threads` and `plugin-dev` as `.kkp` packages, synced on a core started with `--bundled-plugins` (or auto-discovered next to `kumikit`) |
 
 Run it again after changing anything under `web/` or `plugins/`.
 

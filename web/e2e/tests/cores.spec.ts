@@ -7,7 +7,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 
-import { command, openAgents, expect, open, test, type Kumikit, modelButton } from './fixtures';
+import { command, openAgents, expect, open, test, type Kumikit, modelButton, SEEDING_TIMEOUT } from './fixtures';
 
 test.use({ remote: true });
 
@@ -53,7 +53,7 @@ async function installProvider(page: Page, kk: Kumikit, core: 'This computer' | 
   await expect(region.getByRole('listitem').filter({ hasText: 'test.recorded' }).last()).toContainText('Enabled');
   // The recorded provider runs on provider-acp, which the core seeds after it is ready.
   await command(page, 'Manage plugins');
-  await expect(page.getByRole('region', { name: /On this core/ }).getByRole('listitem').filter({ hasText: 'kumikit.provider-acp' })).toContainText('Enabled');
+  await expect(page.getByRole('region', { name: /On this core/ }).getByRole('listitem').filter({ hasText: 'kumikit.provider-acp' })).toContainText('Enabled', { timeout: SEEDING_TIMEOUT });
   await page.getByRole('button', { name: 'Close', exact: true }).click();
 }
 

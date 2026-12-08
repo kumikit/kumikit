@@ -9,6 +9,7 @@ disabled; the UI kernel works (with an empty state) without any of them.
 |---|---|---|
 | `kumikit.provider-acp` | core | Runs any ACP agent from a manifest; gives a working agent with no code. Shipped in `core-plugins/` with desktop installers and CLI archives (below). |
 | `kumikit.threads` | core | Agent tools for wake-ups, thread coordination, queues, and title suggestions via the MCP tool gateway. Shipped in `core-plugins/` alongside `provider-acp` and enabled by default across all workspaces ([ADR 0038](../decisions/0038-spawned-threads-ux-and-defaults.md)). |
+| `kumikit.plugin-dev` | core | One read-only agent tool, `plugin_guide(topic?)`, with the plugin authoring guides matched to the core's version ([Authoring](#authoring)). Shipped in `core-plugins/` and enabled by default: it asks for no permissions. |
 | `kumikit.ui-chat` | client | Transcript and composer |
 | `kumikit.ui-settings` | client | Settings pages for the kernel and declarative plugin settings |
 | `kumikit.ui-usage` | client | Thread header plan-limit meter and Agent usage dialog (statistics, heatmap, refresh) |
@@ -329,6 +330,18 @@ placeholders filled in at build time.
   or `test` id, a URL that is not `https` (or `http` on a loopback host), a version the
   plugin file already has, and a key other than the publisher file's. The files are read
   back as the registry's checker reads them before anything is written.
+- **For agents inside Kumikit**, the bundled core plugin `kumikit.plugin-dev` serves the
+  same text through the [tool gateway](03-kernel.md#tool-gateway) as one tool,
+  `plugin_guide` (MCP name `kumikit_plugin_dev__plugin_guide`), with an optional `topic`
+  argument and a one-line description, so it costs little in every session's
+  `tools/list`. It is a `read` tool, so it runs without an approval in a running turn.
+  Without a topic it answers the `overview` (the templates, the topics and the `kumikit
+  plugin` commands); with one, what `kumikit plugin docs <topic>` prints; an unknown
+  topic is an error that lists the topics. It asks for no permissions and calls no host
+  import, so bundled seeding enables it; the user can turn it off in Settings → Plugins,
+  and agents see it only when their provider is granted `tools`. It embeds the guides of
+  the Kumikit it was built with, so a remote core answers for its own version. `check`
+  stays in the CLI, so the plugin needs no file access.
 - CI keeps this true: unit tests check that every topic resolves with no placeholder
   left, that embedded versions equal the SDK crates' and `@kumikit/ui-sdk`'s, that the
   templates depend on those versions and name current worlds and real tokens;

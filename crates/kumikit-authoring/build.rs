@@ -64,6 +64,8 @@ fn main() {
         }
     }
 
+    let templates = templates(&files);
+
     let mut out = String::from("/// Every embedded file: its repository path and contents.\n");
     out.push_str("pub static FILES: &[(&str, &[u8])] = &[\n");
     for (rel, path) in &files {
@@ -132,6 +134,35 @@ fn main() {
     }
     out.push_str("];\n");
 
+    out.push_str("\n/// Every template, read from its `kumikit-template.toml`.\n");
+    out.push_str("pub static TEMPLATES: &[crate::Template] = &[\n");
+    for (dir, t) in &templates {
+        writeln!(
+            out,
+            "    crate::Template {{ kind: {:?}, summary: {:?}, needs: &{:?}, packages: &[{}], replace: &{:?}, dir: {dir:?} }},",
+            t.kind,
+            t.summary,
+            t.needs,
+            t.packages
+                .iter()
+                .map(|p| format!(
+                    "crate::Package {{ dir: {:?}, id: {:?}, side: crate::Side::{} }}",
+                    p.dir,
+                    p.id,
+                    match p.side.as_str() {
+                        "core" => "Core",
+                        "ui" => "Ui",
+                        other => panic!("templates/{dir}: side `{other}` is not core or ui"),
+                    }
+                ))
+                .collect::<Vec<_>>()
+                .join(", "),
+            t.replace.iter().collect::<Vec<_>>(),
+        )
+        .expect("writing to a string");
+    }
+    out.push_str("];\n");
+
     let dest = PathBuf::from(std::env::var("OUT_DIR").expect("set by cargo")).join("embedded.rs");
     std::fs::write(dest, out).expect("OUT_DIR is writable");
 }
@@ -192,4 +223,48 @@ fn newest_version(dir: &Path) -> Option<String> {
         })
         .max()
         .map(|(_, n)| n)
+}
+
+/// A template's `kumikit-template.toml`.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TemplateFile {
+    kind: String,
+    summary: String,
+    #[serde(default)]
+    needs: Vec<String>,
+    packages: Vec<PackageEntry>,
+    #[serde(default)]
+    replace: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PackageEntry {
+    dir: String,
+    id: String,
+    side: String,
+}
+
+/// The templates among the embedded files, by folder, in `init`'s order of kinds.
+fn templates(files: &[(String, PathBuf)]) -> Vec<(String, TemplateFile)> {
+    let mut out: Vec<(String, TemplateFile)> = files
+        .iter()
+        .filter_map(|(rel, path)| {
+            let dir = rel
+                .strip_prefix("templates/")?
+                .strip_suffix("/kumikit-template.toml")?;
+            let text = std::fs::read_to_string(path).expect("readable");
+            let t: TemplateFile = toml::from_str(&text).unwrap_or_else(|e| panic!("{rel}: {e}"));
+            Some((dir.to_owned(), t))
+        })
+        .collect();
+    let order = ["provider-acp", "core-rust", "ui-panel", "core-and-ui"];
+    out.sort_by_key(|(_, t)| {
+        order
+            .iter()
+            .position(|k| *k == t.kind)
+            .unwrap_or(order.len())
+    });
+    out
 }
