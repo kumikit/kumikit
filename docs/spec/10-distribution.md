@@ -24,9 +24,7 @@ local core; standalone CLI archives (`kumikit-v*-<target>.tar.gz`/`.zip`) and SS
 sync also ship `core-plugins/` alongside the `kumikit` binary. When `--bundled-plugins` is
 omitted (and `--no-bundled-plugins` is not passed), `kumikit serve` checks
 `<exe dir>/core-plugins` and `<exe dir>/../share/kumikit/core-plugins` automatically. At
-start, after it is ready, the core checks every `.kkp` in the directory, in file-name order;
-the new plugins it enables are then enabled together, so one plugin's compile does not
-delay the others:
+start the core checks every `.kkp` in the directory:
 
 - If the plugin is not installed, it installs it with `source = bundled` and enables it
   automatically when its requested permissions stay inside Kumikit itself: no `spawn`,
