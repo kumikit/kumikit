@@ -386,7 +386,11 @@ impl Manager {
             .prepare(&path, world)
             .await
             .map_err(|e| HostError::Invalid(format!("plugin {id}: {e}")))?;
-        if let Some(entry) = lock(&self.inner.entries).get_mut(id) {
+        // Keep it only if the package it was compiled from is still the installed one: a
+        // replace during the compile installs a new entry that must not get the old code.
+        if let Some(entry) = lock(&self.inner.entries).get_mut(id)
+            && entry.record.sha256 == view.record.sha256
+        {
             entry.prepared = Some(prepared.clone());
         }
         Ok(prepared)
@@ -424,7 +428,9 @@ impl Manager {
             .prepare_reader(&path, world)
             .await
             .map_err(|e| HostError::Invalid(format!("plugin {id}: {e}")))?;
-        if let Some(entry) = lock(&self.inner.entries).get_mut(id) {
+        if let Some(entry) = lock(&self.inner.entries).get_mut(id)
+            && entry.record.sha256 == view.record.sha256
+        {
             entry.reader = Some(prepared.clone());
         }
         Ok(prepared)
@@ -792,6 +798,23 @@ impl Manager {
     /// Grants the plugin's permissions and enables it. `grant` must equal what the
     /// plugin requests: permissions are granted as a whole.
     pub async fn enable(&self, id: &str, grant: &Grants) -> Result<PluginView, HostError> {
+        // Compile before taking the operation lock: compiling takes seconds, and holding the
+        // lock meanwhile made every other install, enable or removal wait, such as a
+        // user's install while the core seeds its bundled plugins. Under the lock below the
+        // compiled component is taken from the cache, or compiled again if the plugin was
+        // replaced meanwhile.
+        if let Ok(view) = self.get(id)
+            && view.record.state != PluginState::Enabled
+            && let Some(manifest) = &view.manifest
+            && &manifest.permissions.to_grants() == grant
+        {
+            if manifest.wasm().is_some() {
+                self.prepared(id).await?;
+            }
+            if manifest.reads_limits() {
+                self.prepared_reader(id).await?;
+            }
+        }
         let _op = self.inner.ops.lock().await;
         let view = self.get(id)?;
         let Some(manifest) = &view.manifest else {

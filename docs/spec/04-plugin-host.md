@@ -265,7 +265,10 @@ host to a loopback test server after the checks; release builds ignore it.
   another instance fails with `plugin_failed`.
 - **Compile at enable.** Enabling a plugin compiles its component into the core's
   compilation cache and checks that its imports can be satisfied and its exports match
-  its declared worlds. Activation loads compiled code from the cache.
+  its declared worlds. Activation loads compiled code from the cache. Management
+  operations (install, enable, disable, update, removal) run one at a time, but the
+  compile happens before an enable takes its turn, so a slow compile does not hold up
+  other operations, such as a user's install while the core seeds its bundled plugins.
 - WASI 0.2 has no native async; long-running work is host-driven: a plugin blocks inside
   host imports (`read-stdout`, `request-approval`), which are async on the host side.
 - A trap or limit breach fails the current call, marks the plugin `failed`, terminates its
