@@ -3,7 +3,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 
-import { command, expect, mod, open, test, modelButton } from './fixtures';
+import { command, expect, mod, open, test, modelButton, SEEDING_TIMEOUT } from './fixtures';
 
 async function axe(page: Page, where: string) {
   // AxeBuilder's types come from a newer playwright-core than the test runner's.
@@ -75,6 +75,9 @@ test('the main flow works with the keyboard alone', async ({ page, kk }) => {
   await kk.pick(kk.project);
   await command(page, 'Open a project folder');
   await expect(page.getByRole('navigation', { name: 'Open workspaces' }).getByRole('button', { name: 'proj', exact: true })).toBeVisible();
+  // The composer is enabled once the core has enabled its bundled agent backend; a new
+  // thread can only focus it after that.
+  await expect(page.getByLabel('Message')).toBeEnabled({ timeout: SEEDING_TIMEOUT });
   await command(page, 'New thread');
   await expect(page.getByLabel('Message')).toBeFocused();
   // The model list arrives from the core; wait until it is enabled before sending.
