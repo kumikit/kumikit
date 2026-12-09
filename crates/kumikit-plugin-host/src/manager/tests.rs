@@ -389,3 +389,45 @@ async fn a_file_install_is_replaced_by_the_same_version_but_a_registry_one_is_no
         .unwrap_err();
     assert!(matches!(err, HostError::Conflict(_)), "{err}");
 }
+
+/// Enabling compiles before it takes the operation lock, so a slow compile (seconds, when
+/// a core seeds its bundled plugins) does not hold up other installs and enables.
+#[tokio::test]
+async fn enabling_compiles_without_holding_the_operation_lock() {
+    let e = env().await;
+    let wasm = std::fs::read(kumikit_test_plugins::PROBE_WASM).unwrap();
+    let file = kkp(
+        e.dir.path(),
+        "probe",
+        &component_manifest(crate::manifest::WORLD_PROVIDER),
+        &[("plugin.wasm", &wasm)],
+    );
+    e.manager.install(&file, PluginSource::File).await.unwrap();
+    let held = e.manager.inner.ops.lock().await;
+    let manager = e.manager.clone();
+    let enabling = tokio::spawn(async move {
+        manager
+            .enable("test.probe", &Grants::default())
+            .await
+            .unwrap()
+    });
+    // While another operation holds the lock, the component is compiled anyway.
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        while lock(&e.manager.inner.entries)["test.probe"]
+            .prepared
+            .is_none()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the component was not compiled while the lock was held");
+    assert_eq!(
+        e.manager.get("test.probe").unwrap().record.state,
+        PluginState::Installed,
+        "the state changes only under the lock"
+    );
+    drop(held);
+    let view = enabling.await.unwrap();
+    assert_eq!(view.record.state, PluginState::Enabled);
+}
