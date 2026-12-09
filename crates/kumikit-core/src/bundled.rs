@@ -69,8 +69,12 @@ pub enum Seeded {
     Failed(PathBuf, String),
 }
 
-/// Seeds every `.kkp` in `dir`, in file-name order. Problems with one package are
-/// logged and do not stop the others.
+/// Seeds every `.kkp` in `dir`. Packages are installed (or updated) in file-name order,
+/// which is quick; then the new ones that may be enabled are enabled all at once, so
+/// their components compile side by side and one plugin's compile (seconds in a debug
+/// core) does not delay the others. Every install is done before any of these enables.
+/// Outcomes are in file-name order. Problems with one package are logged and do not stop
+/// the others.
 pub async fn seed(host: PluginHost, dir: PathBuf) -> Vec<Seeded> {
     let mut files: Vec<PathBuf> = match std::fs::read_dir(&dir) {
         Ok(entries) => entries
@@ -84,21 +88,46 @@ pub async fn seed(host: PluginHost, dir: PathBuf) -> Vec<Seeded> {
         }
     };
     files.sort();
-    let mut out = Vec::new();
+    let mut installed = Vec::new();
     for file in files {
-        let outcome = match seed_one(&host, &file).await {
-            Ok(o) => o,
+        installed.push(match seed_one(&host, &file).await {
+            Ok(o) => (file, o),
             Err(e) => {
                 tracing::warn!(package = %file.display(), error = %e, "cannot seed a bundled plugin");
-                Seeded::Failed(file, e)
+                (file.clone(), Step::Done(Seeded::Failed(file, e)))
             }
-        };
-        out.push(outcome);
+        });
     }
-    out
+    let enables = installed.into_iter().map(|(file, step)| {
+        let host = host.clone();
+        async move {
+            match step {
+                Step::Done(seeded) => seeded,
+                Step::Enable(id, grants) => match host.enable(&id, &grants).await {
+                    Ok(_) => {
+                        tracing::info!(plugin = %id, "seeded and enabled a bundled plugin");
+                        Seeded::Enabled(id)
+                    }
+                    Err(e) => {
+                        tracing::warn!(package = %file.display(), error = %e, "cannot enable a bundled plugin");
+                        Seeded::Failed(file, e.to_string())
+                    }
+                },
+            }
+        }
+    });
+    futures_util::future::join_all(enables).await
 }
 
-async fn seed_one(host: &PluginHost, file: &Path) -> Result<Seeded, String> {
+/// What is left to do for one package after its install.
+enum Step {
+    /// Nothing.
+    Done(Seeded),
+    /// Enable it with these grants.
+    Enable(String, Grants),
+}
+
+async fn seed_one(host: &PluginHost, file: &Path) -> Result<Step, String> {
     let (manifest, sha256) = {
         let file = file.to_owned();
         tokio::task::spawn_blocking(move || -> Result<(Manifest, String), String> {
@@ -119,15 +148,15 @@ async fn seed_one(host: &PluginHost, file: &Path) -> Result<Seeded, String> {
                 .plugin_mark_seeded(&id, &manifest.version)
                 .await
                 .map_err(|e| e.to_string())?;
-            return Ok(Seeded::Skipped(id));
+            return Ok(Step::Done(Seeded::Skipped(id)));
         }
         let differs = view.record.version != manifest.version
             || view.record.sha256 != sha256
             || view.error.is_some();
         return if differs {
-            update(host, file, &manifest, &view).await
+            update(host, file, &manifest, &view).await.map(Step::Done)
         } else {
-            Ok(Seeded::Skipped(id))
+            Ok(Step::Done(Seeded::Skipped(id)))
         };
     }
     // Not installed (first run or previously removed): install the bundled copy.
@@ -141,14 +170,10 @@ async fn seed_one(host: &PluginHost, file: &Path) -> Result<Seeded, String> {
         .map_err(|e| e.to_string())?;
     let requested = view.requested();
     if auto_enable_eligible(&requested) {
-        host.enable(&id, &requested)
-            .await
-            .map_err(|e| e.to_string())?;
-        tracing::info!(plugin = %id, "seeded and enabled a bundled plugin");
-        Ok(Seeded::Enabled(id))
+        Ok(Step::Enable(id, requested))
     } else {
         tracing::info!(plugin = %id, "seeded a bundled plugin; it waits for a grant");
-        Ok(Seeded::Installed(id))
+        Ok(Step::Done(Seeded::Installed(id)))
     }
 }
 
