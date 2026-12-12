@@ -175,9 +175,9 @@ typed path alone on older cores). -->
   <form onsubmit={open}>
     <h2 id="kk-open-title">Open a project folder on {conn?.label ?? connection}</h2>
 
-    <div class="path-field">
-      <label class="path-label" for="kk-open-path">Path on {conn?.hello?.core.name ?? 'that machine'}</label>
-      <div class="path-row">
+    <div class="path-row">
+      <label class="path-field">
+        <span class="path-label">Path on {conn?.hello?.core.name ?? 'that machine'}</span>
         <input
           id="kk-open-path"
           class="kk-input"
@@ -189,16 +189,16 @@ typed path alone on older cores). -->
           placeholder={currentDir || '/home/you/project'}
           onkeydown={onPathKey}
         />
-        {#if browseSupported}
-          <button
-            type="button"
-            class="kk-button"
-            disabled={!typedPath.trim() || loading}
-            onclick={browseTyped}
-            title="Browse this path on the core"
-          >Go</button>
-        {/if}
-      </div>
+      </label>
+      {#if browseSupported}
+        <button
+          type="button"
+          class="kk-button"
+          disabled={!typedPath.trim() || loading}
+          onclick={browseTyped}
+          title="Browse this path on the core"
+        >Go</button>
+      {/if}
     </div>
 
     {#if browseSupported}
@@ -229,7 +229,7 @@ typed path alone on older cores). -->
               <span class="kk-muted crumb-empty">{loading ? 'Loading…' : '—'}</span>
             {:else}
               {#each breadcrumbs as seg, i (seg.path)}
-                {#if i > 0}
+                {#if i > 0 && !breadcrumbs[i - 1]?.label.endsWith('/') && !breadcrumbs[i - 1]?.label.endsWith('\\')}
                   <span class="sep" aria-hidden="true">/</span>
                 {/if}
                 <button
@@ -371,22 +371,20 @@ typed path alone on older cores). -->
     margin: 0;
     font-size: var(--kk-font-size-large, large);
   }
+  .path-row {
+    display: flex;
+    gap: 6px;
+    align-items: flex-end;
+  }
   .path-field {
     display: grid;
     gap: 4px;
+    flex: 1;
+    min-width: 0;
   }
   .path-label {
     font-size: var(--kk-font-size-small, small);
     color: var(--kk-text-secondary, CanvasText);
-  }
-  .path-row {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-  }
-  .path-row .kk-input {
-    flex: 1;
-    min-width: 0;
   }
   .browser {
     display: flex;
