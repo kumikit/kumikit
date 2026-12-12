@@ -470,3 +470,81 @@ async fn close_ends_subscriptions() {
     e.kernel.close().await;
     assert!(waiter.await.unwrap().unwrap().is_none());
 }
+
+#[tokio::test]
+async fn fs_list_lists_sorted_directories_hidden_git_and_errors() {
+    let e = env().await;
+    let root = e.dir.path().join("browse");
+    std::fs::create_dir_all(root.join("zeta")).unwrap();
+    std::fs::create_dir_all(root.join("Alpha/.git")).unwrap();
+    std::fs::create_dir_all(root.join("beta")).unwrap();
+    std::fs::create_dir_all(root.join(".hidden")).unwrap();
+    std::fs::write(root.join("plain.txt"), "hello").unwrap();
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join("beta"), root.join("link-dir")).unwrap();
+        std::os::unix::fs::symlink(root.join("missing-target"), root.join("broken-link")).unwrap();
+    }
+
+    let root_str = root.to_str().unwrap();
+    let res = e.kernel.fs_list(Some(root_str), false).await.unwrap();
+    let names: Vec<&str> = res.entries.iter().map(|d| d.name.as_str()).collect();
+    #[cfg(unix)]
+    assert_eq!(names, ["Alpha", "beta", "link-dir", "zeta"]);
+    #[cfg(not(unix))]
+    assert_eq!(names, ["Alpha", "beta", "zeta"]);
+    assert!(res.entries[0].is_git);
+    assert!(!res.entries[1].is_git);
+    assert!(!res.truncated);
+    assert!(res.parent.is_some());
+
+    // Hidden directories appear only when requested.
+    let with_hidden = e.kernel.fs_list(Some(root_str), true).await.unwrap();
+    assert!(with_hidden.entries.iter().any(|d| d.name == ".hidden"));
+
+    // Default (None / empty) resolves to a real directory without failing.
+    let home = e.kernel.fs_list(None, false).await.unwrap();
+    assert!(!home.path.is_empty());
+
+    // Errors: relative path, missing path, non-directory.
+    let rel = e
+        .kernel
+        .fs_list(Some("relative/path"), false)
+        .await
+        .unwrap_err();
+    assert_eq!(rel.code(), kumikit_protocol::ErrorCode::InvalidParams);
+
+    let missing = e
+        .kernel
+        .fs_list(Some(root.join("nope").to_str().unwrap()), false)
+        .await
+        .unwrap_err();
+    assert_eq!(missing.code(), kumikit_protocol::ErrorCode::NotFound);
+
+    let file = e
+        .kernel
+        .fs_list(Some(root.join("plain.txt").to_str().unwrap()), false)
+        .await
+        .unwrap_err();
+    assert_eq!(file.code(), kumikit_protocol::ErrorCode::InvalidParams);
+}
+
+#[tokio::test]
+async fn fs_list_caps_large_directories() {
+    let e = env().await;
+    let big = e.dir.path().join("many");
+    std::fs::create_dir_all(&big).unwrap();
+    for i in 0..505 {
+        std::fs::create_dir(big.join(format!("dir-{i:04}"))).unwrap();
+    }
+    let res = e
+        .kernel
+        .fs_list(Some(big.to_str().unwrap()), false)
+        .await
+        .unwrap();
+    assert_eq!(res.entries.len(), 500);
+    assert!(res.truncated);
+    assert_eq!(res.entries[0].name, "dir-0000");
+    assert_eq!(res.entries[499].name, "dir-0499");
+}

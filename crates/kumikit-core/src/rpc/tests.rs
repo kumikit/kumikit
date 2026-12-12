@@ -177,10 +177,10 @@ impl Client {
         let r = self
             .call(
                 "core.hello",
-                json!({"protocol":"0.21","client":{"name":"t","version":"1"}}),
+                json!({"protocol":"0.22","client":{"name":"t","version":"1"}}),
             )
             .await;
-        assert_eq!(r["result"]["protocol"], "0.21", "{r}");
+        assert_eq!(r["result"]["protocol"], "0.22", "{r}");
     }
 
     fn dir(&self) -> String {
@@ -251,15 +251,42 @@ async fn hello_describes_the_core() {
     let r = c
         .call(
             "core.hello",
-            json!({"protocol":"0.21","client":{"name":"t","version":"1"}}),
+            json!({"protocol":"0.22","client":{"name":"t","version":"1"}}),
         )
         .await;
     assert_eq!(
         r["result"],
-        json!({"protocol":"0.21","core":{"version":"0.0.0","name":"test","os":"test",
+        json!({"protocol":"0.22","core":{"version":"0.0.0","name":"test","os":"test",
                        "dataSchema":kumikit_kernel::store::DATA_SCHEMA},
                "plugins":[],"capabilities":["threads","approvals","plugins","providers","workspace_events","secrets","settings","commands","schedules","gateway","plugin_topics","confirm","pty"]})
     );
+}
+
+#[tokio::test]
+async fn core_fs_list_returns_subdirectories() {
+    let mut c = client().await;
+    c.hello().await;
+    let root = c._dir.path().join("browse-rpc");
+    std::fs::create_dir_all(root.join("repo/.git")).unwrap();
+    std::fs::create_dir_all(root.join("plain")).unwrap();
+    std::fs::create_dir_all(root.join(".secret")).unwrap();
+
+    let r = c
+        .call("core.fs.list", json!({"path": root.to_str().unwrap()}))
+        .await;
+    let entries = r["result"]["entries"].as_array().unwrap();
+    let names: Vec<&str> = entries
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["plain", "repo"]);
+    assert_eq!(entries[1]["isGit"], json!(true));
+    assert_eq!(r["result"]["truncated"], json!(false));
+
+    let err = c
+        .call("core.fs.list", json!({"path": "not-absolute"}))
+        .await;
+    assert_eq!(code(&err), "invalid_params");
 }
 
 #[tokio::test]

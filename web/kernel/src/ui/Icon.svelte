@@ -24,6 +24,8 @@
     | 'layers'
     | 'search'
     | 'arrow-left'
+    | 'arrow-up'
+    | 'home'
     | 'panel'
     | 'archive'
     | 'archive-restore'
@@ -116,6 +118,12 @@
   {:else if name === 'arrow-left'}
     <line x1="12.5" y1="8" x2="3.5" y2="8" />
     <polyline points="7.5 4 3.5 8 7.5 12" />
+  {:else if name === 'arrow-up'}
+    <line x1="8" y1="12.5" x2="8" y2="3.5" />
+    <polyline points="4 7.5 8 3.5 12 7.5" />
+  {:else if name === 'home'}
+    <path d="M2.5 7.5 8 2.75l5.5 4.75" />
+    <path d="M4 6.5v6.25a.75.75 0 0 0 .75.75h6.5a.75.75 0 0 0 .75-.75V6.5" />
   {:else if name === 'panel'}
     <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
     <line x1="2" y1="6" x2="14" y2="6" />

@@ -407,7 +407,8 @@ the shell (plus `frame-ancestors 'none'`), and UI plugins from `/ui-plugins/<id>
   add or remove.
 - **Plugins.** UI plugins are the ones served with the bundle, read-only; installing UI
   plugins needs the desktop app. Core plugins install by upload (`plugin.install
-  { package }`). Workspace folders are typed as paths on the core's machine.
+  { package }`). Workspace folders are browsed on the core's machine with `core.fs.list`
+  (or typed as paths, including `~`).
 - **Certificates.** With the core's self-signed certificate the browser warns once; the
   fingerprint in the browser's certificate viewer should match `kumikit pair`'s.
 - **Dev mode** (development only, never in a build): `npm run dev:browser -- --core
@@ -435,7 +436,11 @@ of the desktop or browser bundle.
   on the right. **Tasks** live under opened project folders and **Chats** live in a
   dedicated **Chats** group without requiring a project folder or Git branch picker; both
   **New chat** (starting a folderless chat via `workspace.chat`) and **Open folder…** live
-  in each core's header in the sidebar.
+  in each core's header in the sidebar. On the local desktop core, **Open folder…** uses
+  the native folder picker; on remote cores (TLS or SSH) and in the browser client, it
+  opens an in-app folder browser (`core.fs.list`) with clickable breadcrumbs, Home/Up
+  navigation, folder filtering, a hidden-folder toggle, Git repository badges, and a
+  direct path input with **Go** (falling back to the typed path alone on older cores).
 - Right-clicking a project or thread in the left sidebar opens a context menu (**Delete**
   for projects; **Rename**, **Archive** / **Unarchive** and **Delete** for threads). Each
   thread row also has a `⋯` icon button on its right, shown on hover, focus or while the

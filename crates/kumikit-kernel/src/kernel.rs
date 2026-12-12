@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use kumikit_protocol::event::{ApprovalResolved, QueueHeld, QueueHold, ThreadChange, TurnEnded};
 use kumikit_protocol::local::{Platform, default_home_dir};
-use kumikit_protocol::methods::{CoreActivityResult, CoreConfigResult, ThreadSnapshot};
+use kumikit_protocol::methods::{
+    CoreActivityResult, CoreConfigResult, CoreFsListResult, FsDirEntry, ThreadSnapshot,
+};
 use kumikit_protocol::model::{
     ApprovalId, PermissionMode, Resolution, Thread, ThreadId, ThreadStatus, Timestamp, TurnOutcome,
     Workspace, WorkspaceId,
@@ -35,6 +37,12 @@ const WORKSPACE_EVENTS: usize = 256;
 
 /// Plugin topic events buffered per listener before it lags.
 const PLUGIN_TOPIC_EVENTS: usize = 512;
+
+/// Maximum number of subdirectories returned by `core.fs.list`.
+const MAX_FS_LIST_ENTRIES: usize = 500;
+
+/// Maximum number of raw directory entries inspected by `core.fs.list`.
+const MAX_FS_LIST_SCAN: usize = 20_000;
 
 /// One live event published by a plugin on a `plugin:<id>/<name>[/<workspace>]` topic
 /// (ADR 0040).
@@ -559,6 +567,26 @@ impl Kernel {
             .await?;
         }
         Ok(())
+    }
+
+    // ---- filesystem browsing ----
+
+    /// Lists subdirectories of `path` on the core's machine (defaulting to the user's home
+    /// directory when `path` is omitted or empty; expanding leading `~`).
+    pub async fn fs_list(
+        &self,
+        path: Option<&str>,
+        show_hidden: bool,
+    ) -> KernelResult<CoreFsListResult> {
+        let requested = path
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        tokio::task::spawn_blocking(move || {
+            list_directories_blocking(requested.as_deref(), show_hidden)
+        })
+        .await
+        .map_err(|e| StoreError::Task(e.to_string()))?
     }
 
     // ---- workspaces ----
@@ -1321,9 +1349,11 @@ impl ThreadSubscription {
     }
 }
 
-/// Canonicalizes an absolute directory path into the string stored as a workspace root.
+/// Canonicalizes an absolute directory path (expanding leading `~`) into the string stored as a
+/// workspace root.
 async fn canonical_dir(path: &str) -> KernelResult<String> {
-    let p = PathBuf::from(path);
+    let expanded = expand_tilde(path);
+    let p = PathBuf::from(&expanded);
     if !p.is_absolute() {
         return Err(KernelError::InvalidParams(format!(
             "path must be absolute: {path}"
@@ -1345,6 +1375,156 @@ async fn canonical_dir(path: &str) -> KernelResult<String> {
     })
     .await
     .map_err(|e| StoreError::Task(e.to_string()))?
+}
+
+fn user_home_dir() -> Option<PathBuf> {
+    std::env::var("HOME")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var("USERPROFILE").ok().filter(|v| !v.is_empty()))
+        .map(PathBuf::from)
+}
+
+fn list_directories_blocking(
+    requested: Option<&str>,
+    show_hidden: bool,
+) -> KernelResult<CoreFsListResult> {
+    let (target, shown) = match requested {
+        Some(raw) => {
+            let expanded = expand_tilde(raw);
+            let p = PathBuf::from(&expanded);
+            if !p.is_absolute() {
+                return Err(KernelError::InvalidParams(format!(
+                    "path must be absolute: {raw}"
+                )));
+            }
+            (p, raw.to_owned())
+        }
+        None => {
+            let dir = match user_home_dir() {
+                Some(h) => h,
+                None => std::env::current_dir().map_err(|e| {
+                    KernelError::Io(format!("cannot determine home directory: {e}"))
+                })?,
+            };
+            let shown = dir.to_string_lossy().into_owned();
+            (dir, shown)
+        }
+    };
+
+    let canonical = std::fs::canonicalize(&target).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => KernelError::NotFound(format!("cannot open {shown}: {e}")),
+        std::io::ErrorKind::PermissionDenied => {
+            KernelError::PermissionDenied(format!("cannot open {shown}: {e}"))
+        }
+        _ => KernelError::Io(format!("cannot open {shown}: {e}")),
+    })?;
+    if !canonical.is_dir() {
+        return Err(KernelError::InvalidParams(format!(
+            "not a directory: {shown}"
+        )));
+    }
+    let path_str = canonical
+        .to_str()
+        .ok_or_else(|| KernelError::InvalidParams(format!("path is not UTF-8: {shown}")))?;
+    let path_clean = strip_verbatim(path_str).to_owned();
+
+    let read_dir = std::fs::read_dir(&canonical).map_err(|e| match e.kind() {
+        std::io::ErrorKind::PermissionDenied => {
+            KernelError::PermissionDenied(format!("cannot read {path_clean}: {e}"))
+        }
+        std::io::ErrorKind::NotFound => {
+            KernelError::NotFound(format!("cannot read {path_clean}: {e}"))
+        }
+        _ => KernelError::Io(format!("cannot read {path_clean}: {e}")),
+    })?;
+
+    let mut dirs: Vec<(String, PathBuf)> = Vec::new();
+    let mut truncated = false;
+    let mut scanned = 0usize;
+
+    for entry in read_dir {
+        scanned += 1;
+        if scanned > MAX_FS_LIST_SCAN {
+            truncated = true;
+            break;
+        }
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        let entry_path = entry.path();
+        if !show_hidden && is_hidden_dir_entry(name, &entry_path) {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(&entry_path) else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        dirs.push((name.to_owned(), entry_path));
+    }
+
+    dirs.sort_by(|a, b| {
+        a.0.to_ascii_lowercase()
+            .cmp(&b.0.to_ascii_lowercase())
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    if dirs.len() > MAX_FS_LIST_ENTRIES {
+        dirs.truncate(MAX_FS_LIST_ENTRIES);
+        truncated = true;
+    }
+
+    let entries = dirs
+        .into_iter()
+        .filter_map(|(name, entry_path)| {
+            let s = entry_path.to_str()?;
+            let is_git = entry_path.join(".git").symlink_metadata().is_ok();
+            Some(FsDirEntry {
+                name,
+                path: strip_verbatim(s).to_owned(),
+                is_git,
+            })
+        })
+        .collect();
+
+    let parent = canonical
+        .parent()
+        .and_then(|p| p.to_str())
+        .map(|s| strip_verbatim(s).to_owned());
+
+    let home = user_home_dir()
+        .and_then(|h| std::fs::canonicalize(&h).ok().or(Some(h)))
+        .and_then(|h| h.to_str().map(|s| strip_verbatim(s).to_owned()));
+
+    Ok(CoreFsListResult {
+        path: path_clean,
+        parent,
+        home,
+        entries,
+        truncated,
+    })
+}
+
+fn is_hidden_dir_entry(name: &str, path: &Path) -> bool {
+    if name.starts_with('.') {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        if let Ok(meta) = std::fs::symlink_metadata(path) {
+            return (meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN) != 0;
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+    false
 }
 
 /// On Windows `canonicalize` returns `\\?\C:\…`; show the plain form for drive paths.
