@@ -1,0 +1,78 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "core.fs.list",
+    "params": {}
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+      "path": "/home/alice",
+      "parent": "/home",
+      "home": "/home/alice",
+      "entries": [
+        {
+          "name": "code",
+          "path": "/home/alice/code"
+        },
+        {
+          "name": "kumikit",
+          "path": "/home/alice/kumikit",
+          "isGit": true
+        }
+      ],
+      "truncated": false
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "core.fs.list",
+    "params": {
+      "path": "~/code",
+      "showHidden": true
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "result": {
+      "path": "/home/alice/code",
+      "parent": "/home/alice",
+      "home": "/home/alice",
+      "entries": [
+        {
+          "name": ".cache",
+          "path": "/home/alice/code/.cache"
+        },
+        {
+          "name": "app",
+          "path": "/home/alice/code/app",
+          "isGit": true
+        }
+      ],
+      "truncated": true
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "method": "core.fs.list",
+    "params": {
+      "path": "/does/not/exist"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "error": {
+      "code": -32000,
+      "message": "cannot open /does/not/exist: No such file or directory",
+      "data": {
+        "code": "not_found"
+      }
+    }
+  }
+]

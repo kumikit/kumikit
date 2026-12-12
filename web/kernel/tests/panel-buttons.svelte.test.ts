@@ -28,7 +28,7 @@ async function setup(slots: object[], requires?: string[], extra: Partial<Client
   const c = new FakeCore();
   if (requires?.length) {
     c.handle('core.hello', () => ({
-      protocol: '0.21',
+      protocol: '0.22',
       core: { version: '0', name: 'fake', os: 'linux' },
       plugins: requires.map((r) => ({ id: r.split('@')[0]!, version: '0.1.0', contributes: { providers: [], commands: [], settings: false } })),
       capabilities: ['threads', 'approvals', 'plugins', 'providers', 'workspace_events', 'plugin_topics', 'confirm'],

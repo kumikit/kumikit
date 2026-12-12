@@ -2,8 +2,8 @@
 
 The protocol is the only contract between a client and a core. It is defined in Rust in
 `kumikit-protocol`; TypeScript types in `@kumikit/protocol` are generated from it and never
-edited by hand. The npm package's version follows the protocol version (protocol 0.21 is
-`@kumikit/protocol` 0.21.0), and it is published with the UI SDK
+edited by hand. The npm package's version follows the protocol version (protocol 0.22 is
+`@kumikit/protocol` 0.22.0), and it is published with the UI SDK
 ([07](07-ui-plugins.md#sdk-packages)).
 
 ## Transports
@@ -188,10 +188,11 @@ and both sides ignore fields they do not know.
 | `core.hello` | `protocol`, `client { name, version }` | `protocol`, `core { version, name, os }`, `plugins`, `capabilities` |
 | `core.config.get` | — | `homeDir`, `defaultHomeDir`. Returns the active and platform-default Kumikit home folder (`~/.kumikit` on Linux/macOS, `%USERPROFILE%\.kumikit` on Windows). |
 | `core.config.set` | `homeDir?` | `homeDir`, `defaultHomeDir`. Updates the Kumikit home folder (expanding leading `~`); omitting or passing an empty string resets to the platform default. |
+| `core.fs.list` | `path?`, `showHidden?` | `path`, `parent?`, `home?`, `entries` (`{ name, path, isGit? }`), `truncated`. Lists subdirectories of `path` on the core's machine (since 0.22; defaults to the core user's home directory, expands leading `~`, capped at 500 entries). |
 | `core.worktrees.list` | — | `root`, `worktrees` (`{ path, repo, name, branch?, sizeBytes, threadCount, inUse }`), `totalBytes`. Lists every managed Git worktree under `<homeDir>/worktrees/` with its disk usage, largest first. |
 | `core.worktrees.delete` | `path` | `{}`. Removes a managed Git worktree under `<homeDir>/worktrees/` via the process supervisor (`git worktree remove --force` + prune) and clears `worktreePath` on linked threads. Fails with `invalid_params` outside `<homeDir>/worktrees/` and `conflict` while a linked thread has a running turn. |
 | `workspace.list` | — | `workspaces` (open ones only) |
-| `workspace.open` | `path` | `workspace`. The path is canonicalized; opening the same root again returns the same workspace, and reopens it if it was closed. |
+| `workspace.open` | `path` | `workspace`. The path is canonicalized (expanding leading `~`); opening the same root again returns the same workspace, and reopens it if it was closed. |
 | `workspace.chat` | — | `workspace` (`kind: "chat"`). Lazily creates `<homeDir>/chats` and returns the core-managed chat workspace so clients can start standalone chats without selecting a project folder. |
 | `workspace.close` | `workspace` | `{}`. Hides the workspace from `list`; its threads and events are kept. |
 | `workspace.delete` | `workspace` | `{}`. Permanently removes the workspace and all its threads, turns, approvals, events, and plugin links, cleaning up any managed worktrees under `<homeDir>/worktrees/` exclusively referenced by those threads. Fails with `conflict` if any thread has a running or waiting turn. Does not delete the user's project directory on disk. |
@@ -230,6 +231,21 @@ and both sides ignore fields they do not know.
 | `usage.summary` | `provider?` (qualified id), `days` (1–400, today included), `tzOffsetMinutes?` (the client's offset from UTC, east positive, −1080 to 1080; default 0) | `totals` (`{ inputTokens, outputTokens, cachedInputTokens, cost?, turns }`), `threads` (threads with a counted turn), `models` (`{ provider, model, …totals }`, most tokens first), `daily` (`{ date, tokens, cost? }`, the client's days, oldest first, days without usage left out). Counts the turns this core ran that reported usage, by the day they started ([03](03-kernel.md#usage)). `inputTokens` includes cached input; `cost` adds up the turns that reported one and is absent when none did. Out-of-range `days` or offset gives `invalid_params`. |
 | `usage.limits` | `provider?` | `providers`: `{ provider, limits?, observed? }` for every available provider in `provider.list` order, or the one asked for (`not_found` if unknown). `limits` is the latest snapshot (`{ plan?, account?, accountUrl?, windows }`, each window `{ id, label, group?, usedPercent (0–100), resetsAt?, model? }`); absent when none was reported or the provider said it has none. `observed` is when it was taken. |
 | `usage.refresh` | `provider` | `{ provider, limits?, observed }`. Asks the provider to read its plan limits now ([05](05-providers.md#usage-and-limits)). Within 60 s of the last refresh of that provider it returns the stored snapshot instead. `unsupported` for a provider without a reader (`ProviderInfo.readsLimits` absent), `plugin_failed` when the reader fails, `not_found` for an unknown provider. |
+
+### Additions in 0.22
+
+Remote directory browsing for opening project folders:
+
+- `core.fs.list { path?, showHidden? }` → `{ path, parent?, home?, entries, truncated }`:
+  lists subdirectories of `path` on the core's machine (defaulting to the core user's home
+  directory when `path` is omitted or empty, expanding leading `~`). Entries are sorted
+  case-insensitively by name (`{ name, path, isGit? }`, where `isGit` marks folders that
+  contain `.git`), skip hidden directories unless `showHidden` is true, and are capped at
+  500 entries (`truncated: true` when more exist). Read-only metadata only; returns
+  `invalid_params` for relative paths or non-directories, `not_found` for missing paths,
+  and `permission_denied` when the directory cannot be read.
+- `workspace.open` expands a leading `~` to the core user's home directory before
+  canonicalizing.
 
 ### Additions in 0.21
 

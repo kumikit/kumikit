@@ -704,6 +704,14 @@ impl Conn {
                 let config = k.set_core_config_params(p).await.map_err(kernel_err)?;
                 reply::<m::CoreConfigSet>(config)
             }
+            m::CoreFsList::NAME => {
+                let p = parse::<m::CoreFsList>(params)?;
+                let list = k
+                    .fs_list(p.path.as_deref(), p.show_hidden.unwrap_or(false))
+                    .await
+                    .map_err(kernel_err)?;
+                reply::<m::CoreFsList>(list)
+            }
             m::PluginPrograms::NAME => {
                 let p = parse::<m::PluginPrograms>(params)?;
                 reply::<m::PluginPrograms>(self.plugin_programs(&p.plugin).await?)

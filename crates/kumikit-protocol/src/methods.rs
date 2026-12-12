@@ -96,6 +96,8 @@ methods! {
         CoreConfigGet = "core.config.get" (Empty) -> CoreConfigResult;
         /// `core.config.set`: updates core-level configuration (omitting or clearing resets to default).
         CoreConfigSet = "core.config.set" (CoreConfigSetParams) -> CoreConfigResult;
+        /// `core.fs.list`: lists subdirectories of a path on the core's machine (since 0.22).
+        CoreFsList = "core.fs.list" (CoreFsListParams) -> CoreFsListResult;
         /// `core.worktrees.list`: lists managed Git worktrees under `<homeDir>/worktrees/` with disk usage.
         CoreWorktreesList = "core.worktrees.list" (Empty) -> WorktreeListResult;
         /// `core.worktrees.delete`: removes a managed Git worktree directory under `<homeDir>/worktrees/`.
@@ -1743,6 +1745,54 @@ pub struct CoreConfigResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub login_shell_path: Option<bool>,
+}
+
+/// Params of `core.fs.list` (since 0.22).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct CoreFsListParams {
+    /// Directory to list on the core's machine; omit or leave empty for the user's home
+    /// directory. Leading `~` is expanded to the home directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Include hidden directories (dot-prefixed, or hidden on Windows). Defaults to `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_hidden: Option<bool>,
+}
+
+/// One subdirectory reported by `core.fs.list` (since 0.22).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FsDirEntry {
+    /// Directory name (last path segment).
+    pub name: String,
+    /// Full path of this directory on the core's machine.
+    pub path: String,
+    /// True when this directory contains a `.git` entry (a Git repository or worktree).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub is_git: bool,
+}
+
+/// Result of `core.fs.list` (since 0.22).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct CoreFsListResult {
+    /// Canonical path of the listed directory.
+    pub path: String,
+    /// Parent directory path; absent at the filesystem root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// The core user's home directory, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
+    /// Subdirectories of `path`, sorted case-insensitively by name (up to 500 entries).
+    pub entries: Vec<FsDirEntry>,
+    /// True when the directory had more subdirectories than the cap.
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 /// Params of `core.config.set`.

@@ -378,3 +378,11 @@ Decided in [ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.
   `detail`. Answering Confirm sends `confirmed: true`; cancelling sends `confirmed: false`.
 - When called with no client attached (for example from a schedule) or when the calling
   connection closes before answering, `confirm.ask` fails with `cancelled`.
+
+## Remote directory browsing
+
+- `core.fs.list` runs on `spawn_blocking` and lists only directory entries (following
+  symlinks to directories and skipping broken symlinks and unreadable child entries).
+- Directory inspection is bounded (at most 20,000 raw entries scanned and 500 sorted
+  subdirectories returned) and checks `.git` presence only on the returned entries.
+- No file contents are read, and sandboxed UI panels cannot call `core.fs.list`.

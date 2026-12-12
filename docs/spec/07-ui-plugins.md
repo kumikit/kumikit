@@ -79,7 +79,7 @@ bundler; the templates use Vite.
   `@kumikit/ui-sdk/api/<version>/slots.json` and `tokens.json`. Each has compiled
   JavaScript and declarations, and works with `bundler` and `nodenext` resolution.
 - **Versions.** `@kumikit/ui-sdk` has the version in [Versions](#versions);
-  `@kumikit/protocol` has the protocol's (`0.21.0` for protocol 0.21,
+  `@kumikit/protocol` has the protocol's (`0.22.0` for protocol 0.22,
   [02](02-protocol.md)). The published `@kumikit/ui-sdk` depends on
   `^<protocol package version>`.
 - **Building.** The packages in `web/sdk` and `web/protocol` point at their TypeScript

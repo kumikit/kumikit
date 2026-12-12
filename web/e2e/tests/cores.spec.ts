@@ -195,3 +195,40 @@ test('the Cores view has no axe violations, light and dark, and works from the k
   await page.getByRole('button', { name: 'It matches: pair' }).press('Enter');
   await expect(page.getByRole('list', { name: 'Cores' }).getByRole('listitem').filter({ hasText: printed.address })).toContainText('Connected');
 });
+
+test('opening a project on a remote core can browse remote directories', async ({ page, kk }) => {
+  const { mkdirSync } = await import('node:fs');
+  const { basename, dirname, join } = await import('node:path');
+  const parentDir = dirname(kk.remote.project);
+  const projName = basename(kk.remote.project);
+  const subRepo = join(kk.remote.project, 'nested-repo');
+  mkdirSync(join(subRepo, '.git'), { recursive: true });
+  mkdirSync(join(kk.remote.project, '.hidden-folder'), { recursive: true });
+
+  await open(page, kk);
+  await addRemote(page, kk);
+
+  await sidebar(page).getByRole('region', { name: 'Dev box', exact: true }).getByRole('button', { name: 'Open folder…' }).click();
+  const dialog = page.getByRole('dialog', { name: /Open a project folder on Dev box/ });
+  // Jump to the parent directory of the remote test project, then browse into it.
+  await dialog.getByLabel(/Path on/).fill(parentDir);
+  await dialog.getByRole('button', { name: 'Go', exact: true }).click();
+  await expect(dialog.getByRole('list', { name: 'Subfolders' }).getByRole('button', { name: projName, exact: true })).toBeVisible();
+
+  await dialog.getByRole('list', { name: 'Subfolders' }).getByRole('button', { name: projName, exact: true }).click();
+  await expect(dialog.getByRole('list', { name: 'Subfolders' }).getByRole('button', { name: /nested-repo/ })).toContainText('git');
+  await expect(dialog.getByRole('list', { name: 'Subfolders' }).getByRole('button', { name: '.hidden-folder' })).toHaveCount(0);
+
+  // Toggle hidden folders on and verify `.hidden-folder` appears.
+  await dialog.getByLabel('Hidden').check();
+  await expect(dialog.getByRole('list', { name: 'Subfolders' }).getByRole('button', { name: '.hidden-folder' })).toBeVisible();
+
+  // Check accessibility on the open folder browser dialog.
+  const axe = await new AxeBuilder({ page: page as never }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
+
+  // Navigate into `nested-repo` and open it without typing into the path input.
+  await dialog.getByRole('list', { name: 'Subfolders' }).getByRole('button', { name: /nested-repo/ }).click();
+  await dialog.getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(tab(page, 'dev-box')).toContainText('nested-repo');
+});

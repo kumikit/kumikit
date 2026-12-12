@@ -6,6 +6,7 @@
 import {
   PROTOCOL_VERSION,
   type ConfirmRequest,
+  type CoreFsListResult,
   type EventNotification,
   type HelloResult,
   type Methods,
@@ -81,6 +82,8 @@ export class CoreConnection {
   sideThreads = $state.raw<Record<string, Thread>>({});
   /** The version a mismatched core speaks, if it said. */
   coreProtocol = $state<string | undefined>();
+  /** Last directory browsed in the Open Folder dialog for this core. */
+  lastBrowsedDir: string | undefined;
 
   #platform: Platform;
   #timers: Timers;
@@ -252,6 +255,14 @@ export class CoreConnection {
       }
       this.sideThreads = nextSide;
     }
+  }
+
+  /** Lists subdirectories on this core's machine (defaults to the core's home directory). */
+  async listDirectories(path?: string, showHidden?: boolean): Promise<CoreFsListResult> {
+    return this.call('core.fs.list', {
+      ...(path ? { path } : {}),
+      ...(showHidden ? { showHidden: true } : {}),
+    });
   }
 
   /** Opens a workspace on the core and adds it to the list. */

@@ -12,6 +12,8 @@ import type { ConfirmRespondParams } from "./ConfirmRespondParams";
 import type { CoreActivityResult } from "./CoreActivityResult";
 import type { CoreConfigResult } from "./CoreConfigResult";
 import type { CoreConfigSetParams } from "./CoreConfigSetParams";
+import type { CoreFsListParams } from "./CoreFsListParams";
+import type { CoreFsListResult } from "./CoreFsListResult";
 import type { CoreStatsResult } from "./CoreStatsResult";
 import type { DeviceListResult } from "./DeviceListResult";
 import type { DeviceRef } from "./DeviceRef";
@@ -107,7 +109,7 @@ import type { WorktreeDeleteParams } from "./WorktreeDeleteParams";
 import type { WorktreeListResult } from "./WorktreeListResult";
 
 /** Protocol version spoken by this package, `MAJOR.MINOR`. */
-export const PROTOCOL_VERSION = "0.21";
+export const PROTOCOL_VERSION = "0.22";
 
 /** Every request method with its params and result types. */
 export type Methods = {
@@ -119,6 +121,7 @@ export type Methods = {
   "core.hello": { params: HelloParams; result: HelloResult };
   "core.config.get": { params: Empty; result: CoreConfigResult };
   "core.config.set": { params: CoreConfigSetParams; result: CoreConfigResult };
+  "core.fs.list": { params: CoreFsListParams; result: CoreFsListResult };
   "core.worktrees.list": { params: Empty; result: WorktreeListResult };
   "core.worktrees.delete": { params: WorktreeDeleteParams; result: Empty };
   "core.activity": { params: Empty; result: CoreActivityResult };
