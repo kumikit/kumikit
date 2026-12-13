@@ -236,8 +236,10 @@ Decided in [ADR 0035](../decisions/0035-usage-statistics-and-plan-limits.md).
   name must be the program's (on Windows also with `.exe`, `.cmd` or `.bat`). The
   supervisor starts that file instead of searching; a path that no longer passes those
   checks is reported as not found. Plugins cannot set paths.
-- The working directory must be inside a workspace the plugin is acting for (a session's
-  thread workspace) and defaults to its root; paths are canonicalized before the check. A
+- The working directory must be inside the checkout the plugin is acting for (a session's
+  thread worktree or workspace root, or the effective checkout root resolved for a
+  workspace-scoped plugin call or command, [ADR 0050](../decisions/0050-checkout-context-and-workspace-search.md))
+  and defaults to its root; paths are canonicalized before the check. A
   plugin acting for no workspace cannot spawn.
 - The environment starts empty and gets, in order: an allowlist copied from the core
   (`PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`, `TERM`, `TMPDIR`, `XDG_*`,
@@ -386,3 +388,37 @@ Decided in [ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.
 - Directory inspection is bounded (at most 20,000 raw entries scanned and 500 sorted
   subdirectories returned) and checks `.git` presence only on the returned entries.
 - No file contents are read, and sandboxed UI panels cannot call `core.fs.list`.
+
+## Checkout context and Git worktrees
+
+- **Checkout context** ([ADR 0050](../decisions/0050-checkout-context-and-workspace-search.md)):
+  workspace-scoped `<plugin>/<method>` calls and `command.run` may pass a `thread` id
+  alongside `workspace`. The kernel checks that `thread` exists (`not_found`) and belongs
+  to `workspace` (`invalid_params` otherwise), and resolves the call's effective acting
+  root to `thread.worktreePath` when set, otherwise `workspace.root`. Every host service
+  bound to the acting workspace (`call-context`, `files`, `search`, `process.spawn`,
+  `pty.open`) operates inside that effective root.
+- **Git worktrees**: managed worktrees live under `<homeDir>/worktrees/<repo>/<branch-slug>`.
+  All `git` commands run through the process supervisor with no shell:
+  - `workspace.git.worktreeStatus` reports whether the worktree folder still exists on
+    disk, its branch, the repository's default branch, uncommitted file count, ahead/behind
+    counts against the default branch, upstream tracking branch, whether the branch is
+    already merged into the default branch (`git merge-base --is-ancestor`), and how many
+    threads reference the path.
+  - `workspace.git.merge` checks that the main workspace checkout has no uncommitted
+    changes, switches it to `target` (defaulting to the repository's default branch) when
+    needed, and runs `git merge --no-ff <source>`. If git reports a merge conflict, the
+    kernel collects the unmerged file paths, runs `git merge --abort` so the main checkout
+    stays clean, and returns `conflict` with `data.conflicts`.
+  - `workspace.git.worktreeRemove` refuses while any linked thread has a running or
+    waiting turn or while the worktree has uncommitted changes (`conflict`), then removes
+    the worktree without `--force`, clears `worktreePath` on linked threads (ending idle
+    sessions and emitting `thread.updated`), and when `deleteBranch` is true attempts
+    `git branch -d` (never `-D`), reporting `branchKeptReason` if the branch was kept.
+  - `workspace.git.worktreeRecreate` inspects `git worktree list --porcelain` before
+    pruning to find the branch previously checked out at the missing managed path (falling
+    back to an unambiguous local branch matching the folder slug), prunes stale worktree
+    entries, and recreates the folder with `git worktree add <path> <branch>`.
+  - `thread.update { thread, detachWorktree: true }` clears `worktreePath` on an idle
+    thread without touching disk, ends any idle provider session, and emits
+    `thread.updated`.
