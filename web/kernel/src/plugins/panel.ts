@@ -17,8 +17,8 @@ export const PANEL_BUTTON_SLOTS: readonly Slot[] = ['composer.button', 'statusba
 export interface PanelOverlayProps {
   /** Closes the popover or dialog. */
   close(): void;
-  /** The core and workspace it acts for, when fixed (a composer's thread). */
-  scope?: { connection: string; workspace?: string };
+  /** The core, workspace and thread it acts for, when fixed (a composer's thread). */
+  scope?: { connection: string; workspace?: string; thread?: string };
   /** Inserts text at the composer's cursor, for frames opened from a composer button. */
   insert?(text: string): void;
 }
@@ -40,12 +40,19 @@ export interface PanelScope {
   requires: readonly string[];
 }
 
-/** A panel's params for a `<pluginId>/*` call: a `workspace` it names is replaced by the
- * tab's (or removed without one), so a panel reaches no other workspace through a plugin. */
-export function panelMethodParams(params: unknown, workspace: string | undefined): Record<string, unknown> {
+/** A panel's params for a `<pluginId>/*` call: any `workspace` or `thread` it names is
+ * replaced by the tab's (or removed without one), so a panel reaches no other workspace
+ * or thread checkout through a plugin (ADR 0050). */
+export function panelMethodParams(
+  params: unknown,
+  workspace: string | undefined,
+  thread?: string | undefined,
+): Record<string, unknown> {
   const p = { ...(typeof params === 'object' && params !== null && !Array.isArray(params) ? (params as Record<string, unknown>) : {}) };
   delete p.workspace;
+  delete p.thread;
   if (workspace !== undefined) p.workspace = workspace;
+  if (workspace !== undefined && thread !== undefined) p.thread = thread;
   return p;
 }
 
@@ -168,15 +175,22 @@ export function mountPanel(
   // composer for that thread's. Elsewhere it acts for the active tab at the time of each
   // call (a sidebar panel is not tied to one tab).
   const fixed = view
-    ? { connectionId: view.connection.id, workspace: view.workspace }
+    ? { connectionId: view.connection.id, workspace: view.workspace, thread: view.thread }
     : overlay?.scope
-      ? { connectionId: overlay.scope.connection, workspace: overlay.scope.workspace }
+      ? { connectionId: overlay.scope.connection, workspace: overlay.scope.workspace, thread: overlay.scope.thread }
       : undefined;
   const here = () => {
     if (fixed) return fixed;
     const t = k.activeTab;
-    return { connectionId: t?.connection ?? k.connection.id, workspace: t?.workspace };
+    return {
+      connectionId: t?.connection ?? k.connection.id,
+      workspace: t?.workspace,
+      thread: isThreadTab(t) ? t.thread : t?.thread,
+    };
   };
+  const canInsertComposer = Boolean(
+    overlay?.insert || slot === 'inspector.tab' || slot === 'sidebar.section' || slot === 'view',
+  );
   const scope: PanelScope = {
     get workspace() {
       return here().workspace;
@@ -249,7 +263,7 @@ export function mountPanel(
 
   const answer = async (r: Request): Promise<unknown> => {
     const p = r.params ?? {};
-    const { connectionId, workspace } = here();
+    const { connectionId, workspace, thread } = here();
     const conn = k.pluginConnection(connectionId);
     switch (r.method) {
       case 'call': {
@@ -277,7 +291,7 @@ export function mountPanel(
           if (method === 'pty.close') ownedPtys.delete(reqParams.id);
           return result;
         }
-        const params = method.includes('/') ? panelMethodParams(p.params, workspace) : p.params;
+        const params = method.includes('/') ? panelMethodParams(p.params, workspace, thread) : p.params;
         const result = (await conn.call(method as never, params as never)) as unknown;
         if (method === 'workspace.list') {
           // Panels see only the tab's workspace.
@@ -348,13 +362,14 @@ export function mountPanel(
         return {};
       }
       case 'ui.openView': {
-        // Only the panel's own views, acting for the panel's core and workspace.
-        const opts: { pane: 'active' | 'split'; reuse?: boolean; connection: string; workspace?: string } = {
+        // Only the panel's own views, acting for the panel's core, workspace and thread.
+        const opts: { pane: 'active' | 'split'; reuse?: boolean; connection: string; workspace?: string; thread?: string } = {
           pane: p.pane === 'split' ? 'split' : 'active',
           connection: connectionId,
         };
         if (p.reuse === true) opts.reuse = true;
         if (workspace !== undefined) opts.workspace = workspace;
+        if (thread !== undefined) opts.thread = thread;
         try {
           return { key: k.openPluginView(plugin.id, String(p.id), p.args, opts) };
         } catch (e) {
@@ -369,9 +384,18 @@ export function mountPanel(
         return {};
       }
       case 'composer.insert': {
-        if (!overlay?.insert) throw { code: 'method_not_found', message: 'composer.insert: the panel was not opened from a composer' };
-        overlay.insert(String(p.text ?? '').slice(0, 100_000));
-        return {};
+        const snippet = String(p.text ?? '').slice(0, 100_000);
+        if (overlay?.insert) {
+          overlay.insert(snippet);
+          return { inserted: true };
+        }
+        if (!canInsertComposer) {
+          throw { code: 'method_not_found', message: 'composer.insert: not available in this slot' };
+        }
+        if (workspace === undefined || thread === undefined) {
+          return { inserted: false };
+        }
+        return { inserted: k.insertIntoComposer(snippet, { connection: connectionId, workspace, thread }) };
       }
       case 'commands.run': {
         const id = String(p.id);
@@ -429,12 +453,20 @@ export function mountPanel(
         slot,
         contribution: contribution.id,
         address: fixed
-          ? { connection: fixed.connectionId, ...(fixed.workspace !== undefined ? { workspace: fixed.workspace } : {}) }
+          ? {
+              connection: fixed.connectionId,
+              ...(fixed.workspace !== undefined ? { workspace: fixed.workspace } : {}),
+              ...(fixed.thread !== undefined ? { thread: fixed.thread } : {}),
+            }
           : tab
-            ? { connection: tab.connection, workspace: tab.workspace, ...(isThreadTab(tab) && tab.thread ? { thread: tab.thread } : {}) }
+            ? {
+                connection: tab.connection,
+                ...(tab.workspace !== undefined ? { workspace: tab.workspace } : {}),
+                ...(isThreadTab(tab) ? (tab.thread ? { thread: tab.thread } : {}) : tab.thread ? { thread: tab.thread } : {}),
+              }
             : { connection: here().connectionId },
         ...(view ? { view: { key: view.view.key, ...(view.args !== undefined ? { args: view.args } : {}) } } : {}),
-        ...(overlay?.insert ? { composer: true } : {}),
+        ...(canInsertComposer ? { composer: true } : {}),
         theme: { tokens: { ...k.theme.tokens }, appearance: k.theme.appearance },
       },
     });

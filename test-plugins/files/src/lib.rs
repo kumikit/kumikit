@@ -6,7 +6,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use kumikit_plugin::files::{self, Entry, EntryKind, ListOptions, WatchKind, Watcher};
-use kumikit_plugin::{CallContext, Error, ErrorCode, Plugin, confirm, poll, topics};
+use kumikit_plugin::search::{self, TextOptions};
+use kumikit_plugin::{CallContext, CommandResult, Error, ErrorCode, Plugin, confirm, poll, topics};
 use serde_json::{Value, json};
 
 struct FilesTest;
@@ -194,6 +195,81 @@ fn dispatch(method: &str, params: &Value, ctx: &CallContext) -> Result<Value, Er
             let confirmed = confirm::ask(summary, detail)?;
             json!({ "confirmed": confirmed })
         }
+        "root" => {
+            let ws = ctx.workspace.as_ref().ok_or_else(|| {
+                Error::new(ErrorCode::InvalidArgument, "no acting workspace in context")
+            })?;
+            json!({ "id": ws.id, "root": ws.root })
+        }
+        "search-text" => {
+            let path = params.get("path").and_then(Value::as_str).unwrap_or("");
+            let query = str_arg(params, "query")?.to_owned();
+            let list_strings = |key: &str| -> Vec<String> {
+                params
+                    .get(key)
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            let options = TextOptions {
+                query,
+                regex: params
+                    .get("regex")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                case_sensitive: params
+                    .get("caseSensitive")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                whole_word: params
+                    .get("wholeWord")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                include: list_strings("include"),
+                exclude: list_strings("exclude"),
+                respect_gitignore: params
+                    .get("respectGitignore")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
+                include_hidden: params
+                    .get("includeHidden")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                max_matches: params
+                    .get("maxMatches")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(100) as u32,
+            };
+            let res = search::text(path, &options)?;
+            let matches: Vec<Value> = res
+                .matches
+                .into_iter()
+                .map(|m| {
+                    json!({
+                        "path": m.path,
+                        "line": m.line,
+                        "column": m.column,
+                        "text": m.text,
+                    })
+                })
+                .collect();
+            json!({
+                "matches": matches,
+                "filesSearched": res.files_searched,
+                "truncated": res.truncated,
+                "timedOut": res.timed_out,
+            })
+        }
+        "search-names" => {
+            let query = params.get("query").and_then(Value::as_str).unwrap_or("");
+            let max = params.get("max").and_then(Value::as_u64).unwrap_or(50) as u32;
+            let paths = search::names(query, max)?;
+            json!({ "paths": paths })
+        }
         other => {
             return Err(Error::new(
                 ErrorCode::NotFound,
@@ -215,6 +291,24 @@ impl Plugin for FilesTest {
     fn handle(method: String, params: String, ctx: CallContext) -> Result<String, Error> {
         let params: Value = serde_json::from_str(&params).unwrap_or(Value::Null);
         Ok(dispatch(&method, &params, &ctx)?.to_string())
+    }
+
+    fn run_command(id: String, _args: String, ctx: CallContext) -> Result<CommandResult, Error> {
+        match id.as_str() {
+            "root-cmd" => {
+                let ws = ctx.workspace.ok_or_else(|| {
+                    Error::new(ErrorCode::InvalidArgument, "no acting workspace in context")
+                })?;
+                Ok(CommandResult {
+                    message: Some(ws.root),
+                    view: None,
+                })
+            }
+            other => Err(Error::new(
+                ErrorCode::NotFound,
+                format!("no command {other}"),
+            )),
+        }
     }
 }
 

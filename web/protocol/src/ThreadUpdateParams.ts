@@ -35,4 +35,9 @@ options?: { [key in string]: string },
 /**
  * New title.
  */
-title?: string, };
+title?: string, 
+/**
+ * When true, clears the thread's `worktreePath` so future turns run in the main
+ * workspace checkout while keeping the thread's history (since 0.23).
+ */
+detachWorktree?: boolean, };

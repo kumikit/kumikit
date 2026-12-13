@@ -1,0 +1,37 @@
+[
+  {
+    "id": 106,
+    "jsonrpc": "2.0",
+    "method": "workspace.git.worktreeRemove",
+    "params": {
+      "deleteBranch": true,
+      "path": "/home/user/.kumikit/worktrees/proj/feat-merged",
+      "workspace": "01JCWS00000000000000000001"
+    }
+  },
+  {
+    "id": 106,
+    "jsonrpc": "2.0",
+    "result": {
+      "branchDeleted": true
+    }
+  },
+  {
+    "id": 107,
+    "jsonrpc": "2.0",
+    "method": "workspace.git.worktreeRemove",
+    "params": {
+      "deleteBranch": true,
+      "path": "/home/user/.kumikit/worktrees/proj/feat-unmerged",
+      "workspace": "01JCWS00000000000000000001"
+    }
+  },
+  {
+    "id": 107,
+    "jsonrpc": "2.0",
+    "result": {
+      "branchDeleted": false,
+      "branchKeptReason": "branch `feat/unmerged` is not fully merged"
+    }
+  }
+]

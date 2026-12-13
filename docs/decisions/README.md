@@ -73,3 +73,4 @@ Small, local choices do not need one; a clear commit message is enough.
 | [0047](0047-structured-questions-on-approvals.md) | Structured questions on approvals | Accepted |
 | [0048](0048-publishing-the-plugin-sdks.md) | Publishing the plugin SDKs as 0.x packages | Accepted |
 | [0049](0049-plugin-authoring-workflow.md) | The plugin authoring workflow and built-in LLM guidance | Accepted |
+| [0050](0050-checkout-context-and-workspace-search.md) | Checkout context and workspace search for core plugins | Accepted |

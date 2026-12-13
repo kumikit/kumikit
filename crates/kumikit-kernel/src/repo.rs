@@ -601,6 +601,20 @@ pub fn threads_clear_worktree_path(conn: &Connection, path: &str) -> KernelResul
     Ok(())
 }
 
+/// Clears `worktree_path` on a single thread (keeping its history) and returns the
+/// updated row.
+pub fn thread_clear_worktree_path(
+    conn: &Connection,
+    id: &ThreadId,
+    updated: &Timestamp,
+) -> KernelResult<ThreadRow> {
+    conn.execute(
+        "UPDATE threads SET worktree_path = NULL, updated = ?2 WHERE id = ?1",
+        params![id.as_str(), updated.0],
+    )?;
+    thread_require(conn, id)
+}
+
 /// Stores the provider's session id for a thread.
 pub fn thread_set_session(conn: &Connection, id: &ThreadId, session: &str) -> KernelResult<()> {
     conn.execute(

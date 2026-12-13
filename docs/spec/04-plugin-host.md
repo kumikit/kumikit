@@ -165,6 +165,8 @@ version (`kumikit-provider = "0.1"`) and builds for `wasm32-wasip2`
 |---|---|
 | `kumikit:host@0.2.0` | Host imports, each gated by permissions: `types`, `log`, `kv`, `secrets`, `events`, `process` (as in 0.1.0), and `settings` (own settings), `timers` (`permissions.schedules`), `client` (`permissions.client` and `workspaces`). |
 | `kumikit:host@0.3.0` | Additive host imports linked for every plugin world ([ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md)): `topics` (publish to declared plugin topics), `files` (gated by `permissions.files`: `list` with `.gitignore`, `stat`, ranged `read`, `write`, `rename`, `remove`, `create-dir`, debounced `watch` with `forward`), and `confirm` (`ask` outside a turn). |
+| `kumikit:host@0.4.0` | Additive host import linked for every plugin world ([ADR 0041](../decisions/0041-kernel-owned-pty-sessions.md)): `pty` (`open`, gated by `permissions.pty`). |
+| `kumikit:host@0.5.0` | Additive host import linked for every plugin world ([ADR 0050](../decisions/0050-checkout-context-and-workspace-search.md)): `search` (`text` content search and `names` fuzzy file search, gated by `permissions.files`). |
 | `kumikit:plugin@0.2.0` | Exports every plugin world has: `lifecycle` (`activate`, `deactivate`), `rpc` (`handle`), `commands` (`run`) and `timers` (`fire`). The Rust SDK's `Plugin` trait answers `not-found` for the ones a plugin does not implement. |
 | `kumikit:provider@0.2.0` | The provider world ([05](05-providers.md)) |
 | `kumikit:models@0.1.0` | Additive provider import (`options.set-options`) for per-model settings during `list-models` ([05](05-providers.md#model-settings), [ADR 0033](../decisions/0033-model-settings-and-provider-icons.md)) |
@@ -251,7 +253,13 @@ host to a loopback test server after the checks; release builds ignore it.
   tool calls use the plugin's control instance, one call at a time.
 - **Acting workspace.** A call acts for at most one workspace: a session's or a gateway
   call's thread workspace, or the workspace of a `workspace`-scoped method or command.
-  `process.spawn` needs one (its working directory must be inside it).
+  When a `workspace`-scoped method or command also carries `thread` (protocol 0.23,
+  [ADR 0050](../decisions/0050-checkout-context-and-workspace-search.md)), the kernel
+  verifies the thread belongs to that workspace and sets the acting root to
+  `thread.worktreePath` when present, otherwise `workspace.root`. `call-context.workspace.root`,
+  `files`, `search`, `process.spawn` and `pty.open` all use this acting root.
+  `process.spawn` needs an acting workspace (its working directory must be inside the
+  acting root).
 - Something that must reach a plugin during a call does so through the host import it is
   blocked in: approval answers return from `events.request-approval`; a cancel makes the
   blocked import return `cancelled` once.
@@ -348,13 +356,16 @@ The core keeps each plugin's recent log lines in memory, for `plugin.logs`
   `none`, `linked` (the workspaces the user linked to it) or `all`.
 - `schedules` lets a plugin run on a schedule (manifest triggers and `timers`).
 - `files` (`read-workspace` or `workspace`) gates `kumikit:host/files@0.3.0`
-  ([ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md)):
-  `read-workspace` allows `list` (with optional `.gitignore` filtering), `stat`, ranged
-  `read` (capped at 4 MiB) and debounced `watch`; `workspace` adds `write` (capped at
-  16 MiB), `rename`, `remove` and `create-dir`. Every call acts only in the call's acting
-  workspace; paths must be workspace-relative (`..`, absolute paths, drive prefixes and
-  symlinks that resolve outside the workspace root are refused). All filesystem I/O runs
-  on `spawn_blocking`.
+  ([ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md)) and
+  `kumikit:host/search@0.5.0`
+  ([ADR 0050](../decisions/0050-checkout-context-and-workspace-search.md)):
+  `read-workspace` allows `files.list` (with optional `.gitignore` filtering), `stat`, ranged
+  `read` (capped at 4 MiB), debounced `watch`, and `search.text` / `search.names`;
+  `workspace` adds `write` (capped at 16 MiB), `rename`, `remove` and `create-dir`. Every
+  call acts only in the call's acting checkout root (the thread's worktree when a thread
+  context is set, otherwise the workspace root); paths must be relative to that root (`..`,
+  absolute paths, drive prefixes and symlinks that resolve outside the root are refused).
+  All filesystem I/O runs on `spawn_blocking`.
 - `topics` (`kumikit:host/topics@0.3.0`) and `confirm` (`kumikit:host/confirm@0.3.0`) need
   no grant: a plugin can only publish to topics declared under its own id, and `confirm`
   only asks the user on the calling connection.
@@ -374,10 +385,26 @@ directly as kind `"files.changed"` without blocking guest execution.
 
 ### Files
 
-`kumikit:host/files@0.3.0` is the only way core plugins access workspace files. A `watcher`
-resource stays owned by the plugin's instance until dropped, keeping the instance loaded
-across idle sweeps and closing OS watch handles automatically when dropped, disabled or
-shut down.
+`kumikit:host/files@0.3.0` is the primary way core plugins read and modify workspace files.
+A `watcher` resource from `files.watch` stays owned by the plugin's instance until dropped,
+keeping the instance loaded across idle sweeps and closing OS watch handles automatically
+when dropped, disabled or shut down.
+
+### Search
+
+`kumikit:host/search@0.5.0` provides two operations, both gated by `permissions.files`
+(`read-workspace` or `workspace`) and running on `spawn_blocking`:
+
+- `text(path, options)`: searches files under `path` (`""` or `"."` for the acting checkout
+  root) using the `ignore` walker (`.gitignore` when `respect-gitignore` is true, skipping
+  `.git` and hidden entries unless `include-hidden` is true) and Rust `regex` (literal or
+  regex, `case-sensitive`, `whole-word`, optional `include`/`exclude` glob patterns). Binary
+  files (NUL byte in the first 8 KiB) and files larger than 4 MiB are skipped; symlinks
+  never escape the acting root; `line-match.text` is capped at 500 characters; `max-matches`
+  is capped at 2000 (`truncated: true` when stopped early); a 10 s wall-clock deadline sets
+  `timed-out: true` and returns matches collected so far.
+- `names(query, max)`: fuzzy-matches file paths under the acting root using the same walker
+  and ranking scorer as `workspace.files.list` (`max` capped at 500).
 
 ## Delegated providers
 

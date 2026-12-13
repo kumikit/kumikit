@@ -2,8 +2,8 @@
 
 The protocol is the only contract between a client and a core. It is defined in Rust in
 `kumikit-protocol`; TypeScript types in `@kumikit/protocol` are generated from it and never
-edited by hand. The npm package's version follows the protocol version (protocol 0.22 is
-`@kumikit/protocol` 0.22.0), and it is published with the UI SDK
+edited by hand. The npm package's version follows the protocol version (protocol 0.23 is
+`@kumikit/protocol` 0.23.0), and it is published with the UI SDK
 ([07](07-ui-plugins.md#sdk-packages)).
 
 ## Transports
@@ -199,9 +199,13 @@ and both sides ignore fields they do not know.
 | `workspace.git.status` | `workspace`, `path?` | `isRepo`, `branch?`, `detached`, `isWorktree`, `repoRoot?`, `defaultBranch?`, `branches` (`{ name, current, worktreePath? }`). Inspects the workspace root or a linked worktree `path` belonging to the same repository; returns `isRepo: false` for non-Git directories. |
 | `workspace.git.checkout` | `workspace`, `branch`, `path?` | `WorkspaceGitInfo`. Switches the workspace (or linked worktree `path`) to an existing local branch through the kernel's process supervisor. |
 | `workspace.git.worktreeCreate` | `workspace`, `branch`, `baseBranch?` | `path`, `git`. Creates a linked Git worktree under `<homeDir>/worktrees/<repo>/<branch-slug>` without creating a separate workspace; threads pinned to `path` stay under `workspace`. |
+| `workspace.git.worktreeStatus` | `workspace`, `path` | `exists`, `branch?`, `defaultBranch?`, `dirtyFiles`, `ahead`, `behind`, `upstream?`, `mergedInto?`, `linkedThreads`. Inspects a linked worktree's health, uncommitted count, ahead/behind counts, merge status and linked thread count (since 0.23). |
+| `workspace.git.merge` | `workspace`, `source`, `target?` | `commit`, `target`. Merges `source` into `target` (default: repository's default branch) in the workspace's main checkout with `--no-ff`. On conflict, aborts the merge and returns `conflict` with `data.conflicts` listing the conflicting files (since 0.23). |
+| `workspace.git.worktreeRemove` | `workspace`, `path`, `deleteBranch?` | `removed`, `branchDeleted`, `branchKeptReason?`. Removes a linked worktree without `--force` (refusing if dirty or a linked thread is active), optionally deletes the branch with `git branch -d` only when merged, and clears `worktreePath` on linked threads (since 0.23). |
+| `workspace.git.worktreeRecreate` | `workspace`, `path` | `path`, `git`. Recreates a missing managed worktree folder on its recorded branch after pruning stale git metadata (since 0.23). |
 | `thread.list` | `workspace`, `includeArchived?` | `threads`, most recently updated first |
 | `thread.create` | `workspace`, `provider?` (qualified id), `model?`, `title?`, `permissionMode?` (`standard`, `accept_edits`, `plan`, `full_access`), `options?`, `worktreePath?` | `thread`. `provider` defaults to the only provider when exactly one exists (`unsupported` if there is none, `invalid_params` if there are several); `model` defaults to the provider's first model; `permissionMode` defaults to `standard`; `options` (since 0.11) maps model setting ids to values and must use settings and values the model offers (`invalid_params` otherwise); optional `worktreePath` runs the thread's agent session and tool gateway inside a linked Git worktree while keeping the thread under `workspace`. A closed workspace gives `conflict`. |
-| `thread.update` | `thread`, `provider?` (qualified id), `model?`, `permissionMode?`, `options?`, `title?`, `handoff?` (`transcript` or `summary`) | `thread`. Fails with `conflict` while a turn runs or on an archived thread. Changing `model`, `permissionMode` or `options` ends any idle provider session so the next turn resumes with the new configuration. `options` (since 0.11) replaces every model setting (an empty object clears them) and is checked against the (new) model; when only `model` or `provider` changes, settings the new model does not offer are dropped. Changing `provider` (since 0.9) ends the session, clears the stored resume id, optionally runs a `handoff_summary` turn in `summary` mode (falling back to `transcript` on failure), appends `thread.switched` and arms a bounded handoff for the next turn ([ADR 0029](../decisions/0029-provider-switch-and-handoff.md)). Emits `thread.updated`. |
+| `thread.update` | `thread`, `provider?` (qualified id), `model?`, `permissionMode?`, `options?`, `title?`, `handoff?` (`transcript` or `summary`), `detachWorktree?` | `thread`. Fails with `conflict` while a turn runs or on an archived thread. Changing `model`, `permissionMode`, `options` or `detachWorktree: true` ends any idle provider session so the next turn resumes with the new configuration. `detachWorktree: true` (since 0.23) clears `worktreePath` so the thread runs in the main workspace checkout while keeping its history. `options` (since 0.11) replaces every model setting (an empty object clears them) and is checked against the (new) model; when only `model` or `provider` changes, settings the new model does not offer are dropped. Changing `provider` (since 0.9) ends the session, clears the stored resume id, optionally runs a `handoff_summary` turn in `summary` mode (falling back to `transcript` on failure), appends `thread.switched` and arms a bounded handoff for the next turn ([ADR 0029](../decisions/0029-provider-switch-and-handoff.md)). Emits `thread.updated`. |
 | `thread.get` | `thread` | `thread`, `turns`, `pendingApprovals`, `queue?` (queued messages in order: `{ id, turn, input, from? }`), `queueHold?` (`stopped`, `failed`, `restarted`), `seq`: a snapshot folded from the log up to `seq` |
 | `thread.send` | `thread`, `input { text, attachments? }` (`attachments`: `{ name, mimeType, data (base64), width?, height? }`, at most 16 files / 4 MiB total decoded) | `turn`, `queued`, `entry?`. One turn runs per thread; a message sent during a turn joins the thread's queue (`entry` names it) and starts after the turns before it. Sending resumes a held queue. See [the queue](03-kernel.md#the-queue). |
 | `thread.cancel` | `thread` | `{}`. Cancels the running turn; queued messages stay and the queue is held (`stopped`). Does nothing if no turn runs. |
@@ -231,6 +235,40 @@ and both sides ignore fields they do not know.
 | `usage.summary` | `provider?` (qualified id), `days` (1–400, today included), `tzOffsetMinutes?` (the client's offset from UTC, east positive, −1080 to 1080; default 0) | `totals` (`{ inputTokens, outputTokens, cachedInputTokens, cost?, turns }`), `threads` (threads with a counted turn), `models` (`{ provider, model, …totals }`, most tokens first), `daily` (`{ date, tokens, cost? }`, the client's days, oldest first, days without usage left out). Counts the turns this core ran that reported usage, by the day they started ([03](03-kernel.md#usage)). `inputTokens` includes cached input; `cost` adds up the turns that reported one and is absent when none did. Out-of-range `days` or offset gives `invalid_params`. |
 | `usage.limits` | `provider?` | `providers`: `{ provider, limits?, observed? }` for every available provider in `provider.list` order, or the one asked for (`not_found` if unknown). `limits` is the latest snapshot (`{ plan?, account?, accountUrl?, windows }`, each window `{ id, label, group?, usedPercent (0–100), resetsAt?, model? }`); absent when none was reported or the provider said it has none. `observed` is when it was taken. |
 | `usage.refresh` | `provider` | `{ provider, limits?, observed }`. Asks the provider to read its plan limits now ([05](05-providers.md#usage-and-limits)). Within 60 s of the last refresh of that provider it returns the stored snapshot instead. `unsupported` for a provider without a reader (`ProviderInfo.readsLimits` absent), `plugin_failed` when the reader fails, `not_found` for an unknown provider. |
+
+### Additions in 0.23
+
+Checkout context for workspace-scoped plugin calls ([ADR 0050](../decisions/0050-checkout-context-and-workspace-search.md))
+and the worktree lifecycle ([03](03-kernel.md#git-worktrees)):
+
+- Workspace-scoped `<pluginId>/<method>` calls and `command.run` accept an optional `thread`
+  id alongside `workspace`. The core verifies that `thread` belongs to `workspace`
+  (`not_found` if missing, `invalid_params` if in another workspace) and runs the plugin
+  against `thread.worktreePath` when set, otherwise `workspace.root`.
+- `workspace.git.worktreeStatus { workspace, path }` → `{ exists, branch?, defaultBranch?,
+  dirtyFiles, ahead, behind, upstream?, mergedInto?, linkedThreads }`: inspects a linked
+  worktree of `workspace` (returning `exists: false` with `linkedThreads` when the folder
+  was removed outside Kumikit).
+- `workspace.git.merge { workspace, source, target? }` → `{ commit, target }`: merges
+  `source` into `target` (defaulting to the repository's default branch) in the workspace's
+  main checkout with `git merge --no-ff`. Refuses when the main checkout has uncommitted
+  changes (`conflict`). On merge conflict, runs `git merge --abort` so the main checkout
+  stays clean and returns `conflict` with `data.conflicts` listing the conflicting paths.
+- `workspace.git.worktreeRemove { workspace, path, deleteBranch? }` → `{ removed,
+  branchDeleted, branchKeptReason? }`: removes a linked worktree without `--force`, refusing
+  with `conflict` if it has uncommitted changes or any linked thread has a running/waiting
+  turn. Clears `worktreePath` on linked threads and, when `deleteBranch` is true, deletes
+  the branch with `git branch -d` (never `-D`), reporting `branchKeptReason` when the branch
+  is unmerged or cannot be deleted safely.
+- `workspace.git.worktreeRecreate { workspace, path }` → `{ path, git }`: recreates a
+  missing managed worktree folder under `<homeDir>/worktrees/` on its recorded branch after
+  running `git worktree prune`. Refuses with `conflict` if the folder already exists or
+  `invalid_params` if the path is outside `<homeDir>/worktrees/` or its branch cannot be
+  determined.
+- `thread.update` gains optional `detachWorktree?: boolean`: when `true`, clears
+  `worktreePath` on an idle thread, ends any idle provider session, and emits
+  `thread.updated`.
+- `ErrorData` gains optional `conflicts?: string[]`, populated on merge conflicts.
 
 ### Additions in 0.22
 
@@ -459,8 +497,8 @@ and the `queue.*` thread events ([03](03-kernel.md#thread-events)).
 | `settings.get` | `plugin` | `values`: the stored values (defaults from the schema filled in). Fields marked `x-secret` are never in it. |
 | `settings.set` | `plugin`, `values` | `{}`. `invalid_params` listing the problems when `values` fails the schema. |
 | `command.list` | — | `commands`: `{ plugin, id, title, scope, when? }` from enabled plugins' manifests |
-| `command.run` | `plugin`, `command`, `args?`, `workspace?` (required when the command's scope is `workspace`) | `CommandResult { message?, view? }`: a line to show and/or a declarative view ([07](07-ui-plugins.md#level-1-declarative-contributions)) |
-| `<pluginId>/<method>` | the method's own params; `workspace` when its scope is `workspace` | the plugin's result. Only methods declared in the manifest are routed (`method_not_found` otherwise); a plugin that is not enabled gives `not_found`. |
+| `command.run` | `plugin`, `command`, `args?`, `workspace?` (required when the command's scope is `workspace`), `thread?` (optional, since 0.23; when set, acts in the thread's worktree if it has one) | `CommandResult { message?, view? }`: a line to show and/or a declarative view ([07](07-ui-plugins.md#level-1-declarative-contributions)) |
+| `<pluginId>/<method>` | the method's own params; `workspace` when its scope is `workspace`; optional `thread` (since 0.23; acts in the thread's worktree when present) | the plugin's result. Only methods declared in the manifest are routed (`method_not_found` otherwise); a plugin that is not enabled gives `not_found`. |
 | `plugin.workspaces` | `plugin` | `workspaces`: the workspace ids linked to the plugin (for `permissions.workspaces = "linked"`) |
 | `plugin.setWorkspaces` | `plugin`, `workspaces` | `{}`. Replaces the linked set. |
 | `schedule.list` | — | `schedules`: `{ plugin, key, description, cron, timeZone, enabled, missed, nextRun?, lastRun?, lastOutcome?, source }` (`source`: `manifest` or `plugin`; `lastOutcome`: `ran`, `failed`, `missed`, `skipped`) |

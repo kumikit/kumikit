@@ -8,6 +8,7 @@
 mod support;
 
 mod authoring;
+mod checkout_and_search;
 mod cli;
 mod client_api;
 mod client_interface;

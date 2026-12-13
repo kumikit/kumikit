@@ -210,6 +210,7 @@ export function parseTabs(raw: unknown, seen: Set<string> = new Set()): TabSpec[
       seen.add(t.key);
       const tab: ViewTab = { kind: 'view', key: t.key, plugin: t.plugin, view: t.view, connection: t.connection };
       if (typeof t.workspace === 'string') tab.workspace = t.workspace;
+      if (typeof t.thread === 'string') tab.thread = t.thread;
       if (t.args !== undefined) tab.args = t.args;
       if (typeof t.title === 'string') tab.title = t.title;
       out.push(tab);

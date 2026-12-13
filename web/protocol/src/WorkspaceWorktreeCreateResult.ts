@@ -2,7 +2,7 @@
 import type { WorkspaceGitInfo } from "./WorkspaceGitInfo";
 
 /**
- * Result of `workspace.git.worktreeCreate`.
+ * Result of `workspace.git.worktreeCreate` and `workspace.git.worktreeRecreate`.
  */
 export type WorkspaceWorktreeCreateResult = { 
 /**

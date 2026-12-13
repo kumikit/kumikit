@@ -63,5 +63,26 @@
         "code": "invalid_params"
       }
     }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 95,
+    "method": "command.run",
+    "params": {
+      "plugin": "kumikit.schedules",
+      "command": "new",
+      "args": {
+        "prompt": "Check branch"
+      },
+      "workspace": "01JCWS0000000000000000000001",
+      "thread": "01JCTH00000000000000000001"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 95,
+    "result": {
+      "message": "Scheduled."
+    }
   }
 ]

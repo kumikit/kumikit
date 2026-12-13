@@ -305,6 +305,13 @@
     };
   }
 
+  // Register this composer with the UI kernel so inline plugins and sandboxed panels
+  // can insert text at the caret via `ctx.composer.insert` / panel `composer.insert`.
+  $effect(() => {
+    if (!ctx.composer || archived) return;
+    return ctx.composer.register(address, { insert: insertAtCursor });
+  });
+
   // Allow side threads or accessories to insert text into this thread's composer.
   $effect(() => {
     if (typeof window === 'undefined') return;
@@ -1722,7 +1729,9 @@
           <BranchPicker
             connection={activeConn}
             workspaceId={address.workspace}
+            threadId={address.thread}
             worktreePath={view?.thread?.worktreePath}
+            suggestedBranch={view?.thread?.title || text}
             disabled={busy}
             onNotify={(m, t) => ctx.notify(m, t)}
             onSelectWorktree={(path) => {

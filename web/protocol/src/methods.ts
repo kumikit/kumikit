@@ -98,7 +98,14 @@ import type { WorkspaceFilesListParams } from "./WorkspaceFilesListParams";
 import type { WorkspaceFilesListResult } from "./WorkspaceFilesListResult";
 import type { WorkspaceGitCheckoutParams } from "./WorkspaceGitCheckoutParams";
 import type { WorkspaceGitInfo } from "./WorkspaceGitInfo";
+import type { WorkspaceGitMergeParams } from "./WorkspaceGitMergeParams";
+import type { WorkspaceGitMergeResult } from "./WorkspaceGitMergeResult";
 import type { WorkspaceGitStatusParams } from "./WorkspaceGitStatusParams";
+import type { WorkspaceGitWorktreeRecreateParams } from "./WorkspaceGitWorktreeRecreateParams";
+import type { WorkspaceGitWorktreeRemoveParams } from "./WorkspaceGitWorktreeRemoveParams";
+import type { WorkspaceGitWorktreeRemoveResult } from "./WorkspaceGitWorktreeRemoveResult";
+import type { WorkspaceGitWorktreeStatusParams } from "./WorkspaceGitWorktreeStatusParams";
+import type { WorkspaceGitWorktreeStatusResult } from "./WorkspaceGitWorktreeStatusResult";
 import type { WorkspaceListResult } from "./WorkspaceListResult";
 import type { WorkspaceOpenParams } from "./WorkspaceOpenParams";
 import type { WorkspaceOpenResult } from "./WorkspaceOpenResult";
@@ -109,7 +116,7 @@ import type { WorktreeDeleteParams } from "./WorktreeDeleteParams";
 import type { WorktreeListResult } from "./WorktreeListResult";
 
 /** Protocol version spoken by this package, `MAJOR.MINOR`. */
-export const PROTOCOL_VERSION = "0.22";
+export const PROTOCOL_VERSION = "0.23";
 
 /** Every request method with its params and result types. */
 export type Methods = {
@@ -140,6 +147,10 @@ export type Methods = {
   "workspace.git.status": { params: WorkspaceGitStatusParams; result: WorkspaceGitInfo };
   "workspace.git.checkout": { params: WorkspaceGitCheckoutParams; result: WorkspaceGitInfo };
   "workspace.git.worktreeCreate": { params: WorkspaceWorktreeCreateParams; result: WorkspaceWorktreeCreateResult };
+  "workspace.git.worktreeStatus": { params: WorkspaceGitWorktreeStatusParams; result: WorkspaceGitWorktreeStatusResult };
+  "workspace.git.merge": { params: WorkspaceGitMergeParams; result: WorkspaceGitMergeResult };
+  "workspace.git.worktreeRemove": { params: WorkspaceGitWorktreeRemoveParams; result: WorkspaceGitWorktreeRemoveResult };
+  "workspace.git.worktreeRecreate": { params: WorkspaceGitWorktreeRecreateParams; result: WorkspaceWorktreeCreateResult };
   "workspace.files.list": { params: WorkspaceFilesListParams; result: WorkspaceFilesListResult };
   "thread.list": { params: ThreadListParams; result: ThreadListResult };
   "thread.create": { params: ThreadCreateParams; result: ThreadCreateResult };

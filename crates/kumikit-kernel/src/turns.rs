@@ -500,6 +500,33 @@ impl Kernel {
         handoff: Option<HandoffMode>,
         options: Option<BTreeMap<String, String>>,
     ) -> KernelResult<Thread> {
+        self.thread_update_with_detach(
+            id,
+            provider,
+            model,
+            permission_mode,
+            title,
+            handoff,
+            options,
+            None,
+        )
+        .await
+    }
+
+    /// Updates a thread's provider, model, permission mode, title, options, and/or
+    /// detaches it from its linked Git worktree (`detach_worktree: Some(true)`).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn thread_update_with_detach(
+        &self,
+        id: &ThreadId,
+        provider: Option<String>,
+        model: Option<String>,
+        permission_mode: Option<PermissionMode>,
+        title: Option<String>,
+        handoff: Option<HandoffMode>,
+        options: Option<BTreeMap<String, String>>,
+        detach_worktree: Option<bool>,
+    ) -> KernelResult<Thread> {
         if self.has_run(id) {
             return Err(KernelError::Conflict(format!(
                 "thread {id} has a running turn"
@@ -592,6 +619,8 @@ impl Kernel {
         };
         let options_changed = next_options != row.thread.options;
 
+        let detaching = detach_worktree == Some(true) && row.thread.worktree_path.is_some();
+
         if switching {
             let tid = id.clone();
             let events = self
@@ -653,6 +682,9 @@ impl Kernel {
                         true,
                         Some(pending_for_db.as_ref()),
                     )?;
+                    if detaching {
+                        repo::thread_clear_worktree_path(c, &tid, &updated)?;
+                    }
                     repo::thread_set_options(c, &tid, &o_for_db)
                 })
                 .await?;
@@ -681,7 +713,8 @@ impl Kernel {
 
         let restart_session = next_model != row.thread.model
             || next_mode != row.thread.permission_mode
-            || options_changed;
+            || options_changed
+            || detaching;
         let updated = self.now();
         let tid = id.clone();
         let p_for_db = next_provider.clone();
@@ -691,7 +724,7 @@ impl Kernel {
             .inner
             .store
             .write(move |c| {
-                let row = repo::thread_update(
+                let mut row = repo::thread_update(
                     c,
                     &tid,
                     &p_for_db,
@@ -703,6 +736,9 @@ impl Kernel {
                     false,
                     None,
                 )?;
+                if detaching {
+                    row = repo::thread_clear_worktree_path(c, &tid, &updated)?;
+                }
                 if options_changed {
                     repo::thread_set_options(c, &tid, &next_options)
                 } else {
@@ -822,7 +858,7 @@ impl Kernel {
         }
     }
 
-    async fn end_live_session(&self, id: &ThreadId) {
+    pub(crate) async fn end_live_session(&self, id: &ThreadId) {
         let old_session = self.lock_sessions().remove(id);
         self.gateway_revoke(id);
         if let Some(session) = old_session

@@ -8,4 +8,9 @@ export type ErrorData = {
 /**
  * The stable code.
  */
-code: ErrorCode, };
+code: ErrorCode, 
+/**
+ * Conflicting workspace-relative file paths (for example from a `workspace.git.merge`
+ * conflict; since 0.23).
+ */
+conflicts?: Array<string>, };

@@ -2961,7 +2961,7 @@ dependencies = [
 
 [[package]]
 name = "kumikit-plugin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "wasip2",
  "wit-bindgen 0.61.1",
@@ -2996,6 +2996,7 @@ dependencies = [
  "kumikit-package",
  "kumikit-protocol",
  "kumikit-test-plugins",
+ "regex",
  "rustls",
  "rustls-native-certs",
  "semver",
@@ -3241,7 +3242,7 @@ dependencies = [
 
 [[package]]
 name = "kumikit-tool"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "kumikit-plugin",
  "wit-bindgen 0.61.1",

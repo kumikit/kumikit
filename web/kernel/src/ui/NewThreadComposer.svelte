@@ -423,6 +423,7 @@
               {workspaceRoot}
               {workspaceName}
               {worktreePath}
+              suggestedBranch={text}
               disabled={busy}
               onNotify={(m, t) => kernel.notify(m, t)}
               onSelectWorktree={(path) => {

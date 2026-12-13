@@ -44,7 +44,8 @@ export interface PanelHello {
   /** In a view tab: the instance's key and the `args` it was opened or restored with
    * (since 0.1.9). */
   view?: { key: string; args?: unknown };
-  /** In a popover or dialog opened from a `composer.button` (since 0.1.9). */
+  /** Present when the panel can insert text into a composer: composer-button overlays
+   * (since 0.1.9) and inspector, sidebar and view panels (since 0.1.14). */
   composer?: boolean;
 }
 
@@ -86,11 +87,12 @@ export interface PanelContext {
      * open popups itself); resolves with whether it was opened (since 0.1.9). */
     openExternal(url: string): Promise<boolean>;
   };
-  /** In a popover or dialog opened from a `composer.button`: the composer it came from
-   * (since 0.1.9). */
+  /** Insert text at the caret of the panel's thread composer without sending (composer-
+   * button frames since 0.1.9; inspector, sidebar and view panels since 0.1.14). Resolves
+   * `false` when no matching composer is open. */
   composer?: {
-    /** Inserts text at the composer's cursor. */
-    insert(text: string): Promise<void>;
+    /** Inserts text at the composer's cursor without sending. */
+    insert(text: string): Promise<boolean>;
   };
   /** In a view tab, what the view may change about its tab (`ViewHandle`, made
    * asynchronous; since 0.1.9). Absent in other slots. */
@@ -269,7 +271,16 @@ function start(port: MessagePort, win: Window, ready: (ctx: PanelContext) => voi
       close: async () => void (await request('ui.close', {})),
       openExternal: async (url) => ((await request('ui.openExternal', { url })) as { opened: boolean }).opened,
     },
-    ...(hello.composer ? { composer: { insert: async (text: string) => void (await request('composer.insert', { text })) } } : {}),
+    ...(hello.composer
+      ? {
+          composer: {
+            insert: async (text: string) => {
+              const res = (await request('composer.insert', { text })) as { inserted?: boolean } | null;
+              return res?.inserted !== false;
+            },
+          },
+        }
+      : {}),
     ...(hello.view
       ? {
           view: {

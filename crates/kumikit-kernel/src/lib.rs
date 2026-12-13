@@ -5,6 +5,7 @@ pub mod clock;
 pub mod defer;
 pub mod devices;
 pub mod error;
+pub mod files;
 pub mod fold;
 pub mod gateway;
 mod git;

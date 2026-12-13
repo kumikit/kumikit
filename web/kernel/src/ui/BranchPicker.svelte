@@ -5,10 +5,11 @@
      worktree… (creates a worktree under `<kumikit-home>/worktrees/` while keeping the
      thread inside the parent workspace), and Copy project path. -->
 <script lang="ts">
-  import type { GitBranch, WorkspaceGitInfo } from '@kumikit/protocol';
+  import type { GitBranch, WorkspaceGitInfo, WorkspaceGitWorktreeStatusResult } from '@kumikit/protocol';
   import { isComposing } from '@kumikit/ui-sdk';
   import { untrack } from 'svelte';
   import type { CoreConnection } from '../connections/connection.svelte';
+  import { suggestBranchName } from './branch-slug';
 
   let {
     connection,
@@ -16,6 +17,7 @@
     workspaceRoot,
     workspaceName,
     worktreePath,
+    suggestedBranch,
     disabled = false,
     onNotify,
     onSelectWorktree,
@@ -25,6 +27,7 @@
     workspaceRoot: string | undefined;
     workspaceName: string | undefined;
     worktreePath?: string | undefined;
+    suggestedBranch?: string | undefined;
     disabled?: boolean;
     onNotify: (message: string, tone?: 'info' | 'success' | 'warning' | 'danger') => void;
     onSelectWorktree: (path: string | undefined) => void;
@@ -33,6 +36,7 @@
   let open = $state(false);
   let view = $state<'menu' | 'branches' | 'worktree'>('menu');
   let git = $state.raw<WorkspaceGitInfo | undefined>();
+  let wtStatus = $state.raw<WorkspaceGitWorktreeStatusResult | undefined>();
   let homeDir = $state<string | undefined>();
   let busy = $state(false);
   let branchQuery = $state('');
@@ -49,11 +53,19 @@
     if (!conn.ready || !wsId) return;
     const seq = ++refreshSeq;
     try {
-      const params: { workspace: string; path?: string } = { workspace: wsId };
-      if (wt) params.path = wt;
-      const res = await conn.call('workspace.git.status', params);
+      const statusParams: { workspace: string; path?: string } = { workspace: wsId };
+      if (wt) statusParams.path = wt;
+      const [statusRes, wtRes] = await Promise.all([
+        conn.call('workspace.git.status', statusParams).catch(() =>
+          wt ? conn.call('workspace.git.status', { workspace: wsId }).catch(() => undefined) : undefined,
+        ),
+        wt
+          ? conn.call('workspace.git.worktreeStatus', { workspace: wsId, path: wt }).catch(() => undefined)
+          : Promise.resolve(undefined),
+      ]);
       if (seq !== refreshSeq) return;
-      git = res;
+      if (statusRes) git = statusRes;
+      wtStatus = wtRes;
     } catch {
       // Leave previous state if core is reconnecting or workspace is unavailable.
     }
@@ -64,24 +76,32 @@
     void worktreePath;
     void connection.ready;
     git = undefined;
+    wtStatus = undefined;
     untrack(() => void refresh());
   });
 
   const isWorktree = $derived(Boolean(git?.isWorktree || worktreePath));
+  const isMissingWorktree = $derived(Boolean(worktreePath && wtStatus && !wtStatus.exists));
   const displayRoot = $derived(git?.repoRoot ?? worktreePath ?? workspaceRoot ?? '');
   const shortRoot = $derived.by(() => {
     if (!displayRoot) return '';
     return displayRoot.length > 26 ? `${displayRoot.slice(0, 25)}…` : displayRoot;
   });
   const triggerLabel = $derived(
-    git?.isRepo ? (git.branch ?? 'HEAD') : (workspaceName ?? 'Project'),
+    isMissingWorktree
+      ? 'Worktree missing'
+      : git?.isRepo
+        ? (git.branch ?? 'HEAD')
+        : (workspaceName ?? 'Project'),
   );
   const triggerAria = $derived(
-    git?.isRepo
-      ? isWorktree
-        ? `Git worktree: ${triggerLabel}`
-        : `Git branch: ${triggerLabel}`
-      : `Workspace: ${triggerLabel}`,
+    isMissingWorktree
+      ? `Worktree missing${wtStatus?.branch ? `: ${wtStatus.branch}` : ''}`
+      : git?.isRepo
+        ? isWorktree
+          ? `Git worktree: ${triggerLabel}`
+          : `Git branch: ${triggerLabel}`
+        : `Workspace: ${triggerLabel}`,
   );
   const filteredBranches = $derived.by(() => {
     const list = git?.branches ?? [];
@@ -111,7 +131,7 @@
 
   function openWorktreeForm() {
     view = 'worktree';
-    newBranch = '';
+    newBranch = suggestBranchName(suggestedBranch);
     baseBranch = git?.branch ?? git?.defaultBranch ?? git?.branches[0]?.name ?? '';
     if (connection.ready) {
       connection.call('core.config.get', {}).then(
@@ -237,6 +257,7 @@
     class="branch-trigger"
     class:active={open}
     class:is-worktree={isWorktree}
+    class:is-missing={isMissingWorktree}
     aria-label={triggerAria}
     aria-haspopup="menu"
     aria-expanded={open}
@@ -525,6 +546,11 @@
     border-color: var(--kk-border-subtle, ButtonBorder);
     background: var(--kk-surface-raised, ButtonFace);
     color: var(--kk-text-primary, CanvasText);
+  }
+  .branch-trigger.is-missing {
+    border-color: var(--kk-state-warning, CanvasText);
+    background: var(--kk-state-warning-tint, ButtonFace);
+    color: var(--kk-state-warning, CanvasText);
   }
   .wt-ico {
     color: var(--kk-accent, Highlight);

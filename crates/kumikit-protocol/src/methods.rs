@@ -136,6 +136,14 @@ methods! {
         WorkspaceGitCheckout = "workspace.git.checkout" (WorkspaceGitCheckoutParams) -> WorkspaceGitInfo;
         /// `workspace.git.worktreeCreate`: creates a Git worktree under `<homeDir>/worktrees/` for a thread in this workspace.
         WorkspaceGitWorktreeCreate = "workspace.git.worktreeCreate" (WorkspaceWorktreeCreateParams) -> WorkspaceWorktreeCreateResult;
+        /// `workspace.git.worktreeStatus`: inspects a linked Git worktree's existence, branch, dirty files, ahead/behind counts and merge status (since 0.23).
+        WorkspaceGitWorktreeStatus = "workspace.git.worktreeStatus" (WorkspaceGitWorktreeStatusParams) -> WorkspaceGitWorktreeStatusResult;
+        /// `workspace.git.merge`: merges a linked worktree's branch into the main checkout with `--no-ff` (since 0.23).
+        WorkspaceGitMerge = "workspace.git.merge" (WorkspaceGitMergeParams) -> WorkspaceGitMergeResult;
+        /// `workspace.git.worktreeRemove`: safely removes a clean linked Git worktree without `--force`, optionally deleting a merged branch (since 0.23).
+        WorkspaceGitWorktreeRemove = "workspace.git.worktreeRemove" (WorkspaceGitWorktreeRemoveParams) -> WorkspaceGitWorktreeRemoveResult;
+        /// `workspace.git.worktreeRecreate`: recreates a missing linked Git worktree for a thread at its stored path (since 0.23).
+        WorkspaceGitWorktreeRecreate = "workspace.git.worktreeRecreate" (WorkspaceGitWorktreeRecreateParams) -> WorkspaceWorktreeCreateResult;
         /// `workspace.files.list`: lists workspace-relative file paths for `@` mentions (since 0.9).
         WorkspaceFilesList = "workspace.files.list" (WorkspaceFilesListParams) -> WorkspaceFilesListResult;
         /// `thread.list`: threads of a workspace.
@@ -1296,6 +1304,10 @@ pub struct ThreadUpdateParams {
     /// New title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// When true, clears the thread's `worktreePath` so future turns run in the main
+    /// workspace checkout while keeping the thread's history (since 0.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detach_worktree: Option<bool>,
 }
 
 /// Result of `thread.update`.
@@ -1707,6 +1719,11 @@ pub struct CommandRunParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub workspace: Option<WorkspaceId>,
+    /// Optional thread in `workspace`; when it runs in a linked worktree, the command
+    /// acts for that checkout (since 0.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub thread: Option<ThreadId>,
 }
 
 /// What running a command shows (`command.run`).
@@ -1940,7 +1957,7 @@ pub struct WorkspaceWorktreeCreateParams {
     pub base_branch: Option<String>,
 }
 
-/// Result of `workspace.git.worktreeCreate`.
+/// Result of `workspace.git.worktreeCreate` and `workspace.git.worktreeRecreate`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceWorktreeCreateResult {
@@ -1948,6 +1965,95 @@ pub struct WorkspaceWorktreeCreateResult {
     pub path: String,
     /// Git state of the new worktree checkout.
     pub git: WorkspaceGitInfo,
+}
+
+/// Params of `workspace.git.worktreeStatus` (since 0.23).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceGitWorktreeStatusParams {
+    /// Parent Git workspace.
+    pub workspace: WorkspaceId,
+    /// Absolute path of the linked worktree to inspect.
+    pub path: String,
+}
+
+/// Result of `workspace.git.worktreeStatus` (since 0.23).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct WorkspaceGitWorktreeStatusResult {
+    /// Whether the worktree directory currently exists on disk.
+    pub exists: bool,
+    /// Branch checked out in the worktree (or registered for a missing worktree), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Number of uncommitted changes (staged, unstaged or untracked entries).
+    pub dirty_files: u32,
+    /// Commits on the worktree's branch ahead of the repository's default branch.
+    pub ahead: u32,
+    /// Commits on the repository's default branch missing from the worktree's branch.
+    pub behind: u32,
+    /// Configured upstream tracking ref (for example `origin/feat/search`), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<String>,
+    /// Name of the default branch when this worktree's branch is fully merged into it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_into: Option<String>,
+}
+
+/// Params of `workspace.git.merge` (since 0.23).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceGitMergeParams {
+    /// Parent Git workspace (the merge runs in its main checkout).
+    pub workspace: WorkspaceId,
+    /// Absolute path of the linked worktree whose branch is merged into the default branch.
+    pub path: String,
+}
+
+/// Result of `workspace.git.merge` (since 0.23).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceGitMergeResult {
+    /// Always `true` on success; conflicts fail with `conflict` and `data.conflicts`.
+    pub merged: bool,
+    /// Full SHA of the resulting `--no-ff` merge commit on the default branch.
+    pub commit: String,
+}
+
+/// Params of `workspace.git.worktreeRemove` (since 0.23).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceGitWorktreeRemoveParams {
+    /// Parent Git workspace.
+    pub workspace: WorkspaceId,
+    /// Absolute path of the linked worktree to remove.
+    pub path: String,
+    /// When true, attempt `git branch -d` on the worktree's branch after removal (only
+    /// deletes if merged).
+    pub delete_branch: bool,
+}
+
+/// Result of `workspace.git.worktreeRemove` (since 0.23).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct WorkspaceGitWorktreeRemoveResult {
+    /// True when the worktree's local branch was deleted with `git branch -d`.
+    pub branch_deleted: bool,
+    /// Why the branch was kept when `deleteBranch` was requested but deletion did not happen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_kept_reason: Option<String>,
+}
+
+/// Params of `workspace.git.worktreeRecreate` (since 0.23).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceGitWorktreeRecreateParams {
+    /// Parent Git workspace.
+    pub workspace: WorkspaceId,
+    /// Thread whose missing worktree should be checked out again at its stored path.
+    pub thread: ThreadId,
 }
 
 /// Params of `confirm.requested`: a plugin method or command asks the user to confirm an

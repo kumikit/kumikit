@@ -16,6 +16,15 @@ pub enum KernelError {
     /// The request contradicts current state.
     #[error("{0}")]
     Conflict(String),
+    /// A conflict carrying the list of conflicting workspace-relative file paths (for
+    /// example a `workspace.git.merge` conflict).
+    #[error("{message}")]
+    ConflictWithFiles {
+        /// Human-readable description of the conflict.
+        message: String,
+        /// Workspace-relative conflicting file paths.
+        conflicts: Vec<String>,
+    },
     /// Known but not available.
     #[error("{0}")]
     Unsupported(String),
@@ -42,7 +51,7 @@ impl KernelError {
         match self {
             KernelError::NotFound(_) => ErrorCode::NotFound,
             KernelError::InvalidParams(_) => ErrorCode::InvalidParams,
-            KernelError::Conflict(_) => ErrorCode::Conflict,
+            KernelError::Conflict(_) | KernelError::ConflictWithFiles { .. } => ErrorCode::Conflict,
             KernelError::Unsupported(_) => ErrorCode::Unsupported,
             KernelError::PluginFailed(_) => ErrorCode::PluginFailed,
             KernelError::PermissionDenied(_) => ErrorCode::PermissionDenied,

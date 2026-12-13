@@ -285,6 +285,8 @@ export interface OpenViewOptions {
 /** Props of a `view` mount. `connection` and `workspace` are the ones the view was opened
  * for; they do not follow the active tab (since 0.1.9; 0.1.8 gave only `args`). */
 export interface ViewProps extends WorkspaceProps {
+  /** Thread id the view was opened from, if any (since 0.1.14). */
+  thread?: string;
   args?: unknown;
   view: ViewHandle;
 }
@@ -492,6 +494,16 @@ export interface PluginContext {
   };
   /** Shows a short message. */
   notify(message: string, tone?: 'info' | 'success' | 'warning' | 'danger'): void;
+  /** Route text insertions to mounted thread composers (since 0.1.14). */
+  composer?: {
+    /** Inserts `text` at the caret of the composer for `options.address` (default: the
+     * focused thread's composer) without sending. Resolves `false` when no such composer
+     * is open. */
+    insert(text: string, options?: ComposerInsertOptions): Promise<boolean>;
+    /** Registers a mounted composer for `address` so plugins and panels can insert text
+     * into it. Returns a function that unregisters it. */
+    register(address: ThreadAddress, handler: ComposerHandler): Dispose;
+  };
   ui: {
     /** Renders markdown into `el` with the UI kernel's renderer. Raw HTML is shown as
      * text; links are not followed. */
@@ -539,6 +551,18 @@ export interface PluginContext {
      * for that core. Rejects with the core's error (for example `permission_denied`). */
     openPort?(port: number, options?: OpenPortOptions): Promise<PortProxy | undefined>;
   };
+}
+
+/** Options of `ctx.composer.insert` (since 0.1.14). */
+export interface ComposerInsertOptions {
+  /** Target thread; defaults to the focused thread tab when omitted. */
+  address?: ThreadAddress;
+}
+
+/** A mounted thread composer registered with `ctx.composer.register` (since 0.1.14). */
+export interface ComposerHandler {
+  /** Inserts `text` at the composer's caret without sending. */
+  insert(text: string): void;
 }
 
 /** Options of `ctx.ui.webview` (since 0.1.12). */

@@ -478,6 +478,9 @@ fn encode<T: serde::Serialize>(value: &T) -> String {
 }
 
 fn kernel_err(e: KernelError) -> RpcError {
+    if let KernelError::ConflictWithFiles { message, conflicts } = e {
+        return RpcError::with_conflicts(ErrorCode::Conflict, message, conflicts);
+    }
     if e.code() == ErrorCode::Internal {
         tracing::error!(error = %e, "request failed");
     }
@@ -837,6 +840,38 @@ impl Conn {
                     .map_err(kernel_err)?;
                 reply::<m::WorkspaceGitWorktreeCreate>(created)
             }
+            m::WorkspaceGitWorktreeStatus::NAME => {
+                let p = parse::<m::WorkspaceGitWorktreeStatus>(params)?;
+                let status = k
+                    .workspace_git_worktree_status(&p.workspace, &p.path)
+                    .await
+                    .map_err(kernel_err)?;
+                reply::<m::WorkspaceGitWorktreeStatus>(status)
+            }
+            m::WorkspaceGitMerge::NAME => {
+                let p = parse::<m::WorkspaceGitMerge>(params)?;
+                let merged = k
+                    .workspace_git_merge(&p.workspace, &p.path)
+                    .await
+                    .map_err(kernel_err)?;
+                reply::<m::WorkspaceGitMerge>(merged)
+            }
+            m::WorkspaceGitWorktreeRemove::NAME => {
+                let p = parse::<m::WorkspaceGitWorktreeRemove>(params)?;
+                let removed = k
+                    .workspace_git_worktree_remove(&p.workspace, &p.path, p.delete_branch)
+                    .await
+                    .map_err(kernel_err)?;
+                reply::<m::WorkspaceGitWorktreeRemove>(removed)
+            }
+            m::WorkspaceGitWorktreeRecreate::NAME => {
+                let p = parse::<m::WorkspaceGitWorktreeRecreate>(params)?;
+                let recreated = k
+                    .workspace_git_worktree_recreate(&p.workspace, &p.thread)
+                    .await
+                    .map_err(kernel_err)?;
+                reply::<m::WorkspaceGitWorktreeRecreate>(recreated)
+            }
             m::WorkspaceFilesList::NAME => {
                 let p = parse::<m::WorkspaceFilesList>(params)?;
                 let (files, truncated) = k
@@ -891,7 +926,7 @@ impl Conn {
             m::ThreadUpdate::NAME => {
                 let p = parse::<m::ThreadUpdate>(params)?;
                 let thread = k
-                    .thread_update(
+                    .thread_update_with_detach(
                         &p.thread,
                         p.provider,
                         p.model,
@@ -899,6 +934,7 @@ impl Conn {
                         p.title,
                         p.handoff,
                         p.options,
+                        p.detach_worktree,
                     )
                     .await
                     .map_err(kernel_err)?;
@@ -1728,21 +1764,31 @@ fn process_rpc_err(e: ProcessError) -> RpcError {
     }
 }
 
-/// The workspace a `workspace`-scoped call acts for: required, open, with its root.
+/// The workspace (and optional thread checkout root) a `workspace`-scoped call acts for:
+/// required, open, with its effective checkout root (worktree path when the thread has
+/// one, else the workspace root; ADR 0050).
 async fn acting_workspace(
     kernel: &Kernel,
     scoped: bool,
     workspace: Option<&WorkspaceId>,
+    thread: Option<&kumikit_protocol::model::ThreadId>,
 ) -> Result<Option<kumikit_plugin_host::runtime::WorkspaceRef>, RpcError> {
     if !scoped {
         return Ok(None);
     }
     let id = workspace
         .ok_or_else(|| RpcError::new(ErrorCode::InvalidParams, "this call needs a workspace"))?;
-    let ws = kernel.workspace_get(id).await.map_err(kernel_err)?;
+    let (ws, root) = kernel
+        .resolve_checkout_root(id, thread)
+        .await
+        .map_err(kernel_err)?;
+    let root = root
+        .to_str()
+        .ok_or_else(|| RpcError::new(ErrorCode::InvalidParams, "checkout root is not UTF-8"))?
+        .to_owned();
     Ok(Some(kumikit_plugin_host::runtime::WorkspaceRef {
         id: ws.id.0,
-        root: ws.root,
+        root,
     }))
 }
 
@@ -1756,7 +1802,8 @@ async fn run_command_call(
     let scoped = host
         .command_scope(&p.plugin, &p.command)
         .map_err(crate::plugins::host_err)?;
-    let workspace = acting_workspace(kernel, scoped, p.workspace.as_ref()).await?;
+    let workspace =
+        acting_workspace(kernel, scoped, p.workspace.as_ref(), p.thread.as_ref()).await?;
     let args = p.args.unwrap_or_else(|| Value::Object(Default::default()));
     let (message, view) = host
         .run_command_with_confirmer(&p.plugin, &p.command, &args, workspace, confirmer)
@@ -1786,7 +1833,20 @@ async fn run_plugin_method(
         Some(Value::String(w)) => Some(WorkspaceId(w.clone())),
         _ => None,
     };
-    let workspace = acting_workspace(kernel, scoped, workspace.as_ref()).await?;
+    let thread = match params.get("thread") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(t)) if !t.is_empty() => {
+            Some(kumikit_protocol::model::ThreadId(t.clone()))
+        }
+        Some(_) if scoped => {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "thread must be a non-empty string",
+            ));
+        }
+        Some(_) => None,
+    };
+    let workspace = acting_workspace(kernel, scoped, workspace.as_ref(), thread.as_ref()).await?;
     host.call_method_with_confirmer(plugin, name, &params, workspace, confirmer)
         .await
         .map_err(crate::plugins::host_err)

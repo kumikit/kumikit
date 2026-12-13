@@ -36,11 +36,12 @@ milestone; do not start a later milestone's code before the earlier one's exit c
 
 1. **Read before you change.** Find the area in the index below, read its spec section and
    the ADRs it links. The spec is the source of truth.
-2. **Start from an issue; plan in it.** Read the issue first (`gh issue view N --comments`).
-   For anything that spans several files or steps, put the plan in the issue body as a
-   checklist (`gh issue edit N --body-file …`) before you start, tick it off as you go, and
-   add findings as comments: it is the handoff to the next session or person. Lasting
-   findings go into the spec or an ADR, not only the issue.
+2. **Start from an issue; plan in it.** Read the issue first (`gh issue view N --comments`)
+   and move linked issues to the **In progress** column on the GitHub project board when
+   work on them starts. For anything that spans several files or steps, put the plan in
+   the issue body as a checklist (`gh issue edit N --body-file …`) before you start, tick
+   it off as you go, and add findings as comments: it is the handoff to the next session
+   or person. Lasting findings go into the spec or an ADR, not only the issue.
 3. **Keep the spec true.** A change in behavior updates the spec in the same commit. If
    the code and spec disagree, fix the wrong one; never leave both.
 4. **Record decisions.** Choosing a technology, changing a published interface or making

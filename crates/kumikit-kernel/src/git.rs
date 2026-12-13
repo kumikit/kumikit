@@ -5,10 +5,14 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use kumikit_protocol::WorkspaceEvent;
+use kumikit_protocol::event::ThreadChange;
 use kumikit_protocol::methods::{
-    GitBranch, WorkspaceGitInfo, WorkspaceWorktreeCreateResult, WorktreeEntry, WorktreeListResult,
+    GitBranch, WorkspaceGitInfo, WorkspaceGitMergeResult, WorkspaceGitWorktreeRemoveResult,
+    WorkspaceGitWorktreeStatusResult, WorkspaceWorktreeCreateResult, WorktreeEntry,
+    WorktreeListResult,
 };
-use kumikit_protocol::model::WorkspaceId;
+use kumikit_protocol::model::{ThreadId, WorkspaceId};
 
 use crate::error::{KernelError, KernelResult};
 use crate::grants::Grants;
@@ -283,6 +287,677 @@ impl Kernel {
         };
         let git = self.git_status_for_root(Path::new(&path)).await?;
         Ok(WorkspaceWorktreeCreateResult { path, git })
+    }
+
+    /// Inspects a linked Git worktree's existence, branch, dirty file count, ahead/behind
+    /// counts relative to the default branch, upstream, and merge status (ADR 0050, #65).
+    pub async fn workspace_git_worktree_status(
+        &self,
+        workspace: &WorkspaceId,
+        path: &str,
+    ) -> KernelResult<WorkspaceGitWorktreeStatusResult> {
+        let ws = self.workspace_get(workspace).await?;
+        let ws_root = PathBuf::from(&ws.root);
+        let raw = path.trim();
+        if raw.is_empty() || !Path::new(raw).is_absolute() {
+            return Err(KernelError::InvalidParams(format!(
+                "worktree path must be absolute: {path}"
+            )));
+        }
+
+        let probe_path = PathBuf::from(raw);
+        let exists = tokio::task::spawn_blocking(move || probe_path.is_dir())
+            .await
+            .map_err(|e| KernelError::Io(e.to_string()))?;
+
+        if !exists {
+            let entries = self.git_worktree_porcelain(&ws_root).await?;
+            let branch = find_porcelain_branch(&entries, raw);
+            return Ok(WorkspaceGitWorktreeStatusResult {
+                exists: false,
+                branch,
+                dirty_files: 0,
+                ahead: 0,
+                behind: 0,
+                upstream: None,
+                merged_into: None,
+            });
+        }
+
+        let wt_canon = self.resolve_git_target(workspace, Some(raw)).await?;
+        let branch = self.git_current_branch(&wt_canon).await?;
+        let dirty_files = self.git_dirty_count(&wt_canon).await?;
+        let upstream = self.git_upstream(&wt_canon).await?;
+        let default_branch = self.default_branch_for_root(&ws_root).await?;
+
+        let (ahead, behind, merged_into) = if let Some(def) = &default_branch {
+            let (behind, ahead) = self.git_ahead_behind(&wt_canon, def).await?;
+            let merged = if branch.as_deref() != Some(def.as_str())
+                && self.git_is_ancestor(&wt_canon, "HEAD", def).await?
+            {
+                Some(def.clone())
+            } else {
+                None
+            };
+            (ahead, behind, merged)
+        } else {
+            (0, 0, None)
+        };
+
+        Ok(WorkspaceGitWorktreeStatusResult {
+            exists: true,
+            branch,
+            dirty_files,
+            ahead,
+            behind,
+            upstream,
+            merged_into,
+        })
+    }
+
+    /// Merges a linked worktree's branch into the main checkout using
+    /// `git merge --no-ff --no-edit`.
+    ///
+    /// Refuses with `conflict` when the main checkout is not on the default branch, has
+    /// uncommitted changes, or a turn runs in either checkout. On a merge conflict, runs
+    /// `git merge --abort` so the main checkout is never left mid-merge and returns the
+    /// conflicting file paths in error data.
+    pub async fn workspace_git_merge(
+        &self,
+        workspace: &WorkspaceId,
+        path: &str,
+    ) -> KernelResult<WorkspaceGitMergeResult> {
+        let ws = self.workspace_get(workspace).await?;
+        let ws_root = PathBuf::from(&ws.root);
+        let wt_canon = self
+            .resolve_linked_worktree(workspace, &ws_root, path)
+            .await?;
+        let wt_str = clean_path_string(&wt_canon)?;
+
+        if self.has_running_turn_in_checkout(workspace, None).await? {
+            return Err(KernelError::Conflict(
+                "cannot merge while a turn is running in the main checkout".into(),
+            ));
+        }
+        if self
+            .has_running_turn_in_checkout(workspace, Some(&wt_str))
+            .await?
+        {
+            return Err(KernelError::Conflict(
+                "cannot merge while a turn is running in the worktree".into(),
+            ));
+        }
+
+        let Some(default_branch) = self.default_branch_for_root(&ws_root).await? else {
+            return Err(KernelError::Conflict(
+                "repository has no default branch to merge into".into(),
+            ));
+        };
+        let main_branch = self.git_current_branch(&ws_root).await?;
+        if main_branch.as_deref() != Some(default_branch.as_str()) {
+            return Err(KernelError::Conflict(format!(
+                "main checkout must be on `{default_branch}` (currently on {})",
+                main_branch.as_deref().unwrap_or("detached HEAD")
+            )));
+        }
+        if self.git_dirty_count(&ws_root).await? > 0 {
+            return Err(KernelError::Conflict(
+                "main checkout has uncommitted changes".into(),
+            ));
+        }
+
+        let Some(wt_branch) = self.git_current_branch(&wt_canon).await? else {
+            return Err(KernelError::Conflict(
+                "worktree has a detached HEAD and cannot be merged".into(),
+            ));
+        };
+        if wt_branch == default_branch {
+            return Err(KernelError::Conflict(format!(
+                "worktree is already on `{default_branch}`"
+            )));
+        }
+
+        let merged = self
+            .run_git(
+                &ws_root,
+                vec![
+                    "merge".into(),
+                    "--no-ff".into(),
+                    "--no-edit".into(),
+                    wt_branch.clone(),
+                ],
+                false,
+            )
+            .await?;
+        if merged.code == Some(0) {
+            let head = self
+                .run_git(&ws_root, vec!["rev-parse".into(), "HEAD".into()], true)
+                .await?;
+            return Ok(WorkspaceGitMergeResult {
+                merged: true,
+                commit: head.stdout.trim().to_owned(),
+            });
+        }
+
+        let conflicts_out = self
+            .run_git(
+                &ws_root,
+                vec![
+                    "diff".into(),
+                    "--name-only".into(),
+                    "--diff-filter=U".into(),
+                ],
+                true,
+            )
+            .await?;
+        let conflicts: Vec<String> = conflicts_out
+            .stdout
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+
+        // Always abort so the main checkout is never left mid-merge.
+        let _ = self
+            .run_git(&ws_root, vec!["merge".into(), "--abort".into()], false)
+            .await;
+
+        if !conflicts.is_empty() {
+            return Err(KernelError::ConflictWithFiles {
+                message: format!(
+                    "merge of `{wt_branch}` into `{default_branch}` conflicted in {} {}; merge aborted",
+                    conflicts.len(),
+                    if conflicts.len() == 1 {
+                        "file"
+                    } else {
+                        "files"
+                    }
+                ),
+                conflicts,
+            });
+        }
+
+        let msg = merged.stderr.trim();
+        Err(KernelError::Conflict(if msg.is_empty() {
+            format!("git merge `{wt_branch}` into `{default_branch}` failed")
+        } else {
+            msg.to_owned()
+        }))
+    }
+
+    /// Safely removes a clean linked Git worktree without `--force`, prunes worktree
+    /// metadata, clears `worktreePath` on linked threads, and optionally deletes the
+    /// branch with `git branch -d` (only when merged).
+    pub async fn workspace_git_worktree_remove(
+        &self,
+        workspace: &WorkspaceId,
+        path: &str,
+        delete_branch: bool,
+    ) -> KernelResult<WorkspaceGitWorktreeRemoveResult> {
+        let ws = self.workspace_get(workspace).await?;
+        let ws_root = PathBuf::from(&ws.root);
+        let wt_canon = self
+            .resolve_linked_worktree(workspace, &ws_root, path)
+            .await?;
+        let wt_str = clean_path_string(&wt_canon)?;
+
+        if self
+            .has_running_turn_in_checkout(workspace, Some(&wt_str))
+            .await?
+        {
+            return Err(KernelError::Conflict(
+                "cannot remove a worktree while a thread using it is running".into(),
+            ));
+        }
+
+        let dirty = self.git_dirty_count(&wt_canon).await?;
+        if dirty > 0 {
+            return Err(KernelError::Conflict(format!(
+                "worktree has {dirty} uncommitted {}",
+                if dirty == 1 { "change" } else { "changes" }
+            )));
+        }
+
+        let branch = self.git_current_branch(&wt_canon).await?;
+
+        // Safe remove: never pass `--force`.
+        let removed = self
+            .run_git(
+                &ws_root,
+                vec!["worktree".into(), "remove".into(), wt_str.clone()],
+                false,
+            )
+            .await?;
+        if removed.code != Some(0) {
+            let msg = removed.stderr.trim();
+            return Err(KernelError::Conflict(if msg.is_empty() {
+                format!("git worktree remove failed for `{wt_str}`")
+            } else {
+                msg.to_owned()
+            }));
+        }
+
+        let _ = self
+            .run_git(&ws_root, vec!["worktree".into(), "prune".into()], false)
+            .await;
+
+        // Clean up an empty `<homeDir>/worktrees/<repo>` parent folder if applicable.
+        let wt_root = PathBuf::from(&self.core_config().await?.home_dir).join("worktrees");
+        let wt_for_cleanup = wt_canon.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Some(repo_dir) = wt_for_cleanup.parent()
+                && let Ok(canon_root) = std::fs::canonicalize(&wt_root)
+                && let Ok(canon_repo) = std::fs::canonicalize(repo_dir)
+                && canon_repo != canon_root
+                && canon_repo.starts_with(&canon_root)
+            {
+                let _ = std::fs::remove_dir(&canon_repo);
+            }
+        })
+        .await;
+
+        // Clear worktreePath on every linked thread, end idle sessions, and announce updates.
+        let by_path = self
+            .inner
+            .store
+            .read(crate::repo::threads_by_worktree_path)
+            .await?;
+        let mut linked_ids: Vec<ThreadId> = by_path.get(&wt_str).cloned().unwrap_or_default();
+        let raw_trimmed = path.trim();
+        if raw_trimmed != wt_str
+            && let Some(extra) = by_path.get(raw_trimmed)
+        {
+            for tid in extra {
+                if !linked_ids.contains(tid) {
+                    linked_ids.push(tid.clone());
+                }
+            }
+        }
+        for tid in &linked_ids {
+            self.end_live_session(tid).await;
+        }
+        let now = self.now();
+        let ids_for_db = linked_ids.clone();
+        let updated_threads = self
+            .inner
+            .store
+            .write(move |c| {
+                let mut rows = Vec::with_capacity(ids_for_db.len());
+                for tid in &ids_for_db {
+                    if let Ok(row) = crate::repo::thread_clear_worktree_path(c, tid, &now) {
+                        rows.push(row.public());
+                    }
+                }
+                KernelResult::Ok(rows)
+            })
+            .await?;
+        for thread in updated_threads {
+            self.announce(WorkspaceEvent::ThreadUpdated(ThreadChange { thread }));
+        }
+
+        let (branch_deleted, branch_kept_reason) = if delete_branch {
+            match branch {
+                Some(b) => {
+                    let del = self
+                        .run_git(
+                            &ws_root,
+                            vec!["branch".into(), "-d".into(), b.clone()],
+                            false,
+                        )
+                        .await?;
+                    if del.code == Some(0) {
+                        (true, None)
+                    } else {
+                        let stderr = del.stderr.trim();
+                        let reason = if stderr.contains("not fully merged") {
+                            format!("branch `{b}` is not fully merged")
+                        } else if stderr.is_empty() {
+                            format!("branch `{b}` could not be deleted")
+                        } else {
+                            stderr.to_owned()
+                        };
+                        (false, Some(reason))
+                    }
+                }
+                None => (false, Some("worktree had a detached HEAD".into())),
+            }
+        } else {
+            (false, None)
+        };
+
+        Ok(WorkspaceGitWorktreeRemoveResult {
+            branch_deleted,
+            branch_kept_reason,
+        })
+    }
+
+    /// Recreates a thread's missing linked Git worktree at its stored `worktreePath` by
+    /// pruning the stale registration and checking the stored branch out again.
+    pub async fn workspace_git_worktree_recreate(
+        &self,
+        workspace: &WorkspaceId,
+        thread: &ThreadId,
+    ) -> KernelResult<WorkspaceWorktreeCreateResult> {
+        let ws = self.workspace_get(workspace).await?;
+        let ws_root = PathBuf::from(&ws.root);
+        let row = self.thread_row(thread).await?;
+        if row.thread.workspace != *workspace {
+            return Err(KernelError::InvalidParams(format!(
+                "thread {thread} does not belong to workspace {workspace}"
+            )));
+        }
+        if self.has_run(thread) {
+            return Err(KernelError::Conflict(format!(
+                "thread {thread} has a running turn"
+            )));
+        }
+        let Some(wt_path) = row
+            .thread
+            .worktree_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+        else {
+            return Err(KernelError::InvalidParams(format!(
+                "thread {thread} is not attached to a worktree"
+            )));
+        };
+
+        let target = PathBuf::from(&wt_path);
+        if !target.is_absolute()
+            || target
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(KernelError::InvalidParams(format!(
+                "invalid worktree path `{wt_path}`"
+            )));
+        }
+
+        let target_check = target.clone();
+        let already_exists = tokio::task::spawn_blocking(move || target_check.exists())
+            .await
+            .map_err(|e| KernelError::Io(e.to_string()))?;
+        if already_exists {
+            return Err(KernelError::Conflict(format!(
+                "worktree directory already exists: `{wt_path}`"
+            )));
+        }
+
+        // Read the stored branch BEFORE pruning stale worktree registrations.
+        let porcelain = self.git_worktree_porcelain(&ws_root).await?;
+        let mut branch = find_porcelain_branch(&porcelain, &wt_path);
+        if branch.is_none()
+            && let Some(leaf) = target.file_name().and_then(|n| n.to_str())
+        {
+            let status = self.git_status_for_root(&ws_root).await?;
+            let mut candidates: Vec<String> = status
+                .branches
+                .into_iter()
+                .filter(|b| b.worktree_path.is_none() && sanitize_path_segment(&b.name) == leaf)
+                .map(|b| b.name)
+                .collect();
+            if candidates.len() == 1 {
+                branch = candidates.pop();
+            }
+        }
+        let Some(branch) = branch else {
+            return Err(KernelError::NotFound(format!(
+                "cannot determine branch for missing worktree `{wt_path}`"
+            )));
+        };
+
+        let _ = self
+            .run_git(&ws_root, vec!["worktree".into(), "prune".into()], false)
+            .await;
+
+        let target_parent = target.parent().map(Path::to_path_buf);
+        if let Some(parent) = target_parent {
+            tokio::task::spawn_blocking(move || std::fs::create_dir_all(&parent))
+                .await
+                .map_err(|e| KernelError::Io(e.to_string()))?
+                .map_err(|e| {
+                    KernelError::Io(format!("cannot create parent directory for worktree: {e}"))
+                })?;
+        }
+
+        let added = self
+            .run_git(
+                &ws_root,
+                vec![
+                    "worktree".into(),
+                    "add".into(),
+                    wt_path.clone(),
+                    branch.clone(),
+                ],
+                false,
+            )
+            .await?;
+        if added.code != Some(0) {
+            let msg = added.stderr.trim();
+            return Err(KernelError::Conflict(if msg.is_empty() {
+                format!("git worktree add failed for `{branch}` at `{wt_path}`")
+            } else {
+                msg.to_owned()
+            }));
+        }
+
+        let target_for_canon = target.clone();
+        let canonical =
+            tokio::task::spawn_blocking(move || std::fs::canonicalize(&target_for_canon))
+                .await
+                .map_err(|e| KernelError::Io(e.to_string()))?
+                .map_err(|e| {
+                    KernelError::Io(format!("cannot canonicalize recreated worktree: {e}"))
+                })?;
+        let path = clean_path_string(&canonical)?;
+        let git = self.git_status_for_root(Path::new(&path)).await?;
+        Ok(WorkspaceWorktreeCreateResult { path, git })
+    }
+
+    async fn resolve_linked_worktree(
+        &self,
+        workspace: &WorkspaceId,
+        ws_root: &Path,
+        path: &str,
+    ) -> KernelResult<PathBuf> {
+        let canon = self.resolve_git_target(workspace, Some(path)).await?;
+        let ws_canon = {
+            let ws_buf = ws_root.to_path_buf();
+            tokio::task::spawn_blocking(move || std::fs::canonicalize(&ws_buf).unwrap_or(ws_buf))
+                .await
+                .map_err(|e| KernelError::Io(e.to_string()))?
+        };
+        if canon == ws_canon {
+            return Err(KernelError::InvalidParams(
+                "path refers to the main workspace checkout, not a linked worktree".into(),
+            ));
+        }
+        Ok(canon)
+    }
+
+    async fn has_running_turn_in_checkout(
+        &self,
+        workspace: &WorkspaceId,
+        worktree_path: Option<&str>,
+    ) -> KernelResult<bool> {
+        let running: Vec<ThreadId> = self.lock_runs().keys().cloned().collect();
+        if running.is_empty() {
+            return Ok(false);
+        }
+        let threads = self.thread_list_opts(workspace, true, true).await?;
+        for t in threads {
+            if !running.contains(&t.id) {
+                continue;
+            }
+            match (worktree_path, t.worktree_path.as_deref()) {
+                (None, None) => return Ok(true),
+                (Some(target), Some(actual)) if paths_equivalent(target, actual) => {
+                    return Ok(true);
+                }
+                _ => {}
+            }
+        }
+        Ok(false)
+    }
+
+    async fn git_current_branch(&self, dir: &Path) -> KernelResult<Option<String>> {
+        let sym = self
+            .run_git(
+                dir,
+                vec![
+                    "symbolic-ref".into(),
+                    "--quiet".into(),
+                    "--short".into(),
+                    "HEAD".into(),
+                ],
+                true,
+            )
+            .await?;
+        if sym.code == Some(0) && !sym.stdout.trim().is_empty() {
+            Ok(Some(sym.stdout.trim().to_owned()))
+        } else {
+            Ok(None)
+        }
+    }
+
+    async fn git_dirty_count(&self, dir: &Path) -> KernelResult<u32> {
+        let out = self
+            .run_git(dir, vec!["status".into(), "--porcelain".into()], true)
+            .await?;
+        if out.code != Some(0) {
+            return Ok(0);
+        }
+        let count = out.stdout.lines().filter(|l| !l.trim().is_empty()).count();
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
+    }
+
+    async fn git_upstream(&self, dir: &Path) -> KernelResult<Option<String>> {
+        let out = self
+            .run_git(
+                dir,
+                vec![
+                    "rev-parse".into(),
+                    "--abbrev-ref".into(),
+                    "--symbolic-full-name".into(),
+                    "@{u}".into(),
+                ],
+                true,
+            )
+            .await?;
+        if out.code == Some(0) {
+            let trimmed = out.stdout.trim();
+            if !trimmed.is_empty() {
+                return Ok(Some(trimmed.to_owned()));
+            }
+        }
+        Ok(None)
+    }
+
+    async fn git_ahead_behind(&self, dir: &Path, base: &str) -> KernelResult<(u32, u32)> {
+        let out = self
+            .run_git(
+                dir,
+                vec![
+                    "rev-list".into(),
+                    "--left-right".into(),
+                    "--count".into(),
+                    format!("{base}...HEAD"),
+                ],
+                true,
+            )
+            .await?;
+        if out.code != Some(0) {
+            return Ok((0, 0));
+        }
+        let mut parts = out.stdout.split_whitespace();
+        let behind = parts
+            .next()
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(0);
+        let ahead = parts
+            .next()
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(0);
+        Ok((behind, ahead))
+    }
+
+    async fn git_is_ancestor(&self, dir: &Path, rev: &str, target: &str) -> KernelResult<bool> {
+        let out = self
+            .run_git(
+                dir,
+                vec![
+                    "merge-base".into(),
+                    "--is-ancestor".into(),
+                    rev.into(),
+                    target.into(),
+                ],
+                true,
+            )
+            .await?;
+        Ok(out.code == Some(0))
+    }
+
+    async fn default_branch_for_root(&self, root: &Path) -> KernelResult<Option<String>> {
+        let origin_head = self
+            .run_git(
+                root,
+                vec![
+                    "symbolic-ref".into(),
+                    "--quiet".into(),
+                    "--short".into(),
+                    "refs/remotes/origin/HEAD".into(),
+                ],
+                true,
+            )
+            .await?;
+        if origin_head.code == Some(0)
+            && let Some(name) = origin_head
+                .stdout
+                .trim()
+                .strip_prefix("origin/")
+                .filter(|s| !s.is_empty())
+        {
+            return Ok(Some(name.to_owned()));
+        }
+        let refs = self
+            .run_git(
+                root,
+                vec![
+                    "for-each-ref".into(),
+                    "--format=%(refname:short)".into(),
+                    "refs/heads".into(),
+                ],
+                true,
+            )
+            .await?;
+        if refs.code != Some(0) {
+            return Ok(None);
+        }
+        let names: Vec<&str> = refs.stdout.lines().map(str::trim).collect();
+        if names.contains(&"main") {
+            Ok(Some("main".to_owned()))
+        } else if names.contains(&"master") {
+            Ok(Some("master".to_owned()))
+        } else {
+            Ok(None)
+        }
+    }
+
+    async fn git_worktree_porcelain(&self, root: &Path) -> KernelResult<Vec<PorcelainWorktree>> {
+        let out = self
+            .run_git(
+                root,
+                vec!["worktree".into(), "list".into(), "--porcelain".into()],
+                true,
+            )
+            .await?;
+        if out.code != Some(0) {
+            return Ok(Vec::new());
+        }
+        Ok(parse_worktree_porcelain(&out.stdout))
     }
 
     /// Lists all managed Git worktrees under `<homeDir>/worktrees/` with disk usage and
@@ -745,6 +1420,75 @@ impl Kernel {
     }
 }
 
+fn clean_path_string(p: &Path) -> KernelResult<String> {
+    let raw = p
+        .to_str()
+        .ok_or_else(|| KernelError::InvalidParams("worktree path is not valid UTF-8".into()))?;
+    Ok(match raw.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_owned(),
+        _ => raw.to_owned(),
+    })
+}
+
+fn paths_equivalent(a: &str, b: &str) -> bool {
+    let norm = |s: &str| {
+        let s = s.trim();
+        let s = match s.strip_prefix(r"\\?\") {
+            Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest,
+            _ => s,
+        };
+        s.replace('\\', "/").trim_end_matches('/').to_owned()
+    };
+    norm(a) == norm(b)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PorcelainWorktree {
+    path: String,
+    branch: Option<String>,
+}
+
+fn parse_worktree_porcelain(text: &str) -> Vec<PorcelainWorktree> {
+    let mut out = Vec::new();
+    let mut cur_path: Option<String> = None;
+    let mut cur_branch: Option<String> = None;
+    let flush = |out: &mut Vec<PorcelainWorktree>,
+                 cur_path: &mut Option<String>,
+                 cur_branch: &mut Option<String>| {
+        if let Some(path) = cur_path.take() {
+            out.push(PorcelainWorktree {
+                path,
+                branch: cur_branch.take(),
+            });
+        } else {
+            *cur_branch = None;
+        }
+    };
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            flush(&mut out, &mut cur_path, &mut cur_branch);
+            continue;
+        }
+        if let Some(p) = trimmed.strip_prefix("worktree ") {
+            flush(&mut out, &mut cur_path, &mut cur_branch);
+            cur_path = Some(p.trim().to_owned());
+        } else if let Some(b) = trimmed.strip_prefix("branch ") {
+            let b = b.trim();
+            cur_branch = Some(b.strip_prefix("refs/heads/").unwrap_or(b).to_owned());
+        }
+    }
+    flush(&mut out, &mut cur_path, &mut cur_branch);
+    out
+}
+
+fn find_porcelain_branch(entries: &[PorcelainWorktree], target_path: &str) -> Option<String> {
+    entries
+        .iter()
+        .find(|e| paths_equivalent(&e.path, target_path))
+        .and_then(|e| e.branch.clone())
+}
+
 fn parse_branch_lines(text: &str) -> Vec<GitBranch> {
     text.lines()
         .filter_map(|line| {
@@ -1171,5 +1915,247 @@ mod tests {
         );
         assert_eq!(sanitize_path_segment("..."), "worktree");
         assert_eq!(sanitize_path_segment("m6-ui-design"), "m6-ui-design");
+    }
+
+    fn init_repo_with_identity(dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        git(dir, &["init", "-b", "main"]);
+        git(dir, &["config", "user.name", "Test"]);
+        git(dir, &["config", "user.email", "test@example.com"]);
+        std::fs::write(dir.join("README.md"), "line 1\n").unwrap();
+        git(dir, &["add", "README.md"]);
+        git(dir, &["commit", "-m", "initial"]);
+    }
+
+    #[tokio::test]
+    async fn worktree_lifecycle_status_merge_remove_and_recreate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("proj");
+        init_repo_with_identity(&repo);
+
+        // Also attach a local bare origin so upstream tracking can be verified.
+        let bare = tmp.path().join("origin.git");
+        std::fs::create_dir_all(&bare).unwrap();
+        git(&bare, &["init", "--bare"]);
+        git(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        git(&repo, &["push", "-u", "origin", "main"]);
+
+        let mut cfg = KernelConfig::new(tmp.path().join("db"));
+        cfg.default_home_dir = tmp.path().join("kk-home");
+        let k = Kernel::open(cfg).await.unwrap();
+        let ws = k.workspace_open(repo.to_str().unwrap()).await.unwrap();
+
+        // Create worktree for feat/clean and commit a new file in it.
+        let wt = k
+            .workspace_git_worktree_create(&ws.id, "feat/clean", Some("main"))
+            .await
+            .unwrap();
+        let wt_dir = PathBuf::from(&wt.path);
+        std::fs::write(wt_dir.join("feature.txt"), "hello\n").unwrap();
+
+        // Dirty file shows up in worktreeStatus and blocks worktreeRemove.
+        let st_dirty = k
+            .workspace_git_worktree_status(&ws.id, &wt.path)
+            .await
+            .unwrap();
+        assert!(st_dirty.exists);
+        assert_eq!(st_dirty.branch.as_deref(), Some("feat/clean"));
+        assert_eq!(st_dirty.dirty_files, 1);
+        assert_eq!(st_dirty.ahead, 0);
+        assert_eq!(st_dirty.upstream, None);
+
+        let rm_dirty = k
+            .workspace_git_worktree_remove(&ws.id, &wt.path, false)
+            .await
+            .unwrap_err();
+        assert_eq!(rm_dirty.code(), kumikit_protocol::ErrorCode::Conflict);
+
+        // Commit the file and push to origin so upstream + ahead are reported.
+        git(&wt_dir, &["add", "feature.txt"]);
+        git(&wt_dir, &["commit", "-m", "add feature"]);
+        git(&wt_dir, &["push", "-u", "origin", "feat/clean"]);
+
+        let st_ahead = k
+            .workspace_git_worktree_status(&ws.id, &wt.path)
+            .await
+            .unwrap();
+        assert!(st_ahead.exists);
+        assert_eq!(st_ahead.dirty_files, 0);
+        assert_eq!(st_ahead.ahead, 1);
+        assert_eq!(st_ahead.behind, 0);
+        assert_eq!(st_ahead.upstream.as_deref(), Some("origin/feat/clean"));
+        assert_eq!(st_ahead.merged_into, None);
+
+        // Merge is refused when main checkout is dirty.
+        std::fs::write(repo.join("untracked.tmp"), "dirty\n").unwrap();
+        let dirty_merge = k.workspace_git_merge(&ws.id, &wt.path).await.unwrap_err();
+        assert_eq!(dirty_merge.code(), kumikit_protocol::ErrorCode::Conflict);
+        std::fs::remove_file(repo.join("untracked.tmp")).unwrap();
+
+        // Merge is refused when main checkout is not on default branch.
+        git(&repo, &["checkout", "-b", "other"]);
+        let wrong_branch = k.workspace_git_merge(&ws.id, &wt.path).await.unwrap_err();
+        assert_eq!(wrong_branch.code(), kumikit_protocol::ErrorCode::Conflict);
+        git(&repo, &["checkout", "main"]);
+
+        // Clean merge creates a `--no-ff` merge commit (2 parents).
+        let merged = k.workspace_git_merge(&ws.id, &wt.path).await.unwrap();
+        assert!(merged.merged);
+        assert!(!merged.commit.is_empty());
+        let parents = Command::new("git")
+            .current_dir(&repo)
+            .args(["rev-list", "--parents", "-n", "1", "HEAD"])
+            .output()
+            .unwrap();
+        let parent_tokens: Vec<&str> = std::str::from_utf8(&parents.stdout)
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        assert_eq!(
+            parent_tokens.len(),
+            3,
+            "expected commit + 2 parents for --no-ff merge: {parent_tokens:?}"
+        );
+
+        // After merge, worktreeStatus reports mergedInto = "main".
+        let st_merged = k
+            .workspace_git_worktree_status(&ws.id, &wt.path)
+            .await
+            .unwrap();
+        assert_eq!(st_merged.merged_into.as_deref(), Some("main"));
+        assert_eq!(st_merged.ahead, 0);
+
+        // Attach a thread, then remove worktree with delete_branch=true -> branch deleted
+        // and thread's worktreePath cleared.
+        let thread = k
+            .thread_insert_with_worktree(
+                &ws.id,
+                "p".into(),
+                "m".into(),
+                Some("clean".into()),
+                None,
+                Some(wt.path.clone()),
+            )
+            .await
+            .unwrap();
+        let rm = k
+            .workspace_git_worktree_remove(&ws.id, &wt.path, true)
+            .await
+            .unwrap();
+        assert!(rm.branch_deleted);
+        assert_eq!(rm.branch_kept_reason, None);
+        assert!(!wt_dir.exists());
+        let updated_thread = k.thread_get(&thread.id).await.unwrap().thread;
+        assert_eq!(updated_thread.worktree_path, None);
+
+        // Unmerged worktree: remove keeps branch when delete_branch=true and explains why.
+        let wt_unmerged = k
+            .workspace_git_worktree_create(&ws.id, "feat/unmerged", Some("main"))
+            .await
+            .unwrap();
+        let wt_unmerged_dir = PathBuf::from(&wt_unmerged.path);
+        std::fs::write(wt_unmerged_dir.join("wip.txt"), "wip\n").unwrap();
+        git(&wt_unmerged_dir, &["add", "wip.txt"]);
+        git(&wt_unmerged_dir, &["commit", "-m", "unmerged work"]);
+
+        let rm_unmerged = k
+            .workspace_git_worktree_remove(&ws.id, &wt_unmerged.path, true)
+            .await
+            .unwrap();
+        assert!(!rm_unmerged.branch_deleted);
+        assert!(
+            rm_unmerged
+                .branch_kept_reason
+                .as_deref()
+                .is_some_and(|r| r.contains("not fully merged"))
+        );
+
+        // Missing worktree after rm -rf: status reports exists=false with stored branch,
+        // and worktreeRecreate restores it at the exact same path.
+        let wt_gone = k
+            .workspace_git_worktree_create(&ws.id, "feat/recreate", Some("main"))
+            .await
+            .unwrap();
+        let wt_gone_dir = PathBuf::from(&wt_gone.path);
+        std::fs::write(wt_gone_dir.join("keep.txt"), "kept\n").unwrap();
+        git(&wt_gone_dir, &["add", "keep.txt"]);
+        git(&wt_gone_dir, &["commit", "-m", "commit on recreate branch"]);
+
+        let gone_thread = k
+            .thread_insert_with_worktree(
+                &ws.id,
+                "p".into(),
+                "m".into(),
+                Some("gone".into()),
+                None,
+                Some(wt_gone.path.clone()),
+            )
+            .await
+            .unwrap();
+
+        std::fs::remove_dir_all(&wt_gone_dir).unwrap();
+        assert!(!wt_gone_dir.exists());
+
+        let st_missing = k
+            .workspace_git_worktree_status(&ws.id, &wt_gone.path)
+            .await
+            .unwrap();
+        assert!(!st_missing.exists);
+        assert_eq!(st_missing.branch.as_deref(), Some("feat/recreate"));
+
+        let recreated = k
+            .workspace_git_worktree_recreate(&ws.id, &gone_thread.id)
+            .await
+            .unwrap();
+        assert_eq!(recreated.path, wt_gone.path);
+        assert_eq!(recreated.git.branch.as_deref(), Some("feat/recreate"));
+        assert!(wt_gone_dir.join("keep.txt").is_file());
+    }
+
+    #[tokio::test]
+    async fn merge_conflict_aborts_cleanly_and_reports_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("proj");
+        init_repo_with_identity(&repo);
+
+        let mut cfg = KernelConfig::new(tmp.path().join("db"));
+        cfg.default_home_dir = tmp.path().join("kk-home");
+        let k = Kernel::open(cfg).await.unwrap();
+        let ws = k.workspace_open(repo.to_str().unwrap()).await.unwrap();
+
+        let wt = k
+            .workspace_git_worktree_create(&ws.id, "feat/conflict", Some("main"))
+            .await
+            .unwrap();
+        let wt_dir = PathBuf::from(&wt.path);
+
+        // Divergent edits to README.md on main and feat/conflict.
+        std::fs::write(repo.join("README.md"), "main version\n").unwrap();
+        git(&repo, &["add", "README.md"]);
+        git(&repo, &["commit", "-m", "main edit"]);
+
+        std::fs::write(wt_dir.join("README.md"), "branch version\n").unwrap();
+        git(&wt_dir, &["add", "README.md"]);
+        git(&wt_dir, &["commit", "-m", "branch edit"]);
+
+        let err = k.workspace_git_merge(&ws.id, &wt.path).await.unwrap_err();
+        match err {
+            KernelError::ConflictWithFiles { conflicts, .. } => {
+                assert_eq!(conflicts, vec!["README.md".to_owned()]);
+            }
+            other => panic!("expected ConflictWithFiles, got {other:?}"),
+        }
+
+        // Main checkout must be clean and not left mid-merge.
+        assert!(!repo.join(".git/MERGE_HEAD").exists());
+        let status = Command::new("git")
+            .current_dir(&repo)
+            .args(["status", "--porcelain"])
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&status.stdout).trim().is_empty(),
+            "main checkout should be clean after aborted merge"
+        );
     }
 }
