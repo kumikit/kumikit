@@ -260,6 +260,11 @@ is about the code.
   exact pin on it (`web/kernel`, `plugins/ui-*`) and the lockfile, then `npm ci`: a local
   `node_modules` keeps working with a stale pin, while CI's `npm ci` asks the npm
   registry for the old version and fails (M5's first push).
+- **A UI SDK bump also changes `UI_SDK_VERSION`** in `crates/kumikit-assets/src/ui_manifest.rs`:
+  `kumikit plugin pack`, the client plugin store and the registry checker match UI
+  plugins' `api` ranges against it. 0.1.13 and 0.1.14 missed it, so plugins declaring
+  `^0.1.14` were refused (#113); a `kumikit-assets` test now compares it with
+  `web/sdk/package.json`.
 - **`@kumikit/protocol` is the exception:** workspace packages depend on it as `*`,
   because its version follows the protocol version and changes with every protocol bump.
   `scripts/npm-packages.mjs` writes the real range (`^0.21.0`) into the published
