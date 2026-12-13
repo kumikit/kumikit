@@ -14,6 +14,6 @@ code: number,
  */
 message: string, 
 /**
- * The stable code.
+ * The stable code and optional structured details.
  */
 data: ErrorData, };

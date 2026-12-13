@@ -117,9 +117,15 @@ impl<'de> Deserialize<'de> for ErrorCode {
 
 /// Machine-readable error details.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
 pub struct ErrorData {
     /// The stable code.
     pub code: ErrorCode,
+    /// Conflicting workspace-relative file paths (for example from a `workspace.git.merge`
+    /// conflict; since 0.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflicts: Option<Vec<String>>,
 }
 
 /// A JSON-RPC error object.
@@ -129,7 +135,7 @@ pub struct RpcError {
     pub code: i32,
     /// Human-readable message; not for matching.
     pub message: String,
-    /// The stable code.
+    /// The stable code and optional structured details.
     pub data: ErrorData,
 }
 
@@ -139,7 +145,26 @@ impl RpcError {
         RpcError {
             code: code.rpc_code(),
             message: message.into(),
-            data: ErrorData { code },
+            data: ErrorData {
+                code,
+                conflicts: None,
+            },
+        }
+    }
+
+    /// A conflict error listing the conflicting workspace-relative file paths.
+    pub fn with_conflicts(
+        code: ErrorCode,
+        message: impl Into<String>,
+        conflicts: Vec<String>,
+    ) -> Self {
+        RpcError {
+            code: code.rpc_code(),
+            message: message.into(),
+            data: ErrorData {
+                code,
+                conflicts: Some(conflicts),
+            },
         }
     }
 }
@@ -175,5 +200,22 @@ mod tests {
     fn numeric_codes() {
         assert_eq!(ErrorCode::ParseError.rpc_code(), -32700);
         assert_eq!(ErrorCode::NotFound.rpc_code(), -32000);
+    }
+
+    #[test]
+    fn conflicts_omitted_when_none_and_round_tripped_when_some() {
+        let plain = RpcError::new(ErrorCode::Conflict, "dirty");
+        let plain_json = serde_json::to_value(&plain).unwrap();
+        assert!(plain_json["data"].get("conflicts").is_none());
+
+        let merge = RpcError::with_conflicts(
+            ErrorCode::Conflict,
+            "merge conflict",
+            vec!["src/lib.rs".into()],
+        );
+        let merge_json = serde_json::to_value(&merge).unwrap();
+        assert_eq!(merge_json["data"]["conflicts"], serde_json::json!(["src/lib.rs"]));
+        let decoded: RpcError = serde_json::from_value(merge_json).unwrap();
+        assert_eq!(decoded, merge);
     }
 }
