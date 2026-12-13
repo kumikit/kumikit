@@ -107,8 +107,12 @@ test('tabs from two cores; cutting one core’s network leaves the other streami
   // Restore the network; the remote tab comes back to the same waiting approval.
   await kk.remote.restore();
   await tab(page, 'dev-box').getByRole('button').first().click();
-  const now = page.getByRole('button', { name: 'Reconnect now' });
-  if (await now.isVisible()) await now.click();
+  // The client may reconnect on its own and remove the button between a visibility check
+  // and the click (#115), so the click is only a nudge: the next line waits for the reconnect.
+  await page
+    .getByRole('button', { name: 'Reconnect now' })
+    .click({ timeout: 2_000 })
+    .catch(() => {});
   await expect(tab(page, 'dev-box')).not.toContainText('reconnecting');
   await expect(page.getByRole('region', { name: 'Approval' })).toContainText('Needs your approval');
   await expect(page.getByRole('log', { name: 'Transcript' }).getByText('Add a line to notes.txt')).toHaveCount(1);
