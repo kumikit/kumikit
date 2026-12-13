@@ -263,11 +263,22 @@ test('a plugin page in a native webview: isolated, kept on http(s), following it
     await b.click(await b.wait('section[aria-label="Dev box"] button[aria-label^="Open folder"]'));
     await b.type(await field(b, 'Path on'), remoteProject);
     await b.click(await b.wait('[role="dialog"] button', 'Open'));
-    await b.wait('[data-core="dev-box"]');
+    // Wait for the remote workspace tab to open and become active (the sidebar section
+    // already carries `[data-core="dev-box"]`, so scoping to the tab bar avoids racing
+    // `workspace.open` before opening the second view).
+    await b.wait('nav[aria-label="Open workspaces"] [data-core="dev-box"] [aria-current="page"]');
 
     step('a remote core port, refused until allowed');
     await palette(b, 'Open Web test');
-    await b.until(async () => (await b.execute('return document.querySelectorAll(\'input[aria-label="Address"]\').length')) === 2, 'a second view');
+    await b.wait('nav[aria-label="Open workspaces"] [data-core="dev-box"][data-view-tab] [aria-current="page"]');
+    await b.until(
+      async () =>
+        (await b.execute(
+          'return [...document.querySelectorAll(\'input[aria-label="Address"]\')].filter((e) => e.offsetParent !== null).length',
+        )) === 1 &&
+        (await b.execute('return document.querySelectorAll(\'input[aria-label="Address"]\').length')) === 2,
+      'a second view',
+    );
     const remoteGo = async (address) => {
       const fields = await b.execute('return [...document.querySelectorAll(\'input[aria-label="Address"]\')].filter((e) => e.offsetParent !== null)');
       const f = fields.at(-1)[ELEMENT];
