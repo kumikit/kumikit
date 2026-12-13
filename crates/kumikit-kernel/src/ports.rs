@@ -380,13 +380,14 @@ impl Kernel {
             spawn: BTreeSet::from(["lsof".to_owned()]),
             ..Default::default()
         };
+        let workspaces = [std::env::temp_dir()];
         let no_secret = |_: &str| None;
         let ctx = SpawnContext {
             plugin: "kernel",
             grants_from: "kernel",
             owner: &owner,
             grants: &grants,
-            workspaces: &[],
+            workspaces: &workspaces,
             secret: &no_secret,
         };
         let req = SpawnRequest {
