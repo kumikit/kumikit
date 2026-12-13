@@ -55,7 +55,8 @@ import {
 } from './layout/layout';
 import type { PickedAttachment, Platform, ProfileInfo, WindowChrome } from './platform/index';
 import { PluginWebviews } from './plugins/webviews';
-import type { PortProxy, WebviewHandle, WebviewOptions } from '@kumikit/ui-sdk';
+import type { PortListener, PortProxy, WebviewHandle, WebviewOptions } from '@kumikit/ui-sdk';
+import { ClientTools } from './plugins/tools';
 import { meetsRequirements } from './plugins/requires';
 import type { Command } from './commands/registry.svelte';
 import { entryKey, placementsOf, type Entry } from './slots/registry.svelte';
@@ -166,6 +167,8 @@ export class Kernel {
   readonly settings: SettingsStore;
   readonly mac: boolean;
   readonly clientPlugins: ClientPlugins;
+  /** Agent tools served by UI plugins (ADR 0051). */
+  readonly clientTools = new ClientTools();
   readonly corePlugins: CorePlugins;
   readonly registries: Registries;
   readonly updates: UpdateManager;
@@ -233,6 +236,7 @@ export class Kernel {
       this.notify(`Cannot list the cores: ${e instanceof Error ? e.message : String(e)}`, 'danger');
       return [] as ProfileInfo[];
     });
+    this.#watchFocus();
     const home = this.connections[0]!.start();
     for (const p of await profiles) if (!this.connectionFor(p.name)) this.#add(p);
     for (const leaf of allLeaves(this.layoutRoot)) {
@@ -370,7 +374,14 @@ export class Kernel {
   #options(profile: Omit<ProfileInfo, 'name'>): ConstructorParameters<typeof CoreConnection>[2] {
     const onConfirm = (conn: CoreConnection, req: import('@kumikit/protocol').ConfirmRequest) =>
       this.#enqueueConfirm(conn, req);
-    return this.#timers ? { profile, timers: this.#timers, onConfirm } : { profile, onConfirm };
+    // Client tools (ADR 0051): registered on every connection, served by UI plugins.
+    const tools = {
+      ready: (conn: CoreConnection) => this.clientTools.connected(conn),
+      lost: (conn: CoreConnection) => this.clientTools.disconnected(conn),
+      call: (conn: CoreConnection, params: import('@kumikit/protocol').ToolClientCallParams) => void this.clientTools.call(conn, params),
+      cancel: (conn: CoreConnection, id: string) => this.clientTools.cancel(conn, id),
+    };
+    return this.#timers ? { profile, timers: this.#timers, onConfirm, tools } : { profile, onConfirm, tools };
   }
 
   #confirmQueue: { conn: CoreConnection; req: import('@kumikit/protocol').ConfirmRequest }[] = [];
@@ -1003,6 +1014,18 @@ export class Kernel {
     return this.openView(plugin, view, args, opts);
   }
 
+  /** Tells the core which thread the active tab shows (`client.focus`), so agent tools
+   * served here reach the window that shows the calling thread (ADR 0051). Call once. */
+  #watchFocus(): void {
+    $effect.root(() => {
+      $effect(() => {
+        const t = this.activeThread;
+        const focus = t ? { connection: t.connection, thread: t.thread } : undefined;
+        untrack(() => this.clientTools.focus(focus, this.connections));
+      });
+    });
+  }
+
   /** One palette entry per registered view ("Open <title>"), offered where its plugin's
    * `requires.core` is met; follows the slot registry. Call once. */
   #watchViewCommands(): void {
@@ -1197,7 +1220,7 @@ export class Kernel {
     return this.#webviews;
   }
 
-  #uiGrant(plugin: string, grant: 'webview' | 'ports'): boolean {
+  #uiGrant(plugin: string, grant: 'webview' | 'ports' | 'automate'): boolean {
     const ui = this.clientPlugins.plugins.find((p) => p.entry.id === plugin)?.manifest.ui;
     return ui?.[grant] === true;
   }
@@ -1212,7 +1235,7 @@ export class Kernel {
       return undefined;
     }
     this.#webviews ??= new PluginWebviews(platform, (p, m) => this.notify(`${p}: ${m}`, 'warning'));
-    return this.#webviews.open(plugin, el, options);
+    return this.#webviews.open(plugin, el, options, this.#uiGrant(plugin, 'automate'));
   }
 
   /** `ctx.ui.openPort`: makes a loopback port on a core's machine reachable here, for a
@@ -1249,6 +1272,16 @@ export class Kernel {
         await close();
       },
     };
+  }
+
+  /** `ctx.ui.listPorts`: the ports listening on a core's machine (`proxy.listeners`), for a
+   * plugin whose manifest has `ports = true` (ADR 0051). */
+  async listPorts(plugin: string, connection?: string): Promise<PortListener[]> {
+    if (!this.#uiGrant(plugin, 'ports')) {
+      throw new Error(`${plugin}: listing core ports needs \`ports = true\` in the plugin's [ui] section`);
+    }
+    const c = this.connectionFor(connection ?? this.activeTab?.connection) ?? this.connection;
+    return (await c.call('proxy.listeners', {})).listeners;
   }
 
   // ---- external links (ADR 0039) ----

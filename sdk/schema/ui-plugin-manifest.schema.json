@@ -71,7 +71,11 @@
           "type": "boolean"
         },
         "ports": {
-          "description": "Opens ports on a core's machine (ctx.ui.openPort; UI SDK 0.1.12).",
+          "description": "Opens and lists ports on a core's machine (ctx.ui.openPort, UI SDK 0.1.12; ctx.ui.listPorts, UI SDK 0.1.15).",
+          "type": "boolean"
+        },
+        "automate": {
+          "description": "Reads and drives the pages of its webviews: inspect, click, type, pick and snapshot (UI SDK 0.1.15, ADR 0051). Needs webview = true; inline plugins only. Asked for again when an update adds it.",
           "type": "boolean"
         }
       }
@@ -147,6 +151,33 @@
           "type": "array",
           "items": {
             "type": "object"
+          }
+        },
+        "tools": {
+          "description": "Agent tools the plugin serves with ctx.tools.handle, offered to the agents of the threads this client shows (UI SDK 0.1.15, ADR 0051). Inline plugins only.",
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "description", "input"],
+            "properties": {
+              "name": {
+                "description": "Lower case letters, digits and _; the agent sees <plugin id with _ for . and ->__<name>, at most 64 characters.",
+                "type": "string",
+                "pattern": "^[a-z0-9_]{1,32}$"
+              },
+              "title": { "type": "string" },
+              "description": { "type": "string", "minLength": 1, "maxLength": 4096 },
+              "input": {
+                "description": "A JSON Schema file in the package for the tool's input (an object schema).",
+                "type": "string"
+              },
+              "effect": {
+                "description": "write (the default) asks the user to approve each call unless allowed; read does not.",
+                "enum": ["read", "write"]
+              }
+            }
           }
         },
         "settings": {

@@ -14,11 +14,13 @@ import {
   type PluginInfo,
   type ProviderInfo,
   type Thread,
+  type ToolClientCallParams,
   type Workspace,
 } from '@kumikit/protocol';
 
 import { ConnectError, type LineConnection, type Platform, type ProfileInfo } from '../platform/index';
-import { type NotificationMessage, RpcClient, RpcError } from '../rpc/client';
+import { type ClientNotification, type NotificationMessage, RpcClient, RpcError } from '../rpc/client';
+import type { Notifications } from '@kumikit/protocol';
 
 /**
  * `unauthorized` (this device was revoked, or the core forgot it) and
@@ -60,6 +62,13 @@ export interface ConnectionOptions {
   profile?: Omit<ProfileInfo, 'name'>;
   /** Called when a plugin method or command on this connection asks for confirmation. */
   onConfirm?: (conn: CoreConnection, req: ConfirmRequest) => void;
+  /** Client tools (ADR 0051): the connection is ready or lost, and the core's calls. */
+  tools?: {
+    ready(conn: CoreConnection): void;
+    lost(conn: CoreConnection): void;
+    call(conn: CoreConnection, params: ToolClientCallParams): void;
+    cancel(conn: CoreConnection, id: string): void;
+  };
 }
 
 export class CoreConnection {
@@ -99,6 +108,7 @@ export class CoreConnection {
   #models = new Map<string, Promise<ModelInfo[]>>();
   #watched = new Set<string>();
   #onConfirm: ((conn: CoreConnection, req: ConfirmRequest) => void) | undefined;
+  #tools: ConnectionOptions['tools'];
 
   constructor(id: string, platform: Platform, options: ConnectionOptions = {}) {
     this.id = id;
@@ -109,6 +119,7 @@ export class CoreConnection {
     this.#timers = options.timers ?? realTimers;
     this.#client = options.client ?? { name: 'kumikit-desktop', version: '0.1.0' };
     this.#onConfirm = options.onConfirm;
+    this.#tools = options.tools;
   }
 
   get ready(): boolean {
@@ -147,6 +158,11 @@ export class CoreConnection {
   /** Stops serving port proxy `id` on this machine. */
   async unservePort(id: string): Promise<void> {
     await this.#line?.proxy?.close(id);
+  }
+
+  /** Sends a client notification; dropped while not connected. */
+  notify<N extends ClientNotification>(method: N, params: Notifications[N]): void {
+    if (this.#rpc && this.status === 'ready') this.#rpc.notify(method, params);
   }
 
   call<M extends keyof Methods>(method: M, params: Methods[M]['params']): Promise<Methods[M]['result']> {
@@ -354,6 +370,7 @@ export class CoreConnection {
       void this.#wire(topic, after);
     }
     for (const ws of this.#watched) void this.#listThreads(ws);
+    this.#tools?.ready(this);
   }
 
   #lost(reason: string, rpc: RpcClient | undefined): void {
@@ -361,6 +378,7 @@ export class CoreConnection {
     if (this.#rpc !== rpc) return;
     this.#rpc = undefined;
     this.#line = undefined;
+    this.#tools?.lost(this);
     if (this.#stopped || STOPPED.includes(this.status)) return;
     this.#scheduleRetry(reason);
   }
@@ -390,6 +408,14 @@ export class CoreConnection {
     }
     if (n.method === 'confirm.requested') {
       this.#onConfirm?.(this, n.params);
+      return;
+    }
+    if (n.method === 'tool.client.call') {
+      this.#tools?.call(this, n.params);
+      return;
+    }
+    if (n.method === 'tool.client.cancel') {
+      this.#tools?.cancel(this, n.params.id);
       return;
     }
     if (n.method === 'events.event') {

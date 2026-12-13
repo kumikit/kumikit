@@ -340,6 +340,15 @@ impl Client {
         id
     }
 
+    /// Sends a notification (no id, no response).
+    pub async fn notify(&mut self, method: &str, params: Value) {
+        let msg = json!({"jsonrpc": "2.0", "method": method, "params": params});
+        self.transcript.push(msg.clone());
+        let mut line = msg.to_string();
+        line.push('\n');
+        self.write.write_all(line.as_bytes()).await.unwrap();
+    }
+
     /// Reads the next raw message (response or notification) from the connection.
     pub async fn next_raw(&mut self) -> Value {
         if let Some(m) = self.pending.pop_front() {

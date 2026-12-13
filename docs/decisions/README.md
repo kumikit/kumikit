@@ -74,3 +74,4 @@ Small, local choices do not need one; a clear commit message is enough.
 | [0048](0048-publishing-the-plugin-sdks.md) | Publishing the plugin SDKs as 0.x packages | Accepted |
 | [0049](0049-plugin-authoring-workflow.md) | The plugin authoring workflow and built-in LLM guidance | Accepted |
 | [0050](0050-checkout-context-and-workspace-search.md) | Checkout context and workspace search for core plugins | Accepted |
+| [0051](0051-client-tools-and-webview-automation.md) | Client tools and webview automation | Accepted |

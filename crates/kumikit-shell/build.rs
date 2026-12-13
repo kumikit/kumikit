@@ -36,6 +36,12 @@ fn main() {
         "webview_set_bounds",
         "webview_navigate",
         "webview_action",
+        "webview_inspect",
+        "webview_click",
+        "webview_type",
+        "webview_pick",
+        "webview_pick_cancel",
+        "webview_snapshot",
         "test_report",
     ]);
     if let Err(e) = tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest)) {

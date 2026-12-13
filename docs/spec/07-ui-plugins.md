@@ -43,7 +43,7 @@ it is in, whose `placement` says which (since 0.1.9).
 
 ## Versions
 
-The UI SDK is at **0.1.14** (0.1.0 plus sandboxed panels in 0.1.1, `CommandResult`
+The UI SDK is at **0.1.15** (0.1.0 plus sandboxed panels in 0.1.1, `CommandResult`
 and `x-secret` secret names in 0.1.2, the thread queue in `ThreadView` in 0.1.3,
 steering transcript items plus `ThreadView.notSteered` in 0.1.4, per-turn attribution,
 `ThreadView.switches` plus `handoff` transcript items in 0.1.5, `ctx.ui.pickModel`
@@ -57,7 +57,9 @@ with Move to…, declarative `composer.button`/`statusbar.button` for panels, an
 0.1.12, `answers` on approval transcript items with `Question`/`QuestionOption`/`QuestionAnswer`
 re-exports in 0.1.13, and `ctx.composer` (`insert`/`register`), panel bridge `thread`
 injection and `composer.insert` for `inspector.tab`/`sidebar.section`/`view` panels, and
-`ViewProps.thread` in 0.1.14) and freezes at 1.0 after M5,
+`ViewProps.thread` in 0.1.14, and [client tools](#client-tools) (`ctx.tools.handle`,
+`[[contributes.tools]]`), page automation on `WebviewHandle` with the `[ui] automate`
+grant, and `ctx.ui.listPorts` in 0.1.15) and freezes at 1.0 after M5,
 before the official registry opens to third parties
 ([ADR 0014](../decisions/0014-ui-sdk-versioning.md),
 [ADR 0020](../decisions/0020-interface-freeze-after-m5.md)). A UI plugin's `api` is a
@@ -65,7 +67,7 @@ range over the UI SDK version (`api = "^0.1"`), separate from the kernel plugin 
 core plugins. The slot list and the token set of each published SDK version are files in
 `web/sdk/api/<version>/` (`slots.json`, `tokens.json`); `web/sdk/api/PUBLISHED` records
 their hashes, and a test fails if a published version changes. A version that changes neither list
-(0.1.1 through 0.1.8, 0.1.10 through 0.1.14) adds no directory; its lists are those of the preceding
+(0.1.1 through 0.1.8, 0.1.10 through 0.1.15) adds no directory; its lists are those of the preceding
 published snapshot. Version 0.1.9 adds
 `composer.button` and `statusbar.button` in `web/sdk/api/0.1.9/`.
 
@@ -73,7 +75,7 @@ published snapshot. Version 0.1.9 adds
 
 `@kumikit/ui-sdk` and `@kumikit/protocol` are published on npm
 ([ADR 0048](../decisions/0048-publishing-the-plugin-sdks.md)). A UI plugin depends on
-`@kumikit/ui-sdk` by version (`"@kumikit/ui-sdk": "^0.1.14"`) and builds with any
+`@kumikit/ui-sdk` by version (`"@kumikit/ui-sdk": "^0.1.15"`) and builds with any
 bundler; the templates use Vite.
 
 - **Entry points.** `@kumikit/ui-sdk` (level 3 types and helpers),
@@ -81,7 +83,7 @@ bundler; the templates use Vite.
   `@kumikit/ui-sdk/api/<version>/slots.json` and `tokens.json`. Each has compiled
   JavaScript and declarations, and works with `bundler` and `nodenext` resolution.
 - **Versions.** `@kumikit/ui-sdk` has the version in [Versions](#versions);
-  `@kumikit/protocol` has the protocol's (`0.23.0` for protocol 0.23,
+  `@kumikit/protocol` has the protocol's (`0.24.0` for protocol 0.24,
   [02](02-protocol.md)). The published `@kumikit/ui-sdk` depends on
   `^<protocol package version>`.
 - **Building.** The packages in `web/sdk` and `web/protocol` point at their TypeScript
@@ -102,8 +104,8 @@ plugins ([08](08-themes.md), [ADR 0037](../decisions/0037-themes-as-resource-fil
 | `kind` | provider, tool, bot, integration | `["ui"]` |
 | `api` | kernel plugin API (`^0.2`) | UI SDK (`^0.1`) |
 | Code | `[runtime]` (WASM) | `[ui] entry`, `isolation` |
-| Permissions | `[permissions]` | none; `[requires] core`, `[ui] network` for panels, `[ui] webview` and `ports`, and trust for third-party inline code |
-| Contributes | providers, commands, settings, … | `slots`, `commands`, `settings` |
+| Permissions | `[permissions]` | none; `[requires] core`, `[ui] network` for panels, `[ui] webview`, `ports` and `automate`, and trust for third-party inline code |
+| Contributes | providers, commands, settings, … | `slots`, `commands`, `settings`, `tools` (inline plugins) |
 | Installed by | the core (`plugin.install`) | the shell's client plugin store, or `kumikit plugin add` into the same store |
 
 A package is either a core plugin or a UI plugin (`kind = ["ui"]`); each installer
@@ -353,6 +355,27 @@ export default {
   tunnel for a core over TLS or SSH. A remote core refuses until the user turns on **Allow
   port forwarding over remote access** for it; the rejection is passed on. Proxies close
   with the plugin (since 0.1.12)
+- `ctx.ui.listPorts({ connection? })` — the TCP ports listening on the core's machine
+  (`proxy.listeners`, [02](02-protocol.md#additions-in-024)): `{ port, address, pid?,
+  process? }`, one per port, lowest first. Same grant and the same remote-core rule as
+  `openPort`; without the grant it rejects (since 0.1.15)
+- Page automation on a `WebviewHandle` ([ADR 0051](../decisions/0051-client-tools-and-webview-automation.md)),
+  only for plugins whose manifest has `[ui] automate = true` (which needs `webview = true`,
+  inline plugins only; shown at install as "can read and control the pages it shows", and
+  asked again when an update adds it); for others the methods reject:
+  `inspect()` → `PageInfo { url, title, text, elements }` (visible text at most 32 KiB, at
+  most 200 interactive elements, each `{ selector, role, name, tag }` with a selector that
+  matches only it); `click(selector)` and `type(selector, text)` (sets the value with the
+  native setter, fires `input` and `change`, never submits), both rejecting with
+  `not_found` when nothing matches; `pick()` → the `PickedElement` the user clicks
+  (`{ url, title, selector, tag, text, markup, bounds }`), or `undefined` on Escape, a new
+  page or a newer pick; `snapshot()` → `PageSnapshot { data, mimeType: "image/png", width,
+  height }`, scaled down by the UI kernel to at most 2048 px on its long edge and 5 MiB.
+  What these return comes from the page: show it as data, never as markup or
+  instructions ([11](11-security.md)). The shell runs them ([06](06-client.md#shell-rust-kumikit-shell))
+  (since 0.1.15)
+- `ctx.tools.handle(name, handler)` — serves one of the plugin's [client tools](#client-tools)
+  and returns a function that stops serving it (since 0.1.15)
 - `sidebar.section` mounts get `WorkspaceProps` (`connection`, and `workspace` when the
   active tab has one, with or without an open thread); `inspector.tab` mounts get
   `InspectorProps`, the same plus `address` when a thread is open. They are mounted again
@@ -367,3 +390,40 @@ export default {
   ([06](06-client.md#view-tabs); since 0.1.9). Sandboxed panels may also call `pty.list`,
   `pty.write`, `pty.resize`, `pty.close` and subscribe to `pty:<id>` strictly for sessions
   owned by plugins in their `requires.core` within the tab's workspace.
+
+## Client tools
+
+Decided in [ADR 0051](../decisions/0051-client-tools-and-webview-automation.md). An inline
+UI plugin can offer agents tools that run in the client, for example to read the page it
+shows in a native webview. The agent of a thread sees them only while a window shows
+that thread ([03](03-kernel.md#client-tools)).
+
+```toml
+[[contributes.tools]]
+name = "read_page"            # [a-z0-9_]{1,32}; the agent sees acme_browser__read_page
+title = "Read the page"       # optional
+description = "Returns the text and the interactive elements of the page in the Browser view."
+input = "tools/read_page.json" # a JSON Schema object in the package
+effect = "read"               # read, or write (the default): write calls need approval
+```
+
+```js
+ctx.tools.handle('read_page', async (input, { thread, signal }) => {
+  const page = await handle.inspect();
+  return JSON.stringify(page);   // a string is one text item
+});
+```
+
+- The UI kernel registers the declared tools of its enabled inline plugins on every
+  connection (`tool.client.register`), and reports the thread the active tab shows
+  (`client.focus`) ([02](02-protocol.md#additions-in-024)). A tool without a handler fails
+  with "not available in this window". Iframe plugins cannot declare tools.
+- The core has checked the input against the schema, and the user has approved a `write`
+  call, before the handler runs. The handler gets the input and `{ thread, workspace,
+  signal }`; `signal` aborts when the turn ends or after 60 s.
+- It resolves with a string or a list of MCP content: `{ type: "text", text }` or `{ type:
+  "image", data, mimeType }` (base64 PNG, JPEG, GIF or WebP, at most 5 MiB). A thrown
+  error fails the call with its message.
+- The tools are listed at install ("agents can use: …"). An update that adds tools does
+  not ask again: a tool runs only code the user already trusted, and each `write` call
+  needs approval.

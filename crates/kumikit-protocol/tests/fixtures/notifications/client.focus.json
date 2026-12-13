@@ -1,0 +1,14 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "method": "client.focus",
+    "params": {
+      "thread": "01JCTH00000000000000000001"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "client.focus",
+    "params": {}
+  }
+]

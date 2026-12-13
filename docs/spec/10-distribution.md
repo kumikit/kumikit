@@ -147,7 +147,8 @@ yanked = false
 ```
 
 - UI plugins and themes copy `[ui] network`, `isolation` and `requires.core` instead of
-  `permissions`.
+  `permissions`, and `webview`, `ports` and `automate` when true, and the names of their
+  `[[contributes.tools]]` as `tools` (sorted), so a client can show them before download.
 - **Index.** On its default branch the registry's CI builds `index.json` (`format`, `name`,
   `generated`, `starter`, `publishers` with their keys, `plugins` with their versions) and
   publishes it. Clients read only the index; they never clone the repository.
@@ -377,8 +378,10 @@ All take `--socket` (and `devices` and `bridge` take `--data-dir`).
   on the old version. An update fails while one of the plugin's turns is running.
 - `--yes` applies updates that do not widen permissions; widening needs an interactive yes
   or `--allow-wider`.
-- For UI plugins, wider means new network hosts or a change from a sandboxed panel to an
-  inline module (which needs trust again).
+- For UI plugins, wider means new network hosts, a new `webview`, `ports` or `automate`
+  grant, or a change from a sandboxed panel to an inline module (which needs trust
+  again). New client tools are not wider: they run code the user already trusted, and
+  each `write` call needs approval ([ADR 0051](../decisions/0051-client-tools-and-webview-automation.md)).
 
 ## Lockfiles
 

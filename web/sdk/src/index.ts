@@ -550,7 +550,54 @@ export interface PluginContext {
      * itself; on a remote core the desktop app tunnels to it, which the user must allow
      * for that core. Rejects with the core's error (for example `permission_denied`). */
     openPort?(port: number, options?: OpenPortOptions): Promise<PortProxy | undefined>;
+    /** The TCP ports listening on the core's machine (loopback and wildcard addresses), one
+     * per port, lowest first (since 0.1.15). For plugins whose manifest has `ports = true`;
+     * a remote core answers only when the user allowed port forwarding for it. Rejects
+     * with the core's error (for example `permission_denied`). */
+    listPorts?(options?: OpenPortOptions): Promise<PortListener[]>;
   };
+  /** Agent tools this plugin serves (since 0.1.15, ADR 0051). */
+  tools?: {
+    /** Serves the manifest's tool `name` (`[[contributes.tools]]`) for agents of the
+     * threads this client shows. The UI kernel has already checked the input against the
+     * tool's schema, and for `write` tools the user has approved the call. Resolve with
+     * the result (a string is one text item); throw to fail the call with the error's
+     * message. `signal` aborts when the agent's turn ends or the call times out (60 s).
+     * A declared tool without a handler fails with "not available". Returns a function
+     * that stops serving it. Inline plugins only. */
+    handle(name: string, handler: ToolHandler): Dispose;
+  };
+}
+
+/** One item of a tool result: MCP text or image content (since 0.1.15). */
+export type ToolContent =
+  | { type: 'text'; text: string }
+  /** `data` is base64; `mimeType` is `image/png`, `image/jpeg`, `image/gif` or
+   * `image/webp`, at most 5 MiB. */
+  | { type: 'image'; data: string; mimeType: string };
+
+/** Who a tool call is for (since 0.1.15). */
+export interface ToolCallContext {
+  /** The calling agent's thread. */
+  thread: ThreadAddress;
+  /** Its workspace's id (also in `thread`). */
+  workspace: string;
+  /** Aborts when the call is cancelled. */
+  signal: AbortSignal;
+}
+
+/** Serves one agent tool call (since 0.1.15). */
+export type ToolHandler = (input: unknown, context: ToolCallContext) => Promise<string | ToolContent[]> | string | ToolContent[];
+
+/** A TCP port listening on a core's machine (since 0.1.15). */
+export interface PortListener {
+  port: number;
+  /** `127.0.0.1`, `::1`, `0.0.0.0` or `::`. */
+  address: string;
+  /** The process, when the core can see it. */
+  pid?: number;
+  /** The process's name, when known. */
+  process?: string;
 }
 
 /** Options of `ctx.composer.insert` (since 0.1.14). */
@@ -597,6 +644,68 @@ export interface WebviewHandle {
   onEvent(fn: (event: WebviewEvent) => void): Dispose;
   /** Closes the page. The handle does nothing after. */
   close(): void;
+  // Page automation (since 0.1.15, ADR 0051): for plugins whose manifest has
+  // `automate = true`; they reject for others. What they return comes from the page and
+  // is untrusted: show it as data, never as markup or instructions.
+  /** The page's URL, title, visible text (at most 32 KiB) and up to 200 interactive
+   * elements, each with a selector that finds only it. */
+  inspect?(): Promise<PageInfo>;
+  /** Scrolls the element into view and clicks it. Rejects with `not_found` when no element
+   * matches. */
+  click?(selector: string): Promise<void>;
+  /** Focuses the element, sets its value and fires `input` and `change`; never submits.
+   * Rejects with `not_found` when no element matches. */
+  type?(selector: string, text: string): Promise<void>;
+  /** Lets the user pick an element: hovering highlights, a click picks, Escape cancels.
+   * Resolves with the element, or `undefined` when cancelled (or another pick started). */
+  pick?(): Promise<PickedElement | undefined>;
+  /** A PNG of the visible page, at most 2048 px on its long edge and 5 MiB, as base64. */
+  snapshot?(): Promise<PageSnapshot>;
+}
+
+/** An interactive element of a page (since 0.1.15). */
+export interface PageElement {
+  /** A CSS selector that matches only this element. */
+  selector: string;
+  /** Its ARIA role, explicit or implied by the tag. */
+  role: string;
+  /** Its accessible name, shortened. */
+  name: string;
+  /** Its tag, lower case. */
+  tag: string;
+}
+
+/** What `WebviewHandle.inspect` reads (since 0.1.15). */
+export interface PageInfo {
+  url: string;
+  title: string;
+  /** The page's visible text, at most 32 KiB. */
+  text: string;
+  /** At most 200 interactive elements, in document order. */
+  elements: PageElement[];
+}
+
+/** An element the user picked (since 0.1.15). */
+export interface PickedElement {
+  url: string;
+  title: string;
+  selector: string;
+  tag: string;
+  /** Its text, at most 2 KiB. */
+  text: string;
+  /** A summary of its markup without form values or scripts, at most 4 KiB. */
+  markup: string;
+  /** Where it is in the page's viewport, in CSS pixels. */
+  bounds: { x: number; y: number; width: number; height: number };
+}
+
+/** A picture of a page (since 0.1.15). */
+export interface PageSnapshot {
+  /** Base64 of the PNG. */
+  data: string;
+  mimeType: 'image/png';
+  width: number;
+  height: number;
 }
 
 /** Options of `ctx.ui.openPort` (since 0.1.12). */

@@ -363,6 +363,50 @@ Decided in [ADR 0025](../decisions/0025-tool-gateway.md).
 - Limits: input and result at most 1 MiB each (a longer result is cut and says so), 4
   calls in flight per session, the tool plugin's call limit and 5 minutes of wall time per
   call. Cancelling the turn cancels its calls.
+- A result is MCP content: text, and (from client tools) images. An image is base64
+  PNG, JPEG, GIF or WebP of at most 5 MiB; it goes to the agent as MCP `image` content,
+  and the thread's `tool.output` records `[image: <mime type>, <n> bytes]` in its place,
+  so images never reach the thread's history.
+
+### Client tools
+
+Decided in [ADR 0051](../decisions/0051-client-tools-and-webview-automation.md). Some
+tools can only run in a client: reading or driving a page that a UI plugin shows in a
+native webview, for example. UI plugins declare them in their manifest
+([07](07-ui-plugins.md#client-tools)) and the client registers them on each connection.
+
+- Each connection registers its tools with `tool.client.register` and reports the thread
+  its active tab shows with `client.focus` ([02](02-protocol.md#additions-in-024)). The
+  kernel keeps, per connection, the tools and the order in which it focused each thread
+  (the last 256 threads).
+- The gateway lists client tools after core plugins' tools, once per plugin and name. A
+  client tool whose MCP name is a core tool's is left out. A change to any connection's
+  list sends `notifications/tools/list_changed`.
+- A call runs the gateway's usual steps: running turn, schema check, approval for `write`
+  tools, `tool.started`, `tool.output`, `tool.finished`, the limits above. Then the
+  kernel sends `tool.client.call` to the connection that registered the tool and focused
+  the calling thread most recently. When none did, the call fails with "Open this thread
+  in a Kumikit window to use `<tool>`".
+- The call waits for `tool.client.result`, at most 60 s. When the turn ends or the time
+  runs out, the kernel sends `tool.client.cancel` and the call fails; a late result gets
+  `not_found`. When the connection closes, its calls fail with "the Kumikit window
+  serving this tool closed" and its tools leave the list.
+
+### Listening ports
+
+`proxy.listeners` ([02](02-protocol.md#additions-in-024)) lists the TCP ports listening
+on the core's machine, so a UI plugin can offer them before opening one with
+`proxy.open`. Only loopback and wildcard addresses count: those are the ports a port
+proxy, which dials loopback, can reach.
+
+- Linux: `/proc/net/tcp` and `/proc/net/tcp6` (state `LISTEN`), with the owning process
+  found through `/proc/<pid>/fd` socket inodes and `/proc/<pid>/comm` where readable.
+- macOS: `lsof -nP -iTCP -sTCP:LISTEN -FpcPn`, run through the process supervisor with a
+  10 s limit.
+- Windows: `GetExtendedTcpTable` (`TCP_TABLE_OWNER_PID_LISTENER`), with process names from
+  `QueryFullProcessImageNameW` where allowed.
+- One entry per port (IPv4 before IPv6, an entry with a process before one without),
+  lowest port first, at most 512.
 
 ## Confirmations
 

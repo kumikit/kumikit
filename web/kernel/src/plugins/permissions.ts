@@ -47,7 +47,7 @@ export const startsPrograms = (p: Permissions): boolean => p.spawn.length > 0 ||
 /** What a UI plugin needs, in plain words (07-ui-plugins). */
 export function describeUiNeeds(
   _kind: string[],
-  ui: { isolation?: string; network?: string[]; requiresCore?: string[]; webview?: boolean; ports?: boolean },
+  ui: { isolation?: string; network?: string[]; requiresCore?: string[]; webview?: boolean; ports?: boolean; automate?: boolean; tools?: string[] },
 ): string[] {
   const lines: string[] = [];
   if (ui.isolation === 'iframe') lines.push('runs in a sandboxed panel: it sees only its own tab’s core, read-only');
@@ -55,8 +55,27 @@ export function describeUiNeeds(
   for (const h of ui.network ?? []) lines.push(`can connect to ${h}`);
   if (ui.webview === true) lines.push('can show web pages');
   if (ui.ports === true) lines.push('can open web servers running on a core’s machine');
+  if (ui.automate === true) lines.push('can read and control the pages it shows');
+  if (ui.tools?.length) lines.push(`agents can use: ${ui.tools.join(', ')}`);
   for (const r of ui.requiresCore ?? []) lines.push(`shows only on cores with ${r}`);
   return lines;
+}
+
+/** What a UI plugin's manifest asks for, as {@link describeUiNeeds} takes it. */
+export function uiNeedsOf(manifest: {
+  ui?: { isolation?: string; network?: string[]; webview?: boolean; ports?: boolean; automate?: boolean };
+  contributes?: { tools?: { name?: unknown }[] };
+}): Parameters<typeof describeUiNeeds>[1] {
+  const ui = manifest.ui;
+  const tools = (manifest.contributes?.tools ?? []).map((t) => t.name).filter((n): n is string => typeof n === 'string');
+  return {
+    isolation: ui?.isolation ?? 'inline',
+    network: Array.isArray(ui?.network) ? ui.network : [],
+    webview: ui?.webview === true,
+    ports: ui?.ports === true,
+    automate: ui?.automate === true,
+    tools,
+  };
 }
 
 /** A key id shortened for a list; the full id goes in a title. */

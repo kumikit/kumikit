@@ -5,6 +5,7 @@
 
 /// Serving UI files; shared with the core (`kumikit-assets`).
 pub use kumikit_assets as assets;
+pub mod automate;
 pub mod bridge;
 pub mod chrome;
 pub mod client_registry;

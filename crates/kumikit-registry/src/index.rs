@@ -119,6 +119,12 @@ pub struct UiNeeds {
     /// It opens ports on a core's machine (`[ui] ports`, ADR 0042).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ports: bool,
+    /// It reads and controls the pages it shows (`[ui] automate`, ADR 0051).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automate: bool,
+    /// The agent tools it serves (`[[contributes.tools]]` names, ADR 0051), sorted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
 }
 
 /// `publishers/<publisher>.toml`.
@@ -194,6 +200,12 @@ pub struct VersionFile {
     /// Copied from the manifest's `[ui] ports` (UI plugins).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ports: bool,
+    /// Copied from the manifest's `[ui] automate` (UI plugins).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automate: bool,
+    /// The names of the manifest's `[[contributes.tools]]` (UI plugins).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
     /// Withdrawn.
     #[serde(default)]
     pub yanked: bool,
@@ -307,6 +319,8 @@ impl VersionFile {
             requires_core: sorted(self.requires_core.clone()),
             webview: self.webview,
             ports: self.ports,
+            automate: self.automate,
+            tools: sorted(self.tools.clone()),
         });
         Ok(Version {
             version: self.version.clone(),

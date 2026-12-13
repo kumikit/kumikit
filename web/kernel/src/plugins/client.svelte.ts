@@ -10,6 +10,7 @@ import type { Kernel } from '../app.svelte';
 import Form from '../declarative/Form.svelte';
 import type { ClientPluginEntry, ClientRef } from '../platform/index';
 import { createContext } from './context';
+import { declaredTools, type DeclaredTool } from './tools';
 import { closeOverlaysOf } from '../ui/overlay';
 import { PANEL_BUTTON_SLOTS, PANEL_SLOTS, mountPanel, type PanelPlugin } from './panel';
 
@@ -44,7 +45,7 @@ export function iconPath(v: unknown): string | undefined {
 }
 
 /** Whether `next` needs more than `prev` (10-distribution, Updates): a new network host,
- * web pages or core ports where there were none, or inline code where there was a
+ * web pages, core ports or page automation where there were none, or inline code where there was a
  * sandboxed panel. The shell's store decides the same for registry updates. */
 export function uiWidens(prev: ClientManifest, next: ClientManifest): boolean {
   const hosts = (m: ClientManifest) => (Array.isArray(m.ui?.network) ? m.ui.network : []);
@@ -54,6 +55,7 @@ export function uiWidens(prev: ClientManifest, next: ClientManifest): boolean {
     hosts(next).some((h) => !old.includes(h)) ||
     (next.ui?.webview === true && prev.ui?.webview !== true) ||
     (next.ui?.ports === true && prev.ui?.ports !== true) ||
+    (next.ui?.automate === true && prev.ui?.automate !== true) ||
     (inline(next) && !inline(prev))
   );
 }
@@ -66,10 +68,13 @@ export interface ClientManifest {
   description?: string;
   repository?: string;
   kind: ['ui'];
-  /** `webview` and `ports` are grants for `ctx.ui.webview` and `ctx.ui.openPort` (ADR 0042). */
-  ui?: { entry: string; isolation?: string; network?: string[]; webview?: boolean; ports?: boolean };
+  /** `webview` and `ports` are grants for `ctx.ui.webview` and `ctx.ui.openPort` (ADR 0042);
+   * `automate` for reading and controlling those pages (ADR 0051). */
+  ui?: { entry: string; isolation?: string; network?: string[]; webview?: boolean; ports?: boolean; automate?: boolean };
   contributes?: {
     settings?: string;
+    /** Agent tools the plugin serves with `ctx.tools.handle` (ADR 0051). */
+    tools?: DeclaredTool[];
     slots?: {
       slot?: unknown;
       id?: unknown;
@@ -195,6 +200,7 @@ export class ClientPlugins {
       const schema = p.manifest.contributes?.settings;
       if (schema) dispose.push(await this.#settingsPage(p, schema));
       this.#update(id, { error: undefined });
+      if (p.manifest.contributes?.tools?.length) this.#toolsChanged();
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       this.#update(id, { error: message });
@@ -295,6 +301,34 @@ export class ClientPlugins {
     closeOverlaysOf(id);
     this.kernel.slots.removePlugin(id);
     this.kernel.commands.removeSource(id);
+    if (a) this.#toolsChanged();
+  }
+
+  #toolsGeneration = 0;
+  #schemas = new Map<string, Promise<unknown>>();
+
+  /** Recomputes the agent tools of the active inline plugins and registers them on every
+   * connection (ADR 0051). Only the latest of overlapping runs applies. */
+  #toolsChanged(): void {
+    const k = this.kernel;
+    const generation = ++this.#toolsGeneration;
+    const active = this.plugins.filter((p) => this.#active.has(p.entry.id) && (p.manifest.ui?.isolation ?? 'inline') === 'inline');
+    void Promise.all(
+      active.map((p) =>
+        declaredTools(p.entry.id, p.manifest.contributes?.tools, (path) => {
+          const key = `${p.entry.id}@${p.entry.version}/${p.entry.sha256 ?? ''}/${path}`;
+          let schema = this.#schemas.get(key);
+          if (!schema) {
+            schema = fetch(k.platform.pluginUrl(p.entry.id, path, p.entry.sha256)).then((r) => r.json() as Promise<unknown>);
+            schema.catch(() => this.#schemas.delete(key));
+            this.#schemas.set(key, schema);
+          }
+          return schema;
+        }),
+      ),
+    ).then((lists) => {
+      if (generation === this.#toolsGeneration) k.clientTools.setDeclared(lists.flat(), k.connections);
+    });
   }
 
   async setEnabled(id: string, enabled: boolean): Promise<void> {

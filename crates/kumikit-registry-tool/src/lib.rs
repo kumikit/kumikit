@@ -50,6 +50,19 @@ struct ClientManifest {
     ui: Option<ClientUi>,
     #[serde(default)]
     requires: Option<ClientRequires>,
+    #[serde(default)]
+    contributes: Option<ClientContributes>,
+}
+
+#[derive(Deserialize)]
+struct ClientContributes {
+    #[serde(default)]
+    tools: Vec<ClientToolName>,
+}
+
+#[derive(Deserialize)]
+struct ClientToolName {
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -62,6 +75,8 @@ struct ClientUi {
     webview: bool,
     #[serde(default)]
     ports: bool,
+    #[serde(default)]
+    automate: bool,
 }
 
 #[derive(Deserialize)]
@@ -93,6 +108,11 @@ pub fn facts(dir: &Path) -> Result<Facts, String> {
         let mut network = m.ui.as_ref().map(|u| u.network.clone()).unwrap_or_default();
         network.sort();
         let mut requires_core = m.requires.map(|r| r.core).unwrap_or_default();
+        let mut tools: Vec<String> = m
+            .contributes
+            .map(|c| c.tools.into_iter().map(|t| t.name).collect())
+            .unwrap_or_default();
+        tools.sort();
         requires_core.sort();
         Ok(Facts {
             id: m.id,
@@ -103,6 +123,8 @@ pub fn facts(dir: &Path) -> Result<Facts, String> {
             ui: Some(UiNeeds {
                 webview: m.ui.as_ref().is_some_and(|u| u.webview),
                 ports: m.ui.as_ref().is_some_and(|u| u.ports),
+                automate: m.ui.as_ref().is_some_and(|u| u.automate),
+                tools,
                 isolation: m.ui.and_then(|u| u.isolation.or(Some("inline".into()))),
                 network,
                 requires_core,
@@ -177,6 +199,8 @@ pub fn version_entry(facts: &Facts, url: &str, sha256: &str) -> VersionFile {
         requires_core: ui.requires_core,
         webview: ui.webview,
         ports: ui.ports,
+        automate: ui.automate,
+        tools: ui.tools,
         yanked: false,
     }
 }

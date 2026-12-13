@@ -2,6 +2,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open } from '@tauri-apps/plugin-dialog';
+import type { PageInfo } from '@kumikit/ui-sdk';
 
 import type {
   AppUpdateApplyResult,
@@ -19,6 +20,7 @@ import type {
   SshProbeResult,
   SshSyncResult,
   WebviewPageEvent,
+  WebviewSnapshot,
   WindowChrome,
 } from './index';
 import { asConnectError, hashQuery, pickWithInput, safeModeFromUrl } from './index';
@@ -78,6 +80,13 @@ export function tauriPlatform(): Platform {
       setBounds: (label, bounds) => call<void>('webview_set_bounds', { label, bounds }),
       navigate: (label, url) => call<void>('webview_navigate', { label, url }),
       action: (label, action) => call<void>('webview_action', { label, action }),
+      // Page automation (ADR 0051): the scripts are the shell's; only arguments go over.
+      inspect: (label) => call<PageInfo>('webview_inspect', { label }),
+      click: (label, selector) => call<void>('webview_click', { label, selector }),
+      type: (label, selector, text) => call<void>('webview_type', { label, selector, text }),
+      pick: (label) => call<void>('webview_pick', { label }),
+      pickCancel: (label) => call<void>('webview_pick_cancel', { label }),
+      snapshot: (label) => call<WebviewSnapshot>('webview_snapshot', { label }),
     },
     async pickFile(title, extensions) {
       const path = await open({ title, multiple: false, directory: false, filters: [{ name: title, extensions }] });

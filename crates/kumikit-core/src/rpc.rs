@@ -185,7 +185,12 @@ pub async fn serve_messages<R, W>(
     tokio::pin!(stop);
     let mut close_tx = Some(close_tx);
     let confirmer = Arc::new(ConnConfirmer::new(tx.clone()));
+    // Client tool calls routed to this connection (ADR 0051) become notifications.
+    let (client_tx, client_rx) = mpsc::unbounded_channel();
+    let client = host.manager().kernel().client_connect(client_tx);
+    let client_pump = tokio::spawn(pump_client_tools(client_rx, tx.clone()));
     let mut conn = Conn {
+        client,
         kernel: host.manager().kernel().clone(),
         host,
         info,
@@ -291,6 +296,7 @@ pub async fn serve_messages<R, W>(
         }
     }
     conn.confirmer.cancel_all();
+    client_pump.abort();
     for task in conn.in_flight.drain(..) {
         task.abort();
     }
@@ -418,6 +424,8 @@ impl Confirmer for ConnConfirmer {
 }
 
 struct Conn {
+    /// This connection's client tools and focus (ADR 0051); dropped with it.
+    client: kumikit_kernel::client_tools::ClientConnection,
     kernel: Kernel,
     host: PluginHost,
     info: Arc<ServerInfo>,
@@ -440,6 +448,78 @@ struct Conn {
     in_flight: Vec<JoinHandle<()>>,
     /// Port proxies this connection opened; closed with it.
     proxies: Vec<String>,
+}
+
+/// Sends `tool.client.call` and `tool.client.cancel` for the calls the kernel routes to
+/// this connection.
+async fn pump_client_tools(
+    mut rx: mpsc::UnboundedReceiver<kumikit_kernel::client_tools::ClientMessage>,
+    tx: mpsc::Sender<String>,
+) {
+    use kumikit_kernel::client_tools::ClientMessage;
+    while let Some(message) = rx.recv().await {
+        let note = match message {
+            ClientMessage::Call(p) => {
+                serde_json::to_value(p).map(|v| Notification::new(m::ToolClientCall::NAME, v))
+            }
+            ClientMessage::Cancel(p) => {
+                serde_json::to_value(p).map(|v| Notification::new(m::ToolClientCancel::NAME, v))
+            }
+        };
+        let Ok(note) = note else { continue };
+        if tx.send(encode(&note)).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Checks a `tool.client.register` list: names, MCP name length, schemas, sizes.
+fn check_client_tools(tools: &[m::ClientTool]) -> Result<(), RpcError> {
+    const MAX_TOOLS: usize = 256;
+    const MAX_SCHEMA: usize = 64 * 1024;
+    let mut problems = Vec::new();
+    if tools.len() > MAX_TOOLS {
+        problems.push(format!("at most {MAX_TOOLS} tools"));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for t in tools {
+        let mcp = kumikit_plugin_host::manifest::mcp_tool_name(&t.plugin, &t.name);
+        if !kumikit_plugin_host::manifest::is_plugin_id(&t.plugin) {
+            problems.push(format!("`{}` is not a plugin id", t.plugin));
+        }
+        if !kumikit_plugin_host::manifest::is_tool_name(&t.name) {
+            problems.push(format!(
+                "tool name `{}` is not valid ([a-z0-9_], at most 32)",
+                t.name
+            ));
+        }
+        if mcp.len() > 64 {
+            problems.push(format!(
+                "tool `{mcp}`: its MCP name is longer than 64 characters"
+            ));
+        }
+        if !seen.insert(mcp.clone()) {
+            problems.push(format!("tool `{mcp}` appears twice"));
+        }
+        if t.description.trim().is_empty() || t.description.len() > 4096 {
+            problems.push(format!("tool `{mcp}` needs a description of at most 4 KiB"));
+        }
+        if t.input_schema.to_string().len() > MAX_SCHEMA {
+            problems.push(format!(
+                "tool `{mcp}`: its input schema is larger than 64 KiB"
+            ));
+        } else if !t.input_schema.is_object() || jsonschema::validator_for(&t.input_schema).is_err()
+        {
+            problems.push(format!(
+                "tool `{mcp}`: its input schema is not a valid JSON Schema"
+            ));
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(RpcError::new(ErrorCode::InvalidParams, problems.join("; ")))
+    }
 }
 
 /// Sends `core.pluginsChanged` whenever the enabled plugins change, until the
@@ -561,8 +641,20 @@ impl Conn {
                 return Some(encode(&Response::error(id, err)));
             }
         };
-        // Client notifications have no id and get no response; none are defined yet.
-        let id = request.id?;
+        // Client notifications have no id and get no response.
+        let Some(id) = request.id else {
+            if self.hello && request.method == m::ClientFocus::NAME {
+                match request
+                    .params
+                    .map(serde_json::from_value::<m::ClientFocusParams>)
+                {
+                    Some(Ok(p)) => self.client.focus(p.thread),
+                    None => self.client.focus(None),
+                    Some(Err(e)) => tracing::debug!(error = %e, "a client.focus with bad params"),
+                }
+            }
+            return None;
+        };
         // Method names and timing only: params and results are never logged here.
         let started = std::time::Instant::now();
         tracing::debug!(device = ?self.device, method = %request.method, "request");
@@ -1605,6 +1697,33 @@ impl Conn {
                 self.proxies.swap_remove(at);
                 self.info.proxies.close(&p.id);
                 reply::<m::ProxyClose>(Empty {})
+            }
+            m::ProxyListeners::NAME => {
+                parse::<m::ProxyListeners>(params)?;
+                self.require_ports_access().await?;
+                let listeners = k.listening_ports().await.map_err(kernel_err)?;
+                reply::<m::ProxyListeners>(m::ProxyListenersResult { listeners })
+            }
+            m::ToolClientRegister::NAME => {
+                let p = parse::<m::ToolClientRegister>(params)?;
+                check_client_tools(&p.tools)?;
+                self.client.register(p.tools);
+                reply::<m::ToolClientRegister>(Empty {})
+            }
+            m::ToolClientResult::NAME => {
+                let p = parse::<m::ToolClientResult>(params)?;
+                let answer = match (p.content, p.error) {
+                    (_, Some(error)) => Err(error),
+                    (Some(content), None) => Ok(content),
+                    (None, None) => Ok(Vec::new()),
+                };
+                if !self.client.result(&p.id, answer) {
+                    return Err(RpcError::new(
+                        ErrorCode::NotFound,
+                        format!("no pending client tool call {}", p.id),
+                    ));
+                }
+                reply::<m::ToolClientResult>(Empty {})
             }
             m::ProxyAttach::NAME => Err(RpcError::new(
                 ErrorCode::InvalidRequest,

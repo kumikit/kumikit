@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 /// The UI SDK version this Kumikit provides; manifests' `api` ranges must accept it.
-pub const UI_SDK_VERSION: &str = "0.1.14";
+pub const UI_SDK_VERSION: &str = "0.1.15";
 
 /// Slots a sandboxed panel may contribute to (07-ui-plugins, Level 2), including the
 /// declarative buttons that open a frame of it (UI SDK 0.1.9).
@@ -65,6 +65,10 @@ struct UiSection {
     /// Opens ports on a core's machine (`ctx.ui.openPort`, ADR 0042).
     #[serde(default)]
     ports: bool,
+    /// Reads and controls the pages in its webviews (`WebviewHandle.inspect` and the
+    /// rest, ADR 0051); needs `webview`.
+    #[serde(default)]
+    automate: bool,
 }
 
 fn inline() -> String {
@@ -82,6 +86,32 @@ struct Contributes {
     commands: Vec<toml::Value>,
     #[serde(default)]
     settings: Option<String>,
+    /// Agent tools the plugin serves with `ctx.tools.handle` (ADR 0051).
+    #[serde(default)]
+    tools: Vec<Tool>,
+}
+
+/// An agent tool of a UI plugin: the same fields as a core plugin's.
+#[allow(dead_code)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Tool {
+    name: String,
+    #[serde(default)]
+    title: Option<String>,
+    description: String,
+    input: String,
+    #[serde(default)]
+    effect: Option<String>,
+}
+
+/// A tool name: `[a-z0-9_]`, 1 to 32 characters (as for core plugins).
+fn valid_tool_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
 pub fn valid_id(id: &str) -> bool {
@@ -228,6 +258,61 @@ pub fn check(dir: &Path) -> Result<(String, String, serde_json::Value), String> 
     {
         inside(dir, s, "the settings schema", &mut problems);
     }
+    if let Some(ui) = &m.ui {
+        if ui.automate && !ui.webview {
+            problems.push("[ui] automate needs webview = true".into());
+        }
+        if iframe && ui.automate {
+            problems.push("[ui] automate is only for inline plugins".into());
+        }
+    }
+    if let Some(c) = &m.contributes {
+        if iframe && !c.tools.is_empty() {
+            problems.push("agent tools are only for inline plugins (ctx.tools.handle)".into());
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for t in &c.tools {
+            if !valid_tool_name(&t.name) {
+                problems.push(format!(
+                    "tool name `{}` is not valid ([a-z0-9_], at most 32)",
+                    t.name
+                ));
+            }
+            // The MCP name: the plugin id with `.` and `-` as `_`, `__`, the tool's name.
+            if m.id.len() + 2 + t.name.len() > 64 {
+                problems.push(format!(
+                    "tool `{}`: its MCP name is longer than 64 characters",
+                    t.name
+                ));
+            }
+            if !seen.insert(t.name.as_str()) {
+                problems.push(format!("tool `{}` appears twice", t.name));
+            }
+            if t.description.trim().is_empty() {
+                problems.push(format!("tool `{}` needs a description", t.name));
+            }
+            if let Some(e) = &t.effect
+                && e != "read"
+                && e != "write"
+            {
+                problems.push(format!(
+                    "tool `{}`: effect must be \"read\" or \"write\"",
+                    t.name
+                ));
+            }
+            if let Some(path) = inside(dir, &t.input, "the tool input schema", &mut problems) {
+                let schema = std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+                if !schema.is_some_and(|s| s.is_object()) {
+                    problems.push(format!(
+                        "tool `{}`: the input schema `{}` is not a JSON object",
+                        t.name, t.input
+                    ));
+                }
+            }
+        }
+    }
     if !problems.is_empty() {
         return Err(problems.join("; "));
     }
@@ -260,6 +345,61 @@ mod tests {
             package["version"].as_str(),
             Some(UI_SDK_VERSION),
             "bump UI_SDK_VERSION together with web/sdk/package.json"
+        );
+    }
+
+    fn package(manifest: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(MANIFEST), manifest).unwrap();
+        std::fs::write(dir.path().join("index.js"), "export default {}").unwrap();
+        for (name, text) in files {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        dir
+    }
+
+    const HEAD: &str = "id = \"acme.browser\"\nname = \"Browser\"\nversion = \"0.1.0\"\nkind = [\"ui\"]\napi = \"^0.1.15\"\n";
+
+    #[test]
+    fn automate_needs_webview_and_tools_need_a_schema() {
+        let ok = format!(
+            "{HEAD}[ui]\nentry = \"index.js\"\nwebview = true\nautomate = true\n\n[[contributes.tools]]\nname = \"read\"\ndescription = \"Reads the page\"\ninput = \"tools/read.json\"\neffect = \"read\"\n"
+        );
+        let dir = package(&ok, &[("tools/read.json", "{\"type\":\"object\"}")]);
+        check(dir.path()).unwrap();
+
+        let no_webview = format!("{HEAD}[ui]\nentry = \"index.js\"\nautomate = true\n");
+        let dir = package(&no_webview, &[]);
+        assert!(
+            check(dir.path())
+                .unwrap_err()
+                .contains("automate needs webview")
+        );
+
+        let bad = format!(
+            "{HEAD}[ui]\nentry = \"index.js\"\n\n[[contributes.tools]]\nname = \"Read\"\ndescription = \"\"\ninput = \"tools/read.json\"\neffect = \"maybe\"\n"
+        );
+        let dir = package(&bad, &[("tools/read.json", "[]")]);
+        let err = check(dir.path()).unwrap_err();
+        for want in [
+            "tool name `Read` is not valid",
+            "needs a description",
+            "effect must be",
+            "is not a JSON object",
+        ] {
+            assert!(err.contains(want), "{want}: {err}");
+        }
+
+        let panel = format!(
+            "{HEAD}[ui]\nentry = \"index.html\"\nisolation = \"iframe\"\n\n[[contributes.tools]]\nname = \"read\"\ndescription = \"Reads\"\ninput = \"tools/read.json\"\n"
+        );
+        let dir = package(&panel, &[("index.html", "<p>"), ("tools/read.json", "{}")]);
+        assert!(
+            check(dir.path())
+                .unwrap_err()
+                .contains("only for inline plugins")
         );
     }
 }

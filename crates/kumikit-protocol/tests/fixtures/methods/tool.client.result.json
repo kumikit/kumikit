@@ -1,0 +1,46 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 12,
+    "method": "tool.client.result",
+    "params": {
+      "id": "ct-1",
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"url\":\"http://localhost:5173/\",\"title\":\"App\"}"
+        },
+        {
+          "type": "image",
+          "data": "iVBORw0KGgo=",
+          "mimeType": "image/png"
+        }
+      ]
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 12,
+    "result": {}
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 13,
+    "method": "tool.client.result",
+    "params": {
+      "id": "ct-2",
+      "error": "no element matches `#missing`"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 13,
+    "error": {
+      "code": -32000,
+      "message": "no pending client tool call ct-2",
+      "data": {
+        "code": "not_found"
+      }
+    }
+  }
+]

@@ -1,15 +1,21 @@
 //! The tool gateway's MCP server (`docs/spec/03-kernel.md#tool-gateway`, ADR 0025). A
 //! local connection whose first message is a valid `gateway.attach` carries MCP from then
 //! on, for that token's provider session: `initialize`, `ping`, `tools/list`,
-//! `tools/call`, and `notifications/tools/list_changed` when plugins change.
+//! `tools/call`, and `notifications/tools/list_changed` when plugins or client tools
+//! change. Client tools (ADR 0051) are listed next to core plugins' tools and pass the
+//! same checks; a client serves them instead of a plugin.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use base64::Engine as _;
+use kumikit_kernel::client_tools::ClientCall;
 use kumikit_kernel::gateway::GatewaySession;
 use kumikit_plugin_host::lifecycle::{PluginHost, ToolInfo};
+use kumikit_plugin_host::manifest::mcp_tool_name;
 use kumikit_protocol::event::ToolSource;
+use kumikit_protocol::methods::{ToolContent, ToolEffect};
 use kumikit_protocol::model::{PermissionMode, Resolution};
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, mpsc};
@@ -24,6 +30,52 @@ pub const IN_FLIGHT: usize = 4;
 pub const MAX_SIZE: usize = 1 << 20;
 /// Wall time of one call.
 pub const CALL_TIME: Duration = Duration::from_secs(300);
+/// Largest image in a client tool's result, decoded.
+pub const MAX_IMAGE: usize = 5 << 20;
+/// Image types a client tool may return.
+const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/// A tool the gateway offers: a core plugin's, or one a client serves.
+#[derive(Debug, Clone)]
+pub struct Offered {
+    /// Its listing.
+    pub info: ToolInfo,
+    /// Served by a client (ADR 0051), not a core plugin.
+    pub client: bool,
+}
+
+/// Every tool the gateway offers: core plugins' tools, then client tools whose MCP name
+/// no core tool has (a clash is skipped).
+pub fn offered(host: &PluginHost) -> Vec<Offered> {
+    let mut out: Vec<Offered> = host
+        .tools()
+        .into_iter()
+        .map(|info| Offered {
+            info,
+            client: false,
+        })
+        .collect();
+    for t in host.manager().kernel().client_tools() {
+        let mcp_name = mcp_tool_name(&t.plugin, &t.name);
+        if out.iter().any(|o| o.info.mcp_name == mcp_name) {
+            tracing::debug!(tool = %mcp_name, "a client tool has a core tool's name; skipped");
+            continue;
+        }
+        out.push(Offered {
+            info: ToolInfo {
+                title: t.title.clone().unwrap_or_else(|| t.name.clone()),
+                plugin: t.plugin,
+                name: t.name,
+                mcp_name,
+                description: t.description,
+                input_schema: t.input_schema,
+                write: t.effect == ToolEffect::Write,
+            },
+            client: true,
+        });
+    }
+    out
+}
 
 static CALLS: AtomicU64 = AtomicU64::new(1);
 
@@ -40,9 +92,9 @@ fn tool_error(text: impl Into<String>) -> Value {
     json!({ "content": [{ "type": "text", "text": text.into() }], "isError": true })
 }
 
-fn listing(tools: &[ToolInfo]) -> Value {
+fn listing(tools: &[Offered]) -> Value {
     json!({
-        "tools": tools.iter().map(|t| json!({
+        "tools": tools.iter().map(|o| &o.info).map(|t| json!({
             "name": t.mcp_name,
             "title": t.title,
             "description": t.description,
@@ -62,10 +114,19 @@ pub async fn serve<R: MessageReader>(
     let limit = Arc::new(Semaphore::new(IN_FLIGHT));
     let mut changes = host.changes();
     changes.mark_unchanged();
+    let mut client_changes = host.manager().kernel().client_tool_changes();
+    client_changes.mark_unchanged();
     let announce = {
         let tx = tx.clone();
         tokio::spawn(async move {
-            while changes.changed().await.is_ok() {
+            loop {
+                let changed = tokio::select! {
+                    r = changes.changed() => r.is_ok(),
+                    r = client_changes.changed() => r.is_ok(),
+                };
+                if !changed {
+                    return;
+                }
                 let note =
                     json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" });
                 if tx.send(note.to_string()).await.is_err() {
@@ -113,7 +174,7 @@ pub async fn serve<R: MessageReader>(
                 let _ = tx.send(reply(&id, json!({}))).await;
             }
             "tools/list" => {
-                let _ = tx.send(reply(&id, listing(&host.tools()))).await;
+                let _ = tx.send(reply(&id, listing(&offered(&host)))).await;
             }
             "tools/call" => {
                 let (host, session, tx, limit) = (
@@ -141,6 +202,54 @@ pub async fn serve<R: MessageReader>(
     tracing::debug!(thread = %session.thread, "tool gateway detached");
 }
 
+/// A client tool's result as MCP content, and the text that goes into the thread's log
+/// (an image is logged by its type and size, not its data). Text over 1 MiB is cut; an
+/// image over 5 MiB, or not an image type agents read, fails the call.
+pub fn client_content(items: Vec<ToolContent>) -> Result<(Vec<Value>, String), String> {
+    let mut content = Vec::new();
+    let mut log: Vec<String> = Vec::new();
+    let mut text_left = MAX_SIZE;
+    for item in items {
+        match item {
+            ToolContent::Text { mut text } => {
+                if text.len() > text_left {
+                    let mut cut = text_left;
+                    while !text.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    text.truncate(cut);
+                    text.push_str("\n[cut: the result was longer than 1 MiB]");
+                }
+                text_left = text_left.saturating_sub(text.len());
+                log.push(text.clone());
+                content.push(json!({ "type": "text", "text": text }));
+            }
+            ToolContent::Image { data, mime_type } => {
+                if !IMAGE_TYPES.contains(&mime_type.as_str()) {
+                    return Err(format!(
+                        "the tool returned an image of type {mime_type}, which agents cannot read"
+                    ));
+                }
+                // Base64 is 4 characters per 3 bytes; check the size before decoding.
+                if data.len() / 4 * 3 > MAX_IMAGE + 3 {
+                    return Err("the tool returned an image larger than 5 MiB".into());
+                }
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(&data)
+                    .map_err(|_| {
+                        "the tool returned an image that is not valid base64".to_owned()
+                    })?;
+                if bytes.len() > MAX_IMAGE {
+                    return Err("the tool returned an image larger than 5 MiB".into());
+                }
+                log.push(format!("[image: {mime_type}, {} bytes]", bytes.len()));
+                content.push(json!({ "type": "image", "data": data, "mimeType": mime_type }));
+            }
+        }
+    }
+    Ok((content, log.join("\n")))
+}
+
 /// One `tools/call`: checks, logs, asks when needed, runs. Returns the MCP result.
 async fn call(host: &PluginHost, session: &GatewaySession, params: &Value) -> Value {
     let kernel = host.manager().kernel().clone();
@@ -152,7 +261,9 @@ async fn call(host: &PluginHost, session: &GatewaySession, params: &Value) -> Va
         .get("arguments")
         .cloned()
         .unwrap_or_else(|| json!({}));
-    let Some(tool) = host.tools().into_iter().find(|t| t.mcp_name == name) else {
+    let Some(Offered { info: tool, client }) =
+        offered(host).into_iter().find(|t| t.info.mcp_name == name)
+    else {
         return tool_error(format!("no tool {name}"));
     };
     let Some(turn) = kernel.running_turn(&session.thread) else {
@@ -236,6 +347,29 @@ async fn call(host: &PluginHost, session: &GatewaySession, params: &Value) -> Va
                 }
             }
         }
+    }
+    if client {
+        let answer = kernel
+            .client_tool_call(ClientCall {
+                thread: session.thread.clone(),
+                workspace: session.workspace.clone(),
+                turn: turn.clone(),
+                plugin: tool.plugin.clone(),
+                tool: tool.name.clone(),
+                display: tool.mcp_name.clone(),
+                input,
+            })
+            .await;
+        return match answer.and_then(client_content) {
+            Ok((content, log)) => {
+                finish(true, log, None).await;
+                json!({ "content": content, "isError": false })
+            }
+            Err(why) => {
+                finish(false, why.clone(), None).await;
+                tool_error(why)
+            }
+        };
     }
     let ran = tokio::time::timeout(
         CALL_TIME,

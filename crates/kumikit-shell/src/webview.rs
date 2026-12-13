@@ -72,7 +72,7 @@ impl Bounds {
 
 /// What the page in a child webview is doing; sent to the main webview on the channel
 /// given to `webview_create`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WebviewEvent {
     /// A page started loading.
@@ -101,6 +101,13 @@ pub enum WebviewEvent {
         /// Where it tried to go.
         url: String,
     },
+    /// The user picked an element (`webview_pick`, ADR 0051).
+    Picked {
+        /// The element.
+        element: crate::automate::PickedElement,
+    },
+    /// The pick ended without an element: the user pressed Escape or the page changed.
+    PickEnded,
 }
 
 /// Checks a URL a plugin asks for: `http` or `https` with a host, or `about:blank`.
@@ -326,5 +333,31 @@ mod tests {
         assert_eq!(w.reserve("acme.browser"), Err(WebviewError::TooMany));
         assert_eq!(w.drain().len(), MAX_WEBVIEWS);
         assert!(w.is_empty());
+    }
+
+    #[test]
+    fn pick_events_are_what_the_ui_kernel_reads() {
+        let element = crate::automate::PickedElement {
+            url: "https://example.com/".into(),
+            title: "Example".into(),
+            selector: "#go".into(),
+            tag: "button".into(),
+            text: "Go".into(),
+            markup: "<button id=\"go\">Go</button>".into(),
+            bounds: crate::automate::Rect {
+                x: 1.0,
+                y: 2.0,
+                width: 30.0,
+                height: 20.0,
+            },
+        };
+        let v = serde_json::to_value(WebviewEvent::Picked { element }).unwrap();
+        assert_eq!(v["kind"], "picked");
+        assert_eq!(v["element"]["selector"], "#go");
+        assert_eq!(v["element"]["bounds"]["width"], 30.0);
+        assert_eq!(
+            serde_json::to_value(WebviewEvent::PickEnded).unwrap(),
+            serde_json::json!({ "kind": "pick_ended" })
+        );
     }
 }

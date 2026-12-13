@@ -312,6 +312,18 @@ is about the code.
   function (`panelRefusal`, `topicRefusal`). On WebView2 Tauri's script also runs in the
   frame; its IPC is refused by Tauri's origin check, which `scripts/desktop/panel-smoke.mjs`
   keeps checking on all three webviews.
+- **Client tools** (`plugins/tools.ts`, ADR 0051): a connection registers on connect even
+  before plugins activate (an empty list), then again when the declared list changes; a
+  test waiting for the plugin's tools waits for a non-empty `tool.client.register`. A
+  cancelled call is never answered (the core already refuses a late result).
+- **Page automation needs four places per shell command**: the `#[tauri::command]`, both
+  `generate_handler!` lists in `main.rs` (with and without `test-hooks`), `build.rs` and
+  `capabilities/main.json`. Missing one gives "Command not found" only at run time.
+  The page script is `crates/kumikit-shell/src/automate/page.js`; `native.rs` has the
+  three platform paths and is included only in `main.rs` (like `gtk_layer.rs`) so
+  headless test binaries (`kumikit-web-relay`, `client-store`) never link `libwebkit2gtk`.
+  macOS and Windows code can be type-checked from Linux in a
+  scratch crate that includes `automate.rs` (the full shell needs MSVC or Xcode tools).
 - **The welcome is a card**, not a dialog, so fresh clients in tests are never blocked;
   it reads only the registry list (no request).
 

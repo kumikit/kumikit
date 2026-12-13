@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-webview-type"
+description = "Enables the webview_type command without any pre-configured scope."
+commands.allow = ["webview_type"]
+
+[[permission]]
+identifier = "deny-webview-type"
+description = "Denies the webview_type command without any pre-configured scope."
+commands.deny = ["webview_type"]

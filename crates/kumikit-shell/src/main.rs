@@ -8,11 +8,15 @@
 #[path = "gtk_layer.rs"]
 mod gtk_layer;
 
+#[path = "automate/native.rs"]
+mod automate_native;
+
 use std::borrow::Cow;
 use std::path::PathBuf;
 
 use kumikit_protocol::local::Platform;
 use kumikit_shell::assets::{self, APP_SCHEME, Asset, PLUGIN_SCHEME, SchemeForm};
+use kumikit_shell::automate::{self, AutomateError, Op, PageInfo, PickState, Snapshot};
 use kumikit_shell::bridge::{Bridge, Incoming};
 use kumikit_shell::chrome::WindowChrome;
 use kumikit_shell::client_registry::{
@@ -59,6 +63,8 @@ struct Shell {
     ui: PathBuf,
     /// Plugins' child webviews (ADR 0042).
     webviews: Webviews,
+    /// Their event channels and picks (ADR 0051).
+    automation: Automation,
     /// Local ends of port proxies (ADR 0042).
     proxies: LocalProxies,
     /// The profile of each bridge connection, for port proxies.
@@ -415,6 +421,10 @@ async fn webview_create(
     let window = app
         .get_window("main")
         .ok_or_else(|| CommandError::new("internal", "the main window is gone"))?;
+    shell
+        .automation
+        .events()
+        .insert(label.clone(), events.clone());
     let nav = events.clone();
     let opened = events.clone();
     let loads = events.clone();
@@ -475,6 +485,7 @@ async fn webview_create(
         Ok(w) => w,
         Err(e) => {
             shell.webviews.remove(&label);
+            shell.automation.forget(&label);
             return Err(tauri_err(e));
         }
     };
@@ -555,6 +566,7 @@ fn webview_action(
         "hide" => w.hide(),
         "close" => {
             shell.webviews.remove(&label);
+            shell.automation.forget(&label);
             #[cfg(feature = "test-hooks")]
             {
                 #[allow(clippy::print_stdout)]
@@ -572,6 +584,187 @@ fn webview_action(
         }
     }
     .map_err(tauri_err)
+}
+
+/// Each plugin webview's event channel and the pick going on in it (ADR 0051).
+#[derive(Default)]
+struct Automation {
+    events: std::sync::Mutex<std::collections::HashMap<String, Channel<WebviewEvent>>>,
+    /// The label's current pick; a new pick or a cancel replaces it, which stops the
+    /// earlier pick's polling without a word.
+    picks: std::sync::Mutex<std::collections::HashMap<String, u64>>,
+    next_pick: std::sync::atomic::AtomicU64,
+}
+
+impl Automation {
+    fn events(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Channel<WebviewEvent>>> {
+        // The map stays consistent even if a holder panicked.
+        self.events.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn picks(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, u64>> {
+        // The map stays consistent even if a holder panicked.
+        self.picks.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Starts a new pick on `label`, replacing one going on; returns its number.
+    fn start_pick(&self, label: &str) -> u64 {
+        let n = self
+            .next_pick
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.picks().insert(label.to_owned(), n);
+        n
+    }
+
+    fn is_current(&self, label: &str, pick: u64) -> bool {
+        self.picks().get(label) == Some(&pick)
+    }
+
+    /// Ends pick `pick` if it is still the current one; true if it was.
+    fn end_pick(&self, label: &str, pick: u64) -> bool {
+        let mut picks = self.picks();
+        if picks.get(label) == Some(&pick) {
+            picks.remove(label);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn forget(&self, label: &str) {
+        self.events().remove(label);
+        self.picks().remove(label);
+    }
+}
+
+/// How often a pick in progress is asked how it goes. Polling runs only while a pick is
+/// on: the page has no channel back to the shell.
+const PICK_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
+fn automate_err(e: AutomateError) -> CommandError {
+    CommandError::new(e.code(), e.to_string())
+}
+
+/// Runs one operation of the page script in a plugin's webview and reads its answer.
+async fn automate_run(webview: &tauri::Webview, op: Op) -> Result<serde_json::Value, CommandError> {
+    let op = op.checked().map_err(automate_err)?;
+    let raw = automate_native::evaluate(webview, op.script())
+        .await
+        .map_err(automate_err)?;
+    automate::answer(&raw).map_err(automate_err)
+}
+
+/// Reads the page in a plugin's webview: URL, title, visible text and interactive
+/// elements (`WebviewHandle.inspect`, ADR 0051). The UI kernel calls this only for
+/// plugins granted `automate`.
+#[tauri::command]
+async fn webview_inspect(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    label: String,
+) -> Result<PageInfo, CommandError> {
+    let w = plugin_webview(&app, &shell, &label)?;
+    let v = automate_run(&w, Op::Inspect).await?;
+    PageInfo::from_value(v).map_err(automate_err)
+}
+
+/// Clicks an element of the page in a plugin's webview.
+#[tauri::command]
+async fn webview_click(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    label: String,
+    selector: String,
+) -> Result<(), CommandError> {
+    let w = plugin_webview(&app, &shell, &label)?;
+    automate_run(&w, Op::Click { selector }).await.map(|_| ())
+}
+
+/// Types into an element of the page in a plugin's webview; never submits.
+#[tauri::command]
+async fn webview_type(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    label: String,
+    selector: String,
+    text: String,
+) -> Result<(), CommandError> {
+    let w = plugin_webview(&app, &shell, &label)?;
+    automate_run(&w, Op::Type { selector, text })
+        .await
+        .map(|_| ())
+}
+
+/// Lets the user pick an element of the page in a plugin's webview. Returns once the
+/// pick is on; the result comes as a `picked` or `pick_ended` event.
+#[tauri::command]
+async fn webview_pick(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    label: String,
+) -> Result<(), CommandError> {
+    let w = plugin_webview(&app, &shell, &label)?;
+    let pick = shell.automation.start_pick(&label);
+    if let Err(e) = automate_run(&w, Op::Pick).await {
+        shell.automation.end_pick(&label, pick);
+        return Err(e);
+    }
+    tauri::async_runtime::spawn(poll_pick(app.clone(), label, pick));
+    Ok(())
+}
+
+async fn poll_pick(app: AppHandle, label: String, pick: u64) {
+    let shell = app.state::<Shell>();
+    let event = loop {
+        tokio::time::sleep(PICK_POLL).await;
+        if !shell.automation.is_current(&label, pick) {
+            return;
+        }
+        let Some(w) = app.get_webview(&label) else {
+            break WebviewEvent::PickEnded;
+        };
+        let state = automate_run(&w, Op::Poll)
+            .await
+            .and_then(|v| PickState::from_value(v).map_err(automate_err));
+        match state {
+            Ok(PickState::Picking) => continue,
+            Ok(PickState::Picked(element)) => break WebviewEvent::Picked { element },
+            Ok(PickState::Ended) | Err(_) => break WebviewEvent::PickEnded,
+        }
+    };
+    // A pick replaced or cancelled meanwhile says nothing: its waiter is gone.
+    if shell.automation.end_pick(&label, pick)
+        && let Some(events) = shell.automation.events().get(&label)
+    {
+        let _ = events.send(event);
+    }
+}
+
+/// Ends the pick going on in a plugin's webview, without an event.
+#[tauri::command]
+async fn webview_pick_cancel(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    label: String,
+) -> Result<(), CommandError> {
+    let w = plugin_webview(&app, &shell, &label)?;
+    shell.automation.picks().remove(&label);
+    automate_run(&w, Op::PickCancel).await.map(|_| ())
+}
+
+/// A PNG of the visible page in a plugin's webview, at the webview's pixel size; the UI
+/// kernel scales it to the documented limits.
+#[tauri::command]
+async fn webview_snapshot(
+    app: AppHandle,
+    shell: State<'_, Shell>,
+    label: String,
+) -> Result<Snapshot, CommandError> {
+    let w = plugin_webview(&app, &shell, &label)?;
+    let png = automate_native::snapshot(&w).await.map_err(automate_err)?;
+    Snapshot::from_png(&png).map_err(automate_err)
 }
 
 /// The UI plugins and themes on this client.
@@ -941,6 +1134,12 @@ fn main() {
         webview_set_bounds,
         webview_navigate,
         webview_action,
+        webview_inspect,
+        webview_click,
+        webview_type,
+        webview_pick,
+        webview_pick_cancel,
+        webview_snapshot,
         test_report
     ]);
     #[cfg(not(feature = "test-hooks"))]
@@ -978,6 +1177,12 @@ fn main() {
         webview_set_bounds,
         webview_navigate,
         webview_action,
+        webview_inspect,
+        webview_click,
+        webview_type,
+        webview_pick,
+        webview_pick_cancel,
+        webview_snapshot,
         pick_attachments
     ]);
     let result = builder
@@ -1044,6 +1249,7 @@ fn main() {
                 client_dir: client.clone(),
                 ui,
                 webviews: Webviews::default(),
+                automation: Automation::default(),
                 proxies: LocalProxies::default(),
                 conn_profiles: Default::default(),
             });
@@ -1063,6 +1269,7 @@ fn main() {
                     let app = webview.app_handle();
                     let shell = app.state::<Shell>();
                     for label in shell.webviews.drain() {
+                        shell.automation.forget(&label);
                         if let Some(w) = app.get_webview(&label) {
                             let _ = w.close();
                         }
