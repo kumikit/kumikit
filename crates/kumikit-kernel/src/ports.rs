@@ -226,6 +226,7 @@ fn scan() -> std::io::Result<Vec<Listening>> {
 
 /// Windows: the IPv4 and IPv6 listener tables with their owning processes.
 #[cfg(windows)]
+#[allow(unsafe_code)]
 fn scan() -> std::io::Result<Vec<Listening>> {
     use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
     use windows_sys::Win32::NetworkManagement::IpHelper::{

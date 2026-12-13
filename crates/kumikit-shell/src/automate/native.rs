@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use tokio::sync::oneshot;
 
-use super::AutomateError;
+use kumikit_shell::automate::AutomateError;
 
 /// How long a webview has to answer; a safety net for a webview that never calls back.
 const ANSWER_TIME: Duration = Duration::from_secs(15);
@@ -65,7 +65,7 @@ mod imp {
     use webkit2gtk::{SnapshotOptions, SnapshotRegion, WebViewExt as _};
 
     use super::{AutomateError, Tx};
-    use crate::automate::{MAX_SNAPSHOT, WORLD};
+    use kumikit_shell::automate::{MAX_SNAPSHOT, WORLD};
 
     pub fn evaluate(pw: PlatformWebview, script: String, tx: Tx<String>) {
         pw.inner().evaluate_javascript(
@@ -109,6 +109,7 @@ mod imp {
 }
 
 #[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
 mod imp {
     use std::cell::Cell;
 
@@ -121,7 +122,7 @@ mod imp {
     use tauri::webview::PlatformWebview;
 
     use super::{AutomateError, Tx};
-    use crate::automate::{MAX_SNAPSHOT, WORLD};
+    use kumikit_shell::automate::{MAX_SNAPSHOT, WORLD};
 
     fn failed(error: *mut NSError, what: &str) -> AutomateError {
         // SAFETY: WebKit passes either null or a valid NSError for the call's duration.
@@ -199,6 +200,7 @@ mod imp {
 }
 
 #[cfg(windows)]
+#[allow(unsafe_code)]
 mod imp {
     use tauri::webview::PlatformWebview;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -211,7 +213,7 @@ mod imp {
     use windows::core::HSTRING;
 
     use super::{AutomateError, Tx};
-    use crate::automate::MAX_SNAPSHOT;
+    use kumikit_shell::automate::MAX_SNAPSHOT;
 
     fn failed(e: windows::core::Error) -> AutomateError {
         AutomateError::Page(e.message())

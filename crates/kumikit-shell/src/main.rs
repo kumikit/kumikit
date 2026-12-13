@@ -8,6 +8,9 @@
 #[path = "gtk_layer.rs"]
 mod gtk_layer;
 
+#[path = "automate/native.rs"]
+mod automate_native;
+
 use std::borrow::Cow;
 use std::path::PathBuf;
 
@@ -647,7 +650,7 @@ fn automate_err(e: AutomateError) -> CommandError {
 /// Runs one operation of the page script in a plugin's webview and reads its answer.
 async fn automate_run(webview: &tauri::Webview, op: Op) -> Result<serde_json::Value, CommandError> {
     let op = op.checked().map_err(automate_err)?;
-    let raw = automate::native::evaluate(webview, op.script())
+    let raw = automate_native::evaluate(webview, op.script())
         .await
         .map_err(automate_err)?;
     automate::answer(&raw).map_err(automate_err)
@@ -760,7 +763,7 @@ async fn webview_snapshot(
     label: String,
 ) -> Result<Snapshot, CommandError> {
     let w = plugin_webview(&app, &shell, &label)?;
-    let png = automate::native::snapshot(&w).await.map_err(automate_err)?;
+    let png = automate_native::snapshot(&w).await.map_err(automate_err)?;
     Snapshot::from_png(&png).map_err(automate_err)
 }
 

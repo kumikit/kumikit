@@ -4,12 +4,11 @@
 //! never run. What the page answers is untrusted: it is parsed into fixed shapes and cut
 //! to the documented limits here before it reaches the UI kernel.
 //!
-//! `native` runs the script and takes snapshots on each platform's webview.
+//! `automate/native.rs` (included only in `main.rs` so headless binaries using this
+//! library do not link WebKitGTK) runs the script and takes snapshots on each platform.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-
-pub mod native;
 
 /// The page script: a function `(op, args) => string`.
 const PAGE: &str = include_str!("automate/page.js");

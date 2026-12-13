@@ -320,7 +320,9 @@ is about the code.
   `generate_handler!` lists in `main.rs` (with and without `test-hooks`), `build.rs` and
   `capabilities/main.json`. Missing one gives "Command not found" only at run time.
   The page script is `crates/kumikit-shell/src/automate/page.js`; `native.rs` has the
-  three platform paths. macOS and Windows code can be type-checked from Linux in a
+  three platform paths and is included only in `main.rs` (like `gtk_layer.rs`) so
+  headless test binaries (`kumikit-web-relay`, `client-store`) never link `libwebkit2gtk`.
+  macOS and Windows code can be type-checked from Linux in a
   scratch crate that includes `automate.rs` (the full shell needs MSVC or Xcode tools).
 - **The welcome is a card**, not a dialog, so fresh clients in tests are never blocked;
   it reads only the registry list (no request).
