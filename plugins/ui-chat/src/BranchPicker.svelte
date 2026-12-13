@@ -1,36 +1,75 @@
 <!-- Active Git branch & worktree picker for ui-chat, built solely on @kumikit/ui-sdk and
      @kumikit/protocol. Shows a distinct worktree icon when the thread runs inside a linked
-     Git worktree vs the classic branch icon in the root project folder. -->
+     Git worktree vs the classic branch icon in the root project folder, and offers the
+     full worktree lifecycle (Merge into default, Remove worktree, Recreate / Detach when
+     missing, and branch name suggestions). -->
 <script lang="ts">
-  import type { GitBranch, Workspace, WorkspaceGitInfo } from '@kumikit/protocol';
+  import type {
+    GitBranch,
+    Workspace,
+    WorkspaceGitInfo,
+    WorkspaceGitWorktreeRemoveResult,
+    WorkspaceGitWorktreeStatusResult,
+  } from '@kumikit/protocol';
   import { isComposing, type Connection } from '@kumikit/ui-sdk';
   import { untrack } from 'svelte';
+  import { suggestBranchName } from './branch-slug';
 
   let {
     connection,
     workspaceId,
+    threadId,
     worktreePath,
+    suggestedBranch,
     disabled = false,
     onNotify,
     onSelectWorktree,
   }: {
     connection: Connection | undefined;
     workspaceId: string;
+    threadId?: string | undefined;
     worktreePath?: string | undefined;
+    suggestedBranch?: string | undefined;
     disabled?: boolean;
     onNotify: (message: string, tone?: 'info' | 'success' | 'warning' | 'danger') => void;
     onSelectWorktree: (path: string | undefined) => void;
   } = $props();
 
+  type MergeModal = {
+    kind: 'merge';
+    branch: string;
+    target: string;
+    ahead: number;
+    running: boolean;
+    commit?: string;
+    error?: string;
+    conflicts?: readonly string[];
+  };
+
+  type RemoveModal = {
+    kind: 'remove';
+    branch?: string;
+    dirtyFiles: number;
+    ahead: number;
+    upstream?: string;
+    mergedInto?: string;
+    deleteBranch: boolean;
+    running: boolean;
+    result?: WorkspaceGitWorktreeRemoveResult;
+    error?: string;
+  };
+
   let open = $state(false);
   let view = $state<'menu' | 'branches' | 'worktree'>('menu');
   let git = $state.raw<WorkspaceGitInfo | undefined>();
+  let wtStatus = $state.raw<WorkspaceGitWorktreeStatusResult | undefined>();
   let workspace = $state.raw<Workspace | undefined>();
   let homeDir = $state<string | undefined>();
   let busy = $state(false);
   let branchQuery = $state('');
   let newBranch = $state('');
   let baseBranch = $state('');
+  let modal = $state<MergeModal | RemoveModal | undefined>();
   let root: HTMLElement | undefined = $state();
 
   let refreshSeq = 0;
@@ -43,14 +82,20 @@
     const seq = ++refreshSeq;
     const needWorkspace = workspace === undefined;
     try {
-      const params: { workspace: string; path?: string } = { workspace: wsId };
-      if (wt) params.path = wt;
-      const [g, wsList] = await Promise.all([
-        conn.call('workspace.git.status', params),
+      const statusParams: { workspace: string; path?: string } = { workspace: wsId };
+      if (wt) statusParams.path = wt;
+      const [g, wtRes, wsList] = await Promise.all([
+        conn.call('workspace.git.status', statusParams).catch(() =>
+          wt ? conn.call('workspace.git.status', { workspace: wsId }).catch(() => undefined) : undefined,
+        ),
+        wt
+          ? conn.call('workspace.git.worktreeStatus', { workspace: wsId, path: wt }).catch(() => undefined)
+          : Promise.resolve(undefined),
         needWorkspace ? conn.call('workspace.list', {}).catch(() => undefined) : Promise.resolve(undefined),
       ]);
       if (seq !== refreshSeq) return;
-      git = g;
+      if (g) git = g;
+      wtStatus = wtRes;
       if (wsList) {
         workspace = wsList.workspaces.find((w) => w.id === wsId);
       }
@@ -64,12 +109,26 @@
     void worktreePath;
     void connection?.ready;
     git = undefined;
+    wtStatus = undefined;
     workspace = undefined;
     untrack(() => void refresh());
   });
 
   const isWorktree = $derived(Boolean(git?.isWorktree || worktreePath));
-  const displayRoot = $derived(git?.repoRoot ?? worktreePath ?? workspace?.root ?? '');
+  const isMissingWorktree = $derived(Boolean(worktreePath && wtStatus && !wtStatus.exists));
+  const worktreeBranch = $derived(wtStatus?.branch ?? git?.branch);
+  const defaultBranch = $derived(git?.defaultBranch);
+  const canMerge = $derived(
+    Boolean(
+      worktreePath &&
+        wtStatus?.exists &&
+        worktreeBranch &&
+        defaultBranch &&
+        worktreeBranch !== defaultBranch,
+    ),
+  );
+  const canRemoveWorktree = $derived(Boolean(worktreePath && (!wtStatus || wtStatus.exists)));
+  const displayRoot = $derived(worktreePath ?? git?.repoRoot ?? workspace?.root ?? '');
   const shortRoot = $derived.by(() => {
     if (!displayRoot) return '';
     return displayRoot.length > 26 ? `${displayRoot.slice(0, 25)}…` : displayRoot;
@@ -77,16 +136,22 @@
   const triggerLabel = $derived(
     workspace?.kind === 'chat'
       ? ''
-      : git?.isRepo
-        ? (git.branch ?? 'HEAD')
-        : (workspace?.name ?? ''),
+      : isMissingWorktree
+        ? 'Worktree missing'
+        : git?.isRepo
+          ? (git.branch ?? 'HEAD')
+          : worktreePath
+            ? (wtStatus?.branch ?? 'worktree')
+            : (workspace?.name ?? ''),
   );
   const triggerAria = $derived(
-    git?.isRepo
-      ? isWorktree
-        ? `Git worktree: ${triggerLabel}`
-        : `Git branch: ${triggerLabel}`
-      : `Workspace: ${triggerLabel}`,
+    isMissingWorktree
+      ? `Worktree missing${wtStatus?.branch ? `: ${wtStatus.branch}` : ''}`
+      : git?.isRepo
+        ? isWorktree
+          ? `Git worktree: ${triggerLabel}`
+          : `Git branch: ${triggerLabel}`
+        : `Workspace: ${triggerLabel}`,
   );
   const filteredBranches = $derived.by(() => {
     const list = git?.branches ?? [];
@@ -116,7 +181,7 @@
 
   function openWorktreeForm() {
     view = 'worktree';
-    newBranch = '';
+    newBranch = suggestBranchName(suggestedBranch);
     baseBranch = git?.branch ?? git?.defaultBranch ?? git?.branches[0]?.name ?? '';
     if (connection?.ready) {
       connection.call('core.config.get', {}).then(
@@ -125,6 +190,153 @@
         },
         () => {},
       );
+    }
+  }
+
+  async function openMergeDialog() {
+    if (!worktreePath || !defaultBranch || !worktreeBranch) return;
+    open = false;
+    view = 'menu';
+    let st = wtStatus;
+    if (connection?.ready) {
+      try {
+        st = await connection.call('workspace.git.worktreeStatus', { workspace: workspaceId, path: worktreePath });
+        wtStatus = st;
+      } catch {
+        // Keep last observed status if refresh fails.
+      }
+    }
+    modal = {
+      kind: 'merge',
+      branch: st?.branch ?? worktreeBranch,
+      target: defaultBranch,
+      ahead: st?.ahead ?? 0,
+      running: false,
+    };
+  }
+
+  async function confirmMerge() {
+    if (!modal || modal.kind !== 'merge' || modal.running || !connection?.ready || !worktreePath) return;
+    modal = { ...modal, running: true };
+    delete modal.error;
+    delete modal.conflicts;
+    try {
+      const res = await connection.call('workspace.git.merge', { workspace: workspaceId, path: worktreePath });
+      modal = { ...modal, running: false, commit: res.commit };
+      onNotify(`Merged ${modal.branch} into ${modal.target}`, 'success');
+      void refresh();
+    } catch (e) {
+      const errObj = e as { message?: string; conflicts?: readonly string[] };
+      const next: MergeModal = {
+        ...modal,
+        running: false,
+        error: errObj?.message ?? String(e),
+      };
+      if (Array.isArray(errObj?.conflicts) && errObj.conflicts.length > 0) {
+        next.conflicts = errObj.conflicts;
+      }
+      modal = next;
+    }
+  }
+
+  async function openRemoveDialog() {
+    if (!worktreePath) return;
+    open = false;
+    view = 'menu';
+    let st = wtStatus;
+    if (connection?.ready) {
+      try {
+        st = await connection.call('workspace.git.worktreeStatus', { workspace: workspaceId, path: worktreePath });
+        wtStatus = st;
+      } catch {
+        // Keep last observed status if refresh fails.
+      }
+    }
+    const mergedInto = st?.mergedInto;
+    const ahead = st?.ahead ?? 0;
+    const upstream = st?.upstream;
+    // Uncheck "delete branch" by default when there are unmerged or unpushed commits.
+    const defaultDeleteBranch = Boolean(mergedInto) && (Boolean(upstream) || ahead === 0);
+    const next: RemoveModal = {
+      kind: 'remove',
+      dirtyFiles: st?.dirtyFiles ?? 0,
+      ahead,
+      deleteBranch: defaultDeleteBranch,
+      running: false,
+    };
+    const br = st?.branch ?? worktreeBranch;
+    if (br) next.branch = br;
+    if (upstream) next.upstream = upstream;
+    if (mergedInto) next.mergedInto = mergedInto;
+    modal = next;
+  }
+
+  async function confirmRemove() {
+    if (!modal || modal.kind !== 'remove' || modal.running || modal.dirtyFiles > 0 || !connection?.ready || !worktreePath) {
+      return;
+    }
+    modal = { ...modal, running: true };
+    delete modal.error;
+    try {
+      const res = await connection.call('workspace.git.worktreeRemove', {
+        workspace: workspaceId,
+        path: worktreePath,
+        deleteBranch: modal.deleteBranch,
+      });
+      modal = { ...modal, running: false, result: res };
+      onNotify(
+        res.branchDeleted
+          ? 'Removed worktree and deleted branch'
+          : 'Removed worktree',
+        'success',
+      );
+      void refresh();
+    } catch (e) {
+      modal = {
+        ...modal,
+        running: false,
+        error: e instanceof Error ? e.message : String(e),
+      };
+    }
+  }
+
+  async function recreateWorktree() {
+    if (busy || !connection?.ready || !threadId) return;
+    busy = true;
+    try {
+      const res = await connection.call('workspace.git.worktreeRecreate', {
+        workspace: workspaceId,
+        thread: threadId,
+      });
+      git = res.git;
+      open = false;
+      view = 'menu';
+      onNotify(`Recreated worktree for ${res.git.branch ?? 'branch'}`, 'success');
+      void refresh();
+    } catch (e) {
+      onNotify(`Cannot recreate worktree: ${e instanceof Error ? e.message : String(e)}`, 'danger');
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function detachThread() {
+    if (busy || !connection?.ready || !threadId) return;
+    busy = true;
+    try {
+      await connection.call('thread.update', {
+        thread: threadId,
+        detachWorktree: true,
+      });
+      open = false;
+      view = 'menu';
+      wtStatus = undefined;
+      onNotify('Detached thread from missing worktree', 'info');
+      void refresh();
+    } catch (e) {
+      onNotify(`Cannot detach thread: ${e instanceof Error ? e.message : String(e)}`, 'danger');
+    } finally {
+      busy = false;
     }
   }
 
@@ -223,12 +435,19 @@
 
   function onWindowKeyDown(e: KeyboardEvent) {
     if (isComposing(e)) return;
-    if (open && e.key === 'Escape') {
-      e.preventDefault();
-      if (view !== 'menu') {
-        view = 'menu';
-      } else {
-        open = false;
+    if (e.key === 'Escape') {
+      if (modal && !modal.running) {
+        e.preventDefault();
+        modal = undefined;
+        return;
+      }
+      if (open) {
+        e.preventDefault();
+        if (view !== 'menu') {
+          view = 'menu';
+        } else {
+          open = false;
+        }
       }
     }
   }
@@ -243,11 +462,12 @@
       class="branch-trigger"
       class:active={open}
       class:is-worktree={isWorktree}
+      class:is-missing={isMissingWorktree}
       aria-label={triggerAria}
       aria-haspopup="menu"
       aria-expanded={open}
       title={displayRoot
-        ? `${isWorktree ? 'Worktree' : 'Project folder'}: ${triggerLabel} · ${displayRoot}`
+        ? `${isMissingWorktree ? 'Worktree missing' : isWorktree ? 'Worktree' : 'Project folder'}: ${triggerLabel} · ${displayRoot}`
         : triggerLabel}
       disabled={disabled || !connection?.ready}
       onclick={toggleMenu}
@@ -296,17 +516,76 @@
               </svg>
             </span>
             <div class="head-text">
-              <span class="head-title">{triggerLabel}</span>
-              <span class="head-sub">{isWorktree ? 'Worktree' : 'Local'}{shortRoot ? ` · ${shortRoot}` : ''}</span>
+              <span class="head-title">{isMissingWorktree ? (wtStatus?.branch ?? 'Worktree missing') : triggerLabel}</span>
+              <span class="head-sub">{isMissingWorktree ? 'Missing' : isWorktree ? 'Worktree' : 'Local'}{shortRoot ? ` · ${shortRoot}` : ''}</span>
             </div>
-            <span class="menu-check" aria-hidden="true">
-              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="3.2 8.4 6.5 11.7 13 4.8" />
-              </svg>
-            </span>
+            {#if !isMissingWorktree}
+              <span class="menu-check" aria-hidden="true">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="3.2 8.4 6.5 11.7 13 4.8" />
+                </svg>
+              </span>
+            {/if}
           </div>
 
-          {#if git?.isRepo}
+          {#if isMissingWorktree}
+            <p class="missing-note">This thread's worktree folder no longer exists on disk.</p>
+            {#if threadId}
+              <button
+                type="button"
+                class="menu-item"
+                role="menuitem"
+                disabled={busy}
+                onclick={() => void recreateWorktree()}
+              >
+                <span class="item-label">Recreate worktree</span>
+              </button>
+              <button
+                type="button"
+                class="menu-item"
+                role="menuitem"
+                disabled={busy}
+                onclick={() => void detachThread()}
+              >
+                <span class="item-label">Detach thread</span>
+              </button>
+            {/if}
+            <div class="menu-sep" role="separator"></div>
+          {:else if git?.isRepo}
+            {#if canMerge}
+              <button
+                type="button"
+                class="menu-item"
+                role="menuitem"
+                disabled={busy}
+                onclick={() => void openMergeDialog()}
+              >
+                <span class="item-label">Merge into {defaultBranch}…</span>
+                {#if wtStatus && wtStatus.ahead > 0}
+                  <span class="item-meta">+{wtStatus.ahead}</span>
+                {/if}
+              </button>
+            {/if}
+
+            {#if canRemoveWorktree}
+              <button
+                type="button"
+                class="menu-item"
+                role="menuitem"
+                disabled={busy}
+                onclick={() => void openRemoveDialog()}
+              >
+                <span class="item-label">Remove worktree…</span>
+                {#if wtStatus && wtStatus.dirtyFiles > 0}
+                  <span class="item-meta">{wtStatus.dirtyFiles} dirty</span>
+                {/if}
+              </button>
+            {/if}
+
+            {#if canMerge || canRemoveWorktree}
+              <div class="menu-sep" role="separator"></div>
+            {/if}
+
             {#if !isWorktree && git.defaultBranch && git.branch !== git.defaultBranch}
               <button
                 type="button"
@@ -485,6 +764,115 @@
   </div>
 {/if}
 
+{#if modal}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="wt-backdrop"
+    onpointerdown={(e) => {
+      if (e.target === e.currentTarget && modal && !modal.running) modal = undefined;
+    }}
+  >
+    <div class="wt-dialog" role="dialog" aria-modal="true" aria-labelledby="kk-wt-dialog-title">
+      {#if modal.kind === 'merge'}
+        <h2 id="kk-wt-dialog-title" class="dlg-title">Merge into {modal.target}</h2>
+        {#if modal.commit}
+          <p class="dlg-body">
+            Merged <code>{modal.branch}</code> into <code>{modal.target}</code> (commit
+            <code>{modal.commit.slice(0, 7)}</code>).
+          </p>
+          <div class="dlg-actions">
+            <button type="button" class="dlg-btn" onclick={() => (modal = undefined)}>Close</button>
+            <button type="button" class="dlg-btn primary" onclick={() => void openRemoveDialog()}>
+              Remove worktree…
+            </button>
+          </div>
+        {:else}
+          <p class="dlg-body">
+            Create a merge commit (<code>--no-ff</code>) from <code>{modal.branch}</code> ({modal.ahead} {modal.ahead === 1 ? 'commit' : 'commits'} ahead) into <code>{modal.target}</code> in the main checkout.
+          </p>
+          {#if modal.error}
+            <div class="dlg-alert danger" role="alert">
+              <p>{modal.error}</p>
+              {#if modal.conflicts && modal.conflicts.length > 0}
+                <ul class="conflict-list">
+                  {#each modal.conflicts as file (file)}
+                    <li><code>{file}</code></li>
+                  {/each}
+                </ul>
+              {/if}
+            </div>
+          {/if}
+          <div class="dlg-actions">
+            <button type="button" class="dlg-btn" disabled={modal.running} onclick={() => (modal = undefined)}>
+              Cancel
+            </button>
+            <button type="button" class="dlg-btn primary" disabled={modal.running} onclick={() => void confirmMerge()}>
+              {modal.running ? 'Merging…' : `Merge into ${modal.target}`}
+            </button>
+          </div>
+        {/if}
+      {:else}
+        <h2 id="kk-wt-dialog-title" class="dlg-title">Remove worktree</h2>
+        {#if modal.result}
+          <p class="dlg-body">
+            Worktree removed.
+            {#if modal.result.branchDeleted}
+              Branch <code>{modal.branch}</code> was deleted.
+            {:else if modal.result.branchKeptReason}
+              Branch kept: {modal.result.branchKeptReason}.
+            {:else if modal.branch}
+              Branch <code>{modal.branch}</code> was kept.
+            {/if}
+          </p>
+          <div class="dlg-actions">
+            <button type="button" class="dlg-btn primary" onclick={() => (modal = undefined)}>Done</button>
+          </div>
+        {:else}
+          {#if modal.dirtyFiles > 0}
+            <div class="dlg-alert danger" role="alert">
+              {modal.dirtyFiles} uncommitted {modal.dirtyFiles === 1 ? 'change' : 'changes'} in this
+              worktree. Commit or discard changes before removing it.
+            </div>
+          {/if}
+          {#if !modal.mergedInto && modal.ahead > 0}
+            <div class="dlg-alert warning">
+              {modal.ahead} unmerged {modal.ahead === 1 ? 'commit' : 'commits'} on
+              <code>{modal.branch ?? 'HEAD'}</code>.
+            </div>
+          {/if}
+          {#if !modal.upstream && modal.ahead > 0}
+            <div class="dlg-alert warning">
+              Unpushed commits: this branch has no upstream tracking branch.
+            </div>
+          {/if}
+          {#if modal.branch}
+            <label class="dlg-check">
+              <input type="checkbox" bind:checked={modal.deleteBranch} disabled={modal.running || modal.dirtyFiles > 0} />
+              <span>Delete branch <code>{modal.branch}</code> (only if merged)</span>
+            </label>
+          {/if}
+          {#if modal.error}
+            <div class="dlg-alert danger" role="alert">{modal.error}</div>
+          {/if}
+          <div class="dlg-actions">
+            <button type="button" class="dlg-btn" disabled={modal.running} onclick={() => (modal = undefined)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              class="dlg-btn danger"
+              disabled={modal.running || modal.dirtyFiles > 0}
+              onclick={() => void confirmRemove()}
+            >
+              {modal.running ? 'Removing…' : 'Remove worktree'}
+            </button>
+          </div>
+        {/if}
+      {/if}
+    </div>
+  </div>
+{/if}
+
 <style>
   .branch-wrap {
     position: relative;
@@ -512,8 +900,16 @@
     background: var(--kk-surface-raised, ButtonFace);
     color: var(--kk-text-primary, CanvasText);
   }
+  .branch-trigger.is-missing {
+    border-color: var(--kk-state-warning, CanvasText);
+    background: var(--kk-state-warning-tint, ButtonFace);
+    color: var(--kk-state-warning, CanvasText);
+  }
   .wt-ico {
     color: var(--kk-accent, Highlight);
+  }
+  .branch-trigger.is-missing .wt-ico {
+    color: var(--kk-state-warning, CanvasText);
   }
   .branch-trigger:hover:not(:disabled),
   .branch-trigger.active {
@@ -569,6 +965,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .missing-note {
+    margin: 0;
+    padding: 4px 10px 6px;
+    font-size: var(--kk-font-size-small, small);
+    color: var(--kk-state-warning, CanvasText);
   }
   .menu-item {
     display: flex;
@@ -714,6 +1116,100 @@
     background: var(--kk-accent-hover, Highlight);
   }
   .wt-submit:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .wt-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: var(--kk-surface-overlay, Canvas);
+  }
+  .wt-dialog {
+    width: min(440px, 100%);
+    padding: 18px;
+    display: grid;
+    gap: 12px;
+    border: 1px solid var(--kk-border-strong, CanvasText);
+    border-radius: var(--kk-radius-large, 0);
+    background: var(--kk-surface-raised, Canvas);
+    box-shadow: var(--kk-shadow-overlay, none);
+    color: var(--kk-text-primary, CanvasText);
+  }
+  .dlg-title {
+    margin: 0;
+    font-size: var(--kk-font-size-large, large);
+    font-weight: var(--kk-font-weight-strong, bold);
+  }
+  .dlg-body {
+    margin: 0;
+    font-size: var(--kk-font-size-base, medium);
+    line-height: var(--kk-line-height-base, 1.45);
+    color: var(--kk-text-secondary, CanvasText);
+  }
+  .dlg-alert {
+    padding: 8px 10px;
+    border-radius: var(--kk-radius-medium, 0);
+    font-size: var(--kk-font-size-small, small);
+    line-height: var(--kk-line-height-base, 1.45);
+  }
+  .dlg-alert p {
+    margin: 0;
+  }
+  .dlg-alert.danger {
+    background: var(--kk-state-danger-tint, ButtonFace);
+    color: var(--kk-state-danger, CanvasText);
+    border: 1px solid var(--kk-state-danger, CanvasText);
+  }
+  .dlg-alert.warning {
+    background: var(--kk-state-warning-tint, ButtonFace);
+    color: var(--kk-state-warning, CanvasText);
+    border: 1px solid var(--kk-state-warning, CanvasText);
+  }
+  .conflict-list {
+    margin: 6px 0 0;
+    padding-left: 18px;
+    font-family: var(--kk-font-mono, monospace);
+  }
+  .dlg-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--kk-font-size-small, small);
+    color: var(--kk-text-primary, CanvasText);
+    cursor: pointer;
+  }
+  .dlg-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .dlg-btn {
+    padding: 6px 12px;
+    border: 1px solid var(--kk-border-subtle, ButtonBorder);
+    border-radius: var(--kk-radius-medium, 0);
+    background: var(--kk-surface-panel, ButtonFace);
+    color: var(--kk-text-primary, ButtonText);
+    font-size: var(--kk-font-size-small, small);
+    cursor: pointer;
+  }
+  .dlg-btn.primary {
+    border-color: transparent;
+    background: var(--kk-accent, Highlight);
+    color: var(--kk-text-on-accent, HighlightText);
+    font-weight: var(--kk-font-weight-strong, bold);
+  }
+  .dlg-btn.danger {
+    border-color: transparent;
+    background: var(--kk-state-danger, Highlight);
+    color: var(--kk-text-on-accent, HighlightText);
+    font-weight: var(--kk-font-weight-strong, bold);
+  }
+  .dlg-btn:disabled {
     opacity: 0.45;
     cursor: default;
   }

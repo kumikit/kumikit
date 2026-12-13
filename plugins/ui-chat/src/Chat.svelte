@@ -1729,7 +1729,9 @@
           <BranchPicker
             connection={activeConn}
             workspaceId={address.workspace}
+            threadId={address.thread}
             worktreePath={view?.thread?.worktreePath}
+            suggestedBranch={view?.thread?.title || text}
             disabled={busy}
             onNotify={(m, t) => ctx.notify(m, t)}
             onSelectWorktree={(path) => {
