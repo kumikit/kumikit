@@ -71,8 +71,11 @@ async fn checkout_context_routes_plugin_methods_commands_and_search_to_worktree(
 
     // Configure kumikit home inside the temp dir so worktrees stay isolated.
     let home = dirs.root().join("kk-home");
-    c.call("core.config.set", json!({ "homeDir": home.to_str().unwrap() }))
-        .await;
+    c.call(
+        "core.config.set",
+        json!({ "homeDir": home.to_str().unwrap() }),
+    )
+    .await;
 
     let ws_main = c
         .call("workspace.open", json!({ "path": dirs.workspace() }))
@@ -99,8 +102,16 @@ async fn checkout_context_routes_plugin_methods_commands_and_search_to_worktree(
         )
         .await;
     let wt_path = wt["path"].as_str().unwrap().to_owned();
-    fs::write(Path::new(&wt_path).join("shared.txt"), "worktree-only-token\n").unwrap();
-    fs::write(Path::new(&wt_path).join("wt_unique_file.rs"), "fn wt() {}\n").unwrap();
+    fs::write(
+        Path::new(&wt_path).join("shared.txt"),
+        "worktree-only-token\n",
+    )
+    .unwrap();
+    fs::write(
+        Path::new(&wt_path).join("wt_unique_file.rs"),
+        "fn wt() {}\n",
+    )
+    .unwrap();
 
     // Seed a provider so thread.create works, or create a thread with provider via probe?
     // Wait: let's check if probe is needed; let's install probe or check if a thread needs
@@ -235,7 +246,11 @@ async fn checkout_context_routes_plugin_methods_commands_and_search_to_worktree(
             json!({ "workspace": ws_id, "thread": thread_other }),
         )
         .await;
-    assert_eq!(err_code(&cross), "invalid_params", "cross-ws method: {cross}");
+    assert_eq!(
+        err_code(&cross),
+        "invalid_params",
+        "cross-ws method: {cross}"
+    );
 
     let cross_cmd = c
         .request(

@@ -1802,7 +1802,8 @@ async fn run_command_call(
     let scoped = host
         .command_scope(&p.plugin, &p.command)
         .map_err(crate::plugins::host_err)?;
-    let workspace = acting_workspace(kernel, scoped, p.workspace.as_ref(), p.thread.as_ref()).await?;
+    let workspace =
+        acting_workspace(kernel, scoped, p.workspace.as_ref(), p.thread.as_ref()).await?;
     let args = p.args.unwrap_or_else(|| Value::Object(Default::default()));
     let (message, view) = host
         .run_command_with_confirmer(&p.plugin, &p.command, &args, workspace, confirmer)
@@ -1834,7 +1835,9 @@ async fn run_plugin_method(
     };
     let thread = match params.get("thread") {
         None | Some(Value::Null) => None,
-        Some(Value::String(t)) if !t.is_empty() => Some(kumikit_protocol::model::ThreadId(t.clone())),
+        Some(Value::String(t)) if !t.is_empty() => {
+            Some(kumikit_protocol::model::ThreadId(t.clone()))
+        }
         Some(_) if scoped => {
             return Err(RpcError::new(
                 ErrorCode::InvalidParams,

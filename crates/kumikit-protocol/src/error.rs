@@ -214,7 +214,10 @@ mod tests {
             vec!["src/lib.rs".into()],
         );
         let merge_json = serde_json::to_value(&merge).unwrap();
-        assert_eq!(merge_json["data"]["conflicts"], serde_json::json!(["src/lib.rs"]));
+        assert_eq!(
+            merge_json["data"]["conflicts"],
+            serde_json::json!(["src/lib.rs"])
+        );
         let decoded: RpcError = serde_json::from_value(merge_json).unwrap();
         assert_eq!(decoded, merge);
     }

@@ -571,7 +571,11 @@ async fn resolve_checkout_root_uses_worktree_and_checks_workspace_membership() {
         .unwrap();
 
     // Without a thread: workspace root.
-    let (resolved_ws, root) = e.kernel.resolve_checkout_root(&ws_a.id, None).await.unwrap();
+    let (resolved_ws, root) = e
+        .kernel
+        .resolve_checkout_root(&ws_a.id, None)
+        .await
+        .unwrap();
     assert_eq!(resolved_ws.id, ws_a.id);
     assert_eq!(root, PathBuf::from(&ws_a.root));
 
@@ -631,7 +635,16 @@ async fn resolve_checkout_root_uses_worktree_and_checks_workspace_membership() {
     // Detaching clears worktree_path while keeping the thread; checkout falls back to ws root.
     let detached = e
         .kernel
-        .thread_update_with_detach(&wt_thread.id, None, None, None, None, None, None, Some(true))
+        .thread_update_with_detach(
+            &wt_thread.id,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(true),
+        )
         .await
         .unwrap();
     assert_eq!(detached.worktree_path, None);

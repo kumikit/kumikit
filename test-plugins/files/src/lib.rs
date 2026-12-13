@@ -217,7 +217,10 @@ fn dispatch(method: &str, params: &Value, ctx: &CallContext) -> Result<Value, Er
             };
             let options = TextOptions {
                 query,
-                regex: params.get("regex").and_then(Value::as_bool).unwrap_or(false),
+                regex: params
+                    .get("regex")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
                 case_sensitive: params
                     .get("caseSensitive")
                     .and_then(Value::as_bool)

@@ -266,7 +266,13 @@ impl search::Host for HostState {
                     "search path must be a directory or regular file",
                 ));
             }
-            search_text_with_clock(&canon_root, &target, &options, SEARCH_DEADLINE, Instant::now)
+            search_text_with_clock(
+                &canon_root,
+                &target,
+                &options,
+                SEARCH_DEADLINE,
+                Instant::now,
+            )
         })
         .await
         .map_err(|e| err(ErrorCode::Internal, e.to_string()))?
@@ -348,8 +354,8 @@ mod tests {
         // Invalid regex returns InvalidArgument.
         let mut bad = opts("[unclosed");
         bad.regex = true;
-        let e = search_text_with_clock(&root, &root, &bad, SEARCH_DEADLINE, Instant::now)
-            .unwrap_err();
+        let e =
+            search_text_with_clock(&root, &root, &bad, SEARCH_DEADLINE, Instant::now).unwrap_err();
         assert_eq!(e.code, ErrorCode::InvalidArgument);
     }
 

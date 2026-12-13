@@ -468,7 +468,11 @@ impl Kernel {
                 message: format!(
                     "merge of `{wt_branch}` into `{default_branch}` conflicted in {} {}; merge aborted",
                     conflicts.len(),
-                    if conflicts.len() == 1 { "file" } else { "files" }
+                    if conflicts.len() == 1 {
+                        "file"
+                    } else {
+                        "files"
+                    }
                 ),
                 conflicts,
             });
@@ -596,7 +600,11 @@ impl Kernel {
             match branch {
                 Some(b) => {
                     let del = self
-                        .run_git(&ws_root, vec!["branch".into(), "-d".into(), b.clone()], false)
+                        .run_git(
+                            &ws_root,
+                            vec!["branch".into(), "-d".into(), b.clone()],
+                            false,
+                        )
                         .await?;
                     if del.code == Some(0) {
                         (true, None)
@@ -737,10 +745,13 @@ impl Kernel {
         }
 
         let target_for_canon = target.clone();
-        let canonical = tokio::task::spawn_blocking(move || std::fs::canonicalize(&target_for_canon))
-            .await
-            .map_err(|e| KernelError::Io(e.to_string()))?
-            .map_err(|e| KernelError::Io(format!("cannot canonicalize recreated worktree: {e}")))?;
+        let canonical =
+            tokio::task::spawn_blocking(move || std::fs::canonicalize(&target_for_canon))
+                .await
+                .map_err(|e| KernelError::Io(e.to_string()))?
+                .map_err(|e| {
+                    KernelError::Io(format!("cannot canonicalize recreated worktree: {e}"))
+                })?;
         let path = clean_path_string(&canonical)?;
         let git = self.git_status_for_root(Path::new(&path)).await?;
         Ok(WorkspaceWorktreeCreateResult { path, git })
@@ -783,7 +794,9 @@ impl Kernel {
             }
             match (worktree_path, t.worktree_path.as_deref()) {
                 (None, None) => return Ok(true),
-                (Some(target), Some(actual)) if paths_equivalent(target, actual) => return Ok(true),
+                (Some(target), Some(actual)) if paths_equivalent(target, actual) => {
+                    return Ok(true);
+                }
                 _ => {}
             }
         }
@@ -817,11 +830,7 @@ impl Kernel {
         if out.code != Some(0) {
             return Ok(0);
         }
-        let count = out
-            .stdout
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .count();
+        let count = out.stdout.lines().filter(|l| !l.trim().is_empty()).count();
         Ok(u32::try_from(count).unwrap_or(u32::MAX))
     }
 
