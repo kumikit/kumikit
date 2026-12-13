@@ -53,6 +53,8 @@ export interface ViewTab {
   /** The core the view acts for, and its workspace if it has one. */
   connection: string;
   workspace?: string;
+  /** Optional thread id the view was opened from, so panels inherit its checkout context. */
+  thread?: string;
   /** Saved with the tab and given to the view when it is restored. JSON only. */
   args?: unknown;
   /** The last title the view set, shown before its plugin loads. */

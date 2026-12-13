@@ -98,9 +98,18 @@ describe('the panel policy', () => {
 });
 
 describe('plugin method calls from panels', () => {
-  it('act for the tab’s workspace whatever the panel says', () => {
+  it('act for the tab’s workspace and thread whatever the panel says', () => {
     expect(panelMethodParams({ path: '.', workspace: 'other' }, 'w1')).toEqual({ path: '.', workspace: 'w1' });
-    expect(panelMethodParams({ workspace: 'other' }, undefined)).toEqual({});
-    expect(panelMethodParams([1], 'w1')).toEqual({ workspace: 'w1' });
+    expect(panelMethodParams({ path: '.', workspace: 'other', thread: 'spoof' }, 'w1', 't1')).toEqual({
+      path: '.',
+      workspace: 'w1',
+      thread: 't1',
+    });
+    expect(panelMethodParams({ path: '.', workspace: 'other', thread: 'spoof' }, 'w1', undefined)).toEqual({
+      path: '.',
+      workspace: 'w1',
+    });
+    expect(panelMethodParams({ workspace: 'other', thread: 'spoof' }, undefined, 't1')).toEqual({});
+    expect(panelMethodParams([1], 'w1', 't1')).toEqual({ workspace: 'w1', thread: 't1' });
   });
 });

@@ -14,6 +14,7 @@ import { openOverlay } from './overlay';
 export interface ButtonScope {
   connection: string;
   workspace?: string;
+  thread?: string;
   insert?(text: string): void;
 }
 
@@ -41,9 +42,10 @@ export function pressPanelButton(
   }
   const opens = button.opens;
   if (opens.in === 'tab') {
-    const options: { reuse: boolean; connection?: string; workspace?: string } = { reuse: true };
+    const options: { reuse: boolean; connection?: string; workspace?: string; thread?: string } = { reuse: true };
     if (scope) options.connection = scope.connection;
     if (scope?.workspace !== undefined) options.workspace = scope.workspace;
+    if (scope?.thread !== undefined) options.thread = scope.thread;
     void k.attempt(`Cannot open ${button.title}`, async () => k.openPluginView(plugin, opens.view, undefined, options));
     return undefined;
   }
@@ -52,7 +54,13 @@ export function pressPanelButton(
   const content: Mountable<OverlayProps> = {
     mount(el, { close }) {
       const props: PanelOverlayProps = { close };
-      if (scope) props.scope = { connection: scope.connection, ...(scope.workspace !== undefined ? { workspace: scope.workspace } : {}) };
+      if (scope) {
+        props.scope = {
+          connection: scope.connection,
+          ...(scope.workspace !== undefined ? { workspace: scope.workspace } : {}),
+          ...(scope.thread !== undefined ? { thread: scope.thread } : {}),
+        };
+      }
       if (scope?.insert) props.insert = scope.insert;
       return mountPanel(k, panel, opens.in, { id: button.id, title: button.title }, el, props);
     },

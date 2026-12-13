@@ -110,6 +110,10 @@ export function createContext(k: Kernel, id: string, dispose: (() => void)[]): P
       },
     },
     notify: (message, tone) => k.notify(message, tone),
+    composer: {
+      insert: async (text, options) => k.insertIntoComposer(text, options?.address),
+      register: (address, handler) => keep(k.registerComposer(address, handler)),
+    },
     ui: {
       markdown: (el, text) => renderMarkdown(el, text),
       renderItem(el: HTMLElement, props: RendererProps): Unmount {
@@ -226,7 +230,12 @@ export function createContext(k: Kernel, id: string, dispose: (() => void)[]): P
               plugin: entry.plugin,
               button: entry.contribution,
               variant: 'composer',
-              scope: { connection: props.address.connection, workspace: props.address.workspace, insert: (t: string) => props.insert(t) },
+              scope: {
+                connection: props.address.connection,
+                workspace: props.address.workspace,
+                thread: props.address.thread,
+                insert: (t: string) => props.insert(t),
+              },
             },
           });
           cleanups.push(() => {

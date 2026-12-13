@@ -7,7 +7,9 @@ import type { Attachment, PermissionMode, QuestionAnswer, Thread } from '@kumiki
 import { PLACEMENTS } from '@kumikit/ui-sdk';
 import { untrack } from 'svelte';
 import type {
+  ComposerHandler,
   Connection,
+  Dispose,
   InspectorProps,
   Placement,
   Slot,
@@ -181,6 +183,7 @@ export class Kernel {
   draftFocusNonce = $state(0);
   toasts = $state.raw<Toast[]>([]);
   #toastId = 0;
+  #composers = new Map<string, ComposerHandler>();
   #systemDark: () => boolean;
   #unwatch = new Map<string, () => void>();
   #unlistenWindow: (() => void) | undefined;
@@ -889,6 +892,35 @@ export class Kernel {
     return tab.title ?? this.viewEntry(tab)?.contribution.title ?? tab.view;
   }
 
+  /** Registers a mounted thread composer so plugins and panels can insert text into it
+   * (`ctx.composer.register`, UI SDK 0.1.14). General registry; names no plugin. */
+  registerComposer(address: ThreadAddress, handler: ComposerHandler): Dispose {
+    const key = `${address.connection}/${address.workspace}/${address.thread}`;
+    this.#composers.set(key, handler);
+    return () => {
+      if (this.#composers.get(key) === handler) this.#composers.delete(key);
+    };
+  }
+
+  /** Inserts `text` at the caret of the composer for `address` (default: the focused
+   * thread tab's composer) without sending. Returns `false` when no matching composer is
+   * mounted (`ctx.composer.insert`, UI SDK 0.1.14). */
+  insertIntoComposer(text: string, address?: ThreadAddress): boolean {
+    let target = address;
+    if (!target) {
+      const tab = this.activeTab;
+      if (isThreadTab(tab) && tab.thread) {
+        target = { connection: tab.connection, workspace: tab.workspace, thread: tab.thread };
+      }
+    }
+    if (!target) return false;
+    const key = `${target.connection}/${target.workspace}/${target.thread}`;
+    const handler = this.#composers.get(key);
+    if (!handler) return false;
+    handler.insert(text);
+    return true;
+  }
+
   /**
    * Opens a new instance of a plugin's view as a tab and returns its key. It acts for the
    * active tab's core and workspace unless `at` names others. `pane` is the active pane,
@@ -898,10 +930,23 @@ export class Kernel {
     plugin: string,
     view: string,
     args?: unknown,
-    options: { pane?: ViewPane; connection?: string; workspace?: string; reuse?: boolean } = {},
+    options: { pane?: ViewPane; connection?: string; workspace?: string; thread?: string; reuse?: boolean } = {},
   ): string {
     const connection = options.connection ?? this.activeTab?.connection ?? this.connection.id;
     const workspace = options.workspace ?? (options.connection === undefined ? this.activeWorkspace?.workspace : undefined);
+    const activeThread =
+      isThreadTab(this.activeTab) &&
+      this.activeTab.thread &&
+      this.activeTab.connection === connection &&
+      this.activeTab.workspace === workspace
+        ? this.activeTab.thread
+        : isViewTab(this.activeTab) &&
+            this.activeTab.thread &&
+            this.activeTab.connection === connection &&
+            this.activeTab.workspace === workspace
+          ? this.activeTab.thread
+          : undefined;
+    const thread = options.thread ?? activeThread;
     if (options.reuse) {
       const want = JSON.stringify(jsonClone(args) ?? null);
       const open = viewTabs(this.layoutRoot).find(
@@ -910,6 +955,7 @@ export class Kernel {
           tab.view === view &&
           tab.connection === connection &&
           tab.workspace === workspace &&
+          tab.thread === thread &&
           JSON.stringify(tab.args ?? null) === want,
       );
       if (open) {
@@ -930,6 +976,7 @@ export class Kernel {
     const key = nextViewKey(root);
     const tab: ViewTab = { kind: 'view', key, plugin, view, connection };
     if (workspace !== undefined) tab.workspace = workspace;
+    if (thread !== undefined) tab.thread = thread;
     if (args !== undefined) tab.args = jsonClone(args);
     root = updateLeaf(root, paneId, (l) => ({ ...l, tabs: [...l.tabs, tab], activeTab: l.tabs.length }));
     this.#commitLayout(root, paneId);
@@ -942,16 +989,17 @@ export class Kernel {
     plugin: string,
     view: string,
     args?: unknown,
-    options: { pane?: 'active' | 'split'; reuse?: boolean; connection?: string; workspace?: string } = {},
+    options: { pane?: 'active' | 'split'; reuse?: boolean; connection?: string; workspace?: string; thread?: string } = {},
   ): string {
     const registered = this.slots.in('view').some((e) => e.plugin === plugin && e.contribution.id === view);
     if (!registered) throw new Error(`${plugin} has no view ${view}`);
-    const opts: { pane?: ViewPane; reuse?: boolean; connection?: string; workspace?: string } = {
+    const opts: { pane?: ViewPane; reuse?: boolean; connection?: string; workspace?: string; thread?: string } = {
       pane: options.pane === 'split' ? 'split' : 'active',
     };
     if (options.reuse) opts.reuse = true;
     if (options.connection !== undefined) opts.connection = options.connection;
     if (options.workspace !== undefined) opts.workspace = options.workspace;
+    if (options.thread !== undefined) opts.thread = options.thread;
     return this.openView(plugin, view, args, opts);
   }
 
@@ -1063,6 +1111,7 @@ export class Kernel {
     };
     if (tab.args !== undefined) props.args = jsonClone(tab.args);
     if (tab.workspace !== undefined) props.workspace = tab.workspace;
+    if (tab.thread !== undefined) props.thread = tab.thread;
     return props;
   }
 

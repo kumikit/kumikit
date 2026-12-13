@@ -9,10 +9,14 @@ import type { ErrorCode, Methods, Notifications } from '@kumikit/protocol';
 export class RpcError extends Error {
   /** The stable `data.code` (02-protocol, Errors); unknown codes read as `internal`. */
   readonly code: ErrorCode | 'disconnected';
+  /** Conflicting workspace-relative file paths when the core reports them (for example on
+   * `workspace.git.merge` conflict; since 0.23). */
+  readonly conflicts?: readonly string[];
 
-  constructor(code: ErrorCode | 'disconnected', message: string) {
+  constructor(code: ErrorCode | 'disconnected', message: string, conflicts?: readonly string[]) {
     super(message);
     this.code = code;
+    if (conflicts) this.conflicts = conflicts;
     this.name = 'RpcError';
   }
 }
@@ -86,9 +90,12 @@ export class RpcClient {
     if (!pending) return;
     this.#pending.delete(m.id);
     if ('error' in m && typeof m.error === 'object' && m.error !== null) {
-      const e = m.error as { message?: unknown; data?: { code?: unknown } };
+      const e = m.error as { message?: unknown; data?: { code?: unknown; conflicts?: unknown } };
       const code = typeof e.data?.code === 'string' && KNOWN.has(e.data.code) ? e.data.code : 'internal';
-      pending.reject(new RpcError(code as ErrorCode, String(e.message ?? 'error')));
+      const conflicts = Array.isArray(e.data?.conflicts)
+        ? e.data.conflicts.filter((x): x is string => typeof x === 'string')
+        : undefined;
+      pending.reject(new RpcError(code as ErrorCode, String(e.message ?? 'error'), conflicts));
     } else {
       pending.resolve(m.result);
     }
