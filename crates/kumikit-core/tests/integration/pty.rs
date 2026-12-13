@@ -6,6 +6,7 @@ use crate::support;
 
 use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
+use kumikit_protocol::PROTOCOL_VERSION;
 use serde_json::{Value, json};
 use support::{Client, Core, DEADLINE, Dirs, kkp, ws};
 use tokio_tungstenite::tungstenite::Message;
@@ -327,7 +328,7 @@ async fn pty_refused_over_remote_access_until_enabled() {
         assert!(paired.get("result").is_some(), "{paired}");
         let hello = rreq(
             "core.hello",
-            json!({ "protocol": "0.22", "client": { "name": "remote-test", "version": "0" } }),
+            json!({ "protocol": PROTOCOL_VERSION.to_string(), "client": { "name": "remote-test", "version": "0" } }),
         )
         .await;
         assert!(hello.get("result").is_some(), "{hello}");

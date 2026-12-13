@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use kumikit_protocol::PROTOCOL_VERSION;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines, ReadHalf, WriteHalf};
 use tokio::process::{Child, Command};
@@ -309,7 +310,7 @@ impl Client {
         let mut c = Client::connect(address).await;
         c.call(
             "core.hello",
-            json!({"protocol":"0.22", "client": {"name": "kumikit-test", "version": "0.0.0"}}),
+            json!({"protocol": PROTOCOL_VERSION.to_string(), "client": {"name": "kumikit-test", "version": "0.0.0"}}),
         )
         .await;
         c

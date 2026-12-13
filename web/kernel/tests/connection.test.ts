@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '@kumikit/protocol';
 import { describe, expect, it } from 'vitest';
 
 import { CoreConnection, backoff } from '../src/connections/connection.svelte';
@@ -22,7 +23,7 @@ describe('connection', () => {
     expect(c.status).toBe('ready');
     expect(c.providers.map((p) => p.id)).toEqual(['a.b/c']);
     expect(c.workspaces.map((w) => w.id)).toEqual(['w1']);
-    expect(core.requests[0]).toMatchObject({ method: 'core.hello', params: { protocol: '0.22' } });
+    expect(core.requests[0]).toMatchObject({ method: 'core.hello', params: { protocol: PROTOCOL_VERSION } });
   });
 
   it('fans one wire subscription out to every listener', async () => {

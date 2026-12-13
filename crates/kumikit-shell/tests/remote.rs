@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use kumikit_protocol::PROTOCOL_VERSION;
 use kumikit_shell::bridge::{Bridge, Incoming};
 use kumikit_shell::connections::{Connections, Keepalive, PairRequest, SshRequest};
 use kumikit_shell::local::CORE_BIN;
@@ -162,11 +163,16 @@ fn sink() -> (
     (move |m| drop(tx.send(m)), rx)
 }
 
-const HELLO: &str = r#"{"jsonrpc":"2.0","id":1,"method":"core.hello","params":{"protocol":"0.22","client":{"name":"t","version":"0"}}}"#;
+/// A `core.hello` request line in the current protocol.
+fn hello_line() -> String {
+    json!({"jsonrpc": "2.0", "id": 1, "method": "core.hello",
+           "params": {"protocol": PROTOCOL_VERSION.to_string(), "client": {"name": "t", "version": "0"}}})
+    .to_string()
+}
 
 /// Sends `core.hello` over the bridge and returns its result.
 async fn hello(bridge: &Bridge, id: &str, rx: &mut mpsc::UnboundedReceiver<Incoming>) -> Value {
-    bridge.send(id, HELLO.into()).await.unwrap();
+    bridge.send(id, hello_line()).await.unwrap();
     match rx.recv().await.unwrap() {
         Incoming::Line { line } => serde_json::from_str::<Value>(&line).unwrap()["result"].clone(),
         other => panic!("{other:?}"),
@@ -417,7 +423,7 @@ async fn ssh_profiles_reach_the_core_through_the_bridge_command() {
         let (s, mut rx) = sink();
         let id = c.connect(&bridge, "vm", s).await.unwrap();
         let result = hello(&bridge, &id, &mut rx).await;
-        assert_eq!(result["protocol"], "0.22");
+        assert_eq!(result["protocol"], PROTOCOL_VERSION.to_string());
         // A local connection on the far side: no device, no auth.
         bridge.close(&id);
         assert!(matches!(rx.recv().await.unwrap(), Incoming::Closed { .. }));
@@ -468,7 +474,7 @@ async fn ssh_add_auto_starts_a_stopped_core_through_bridge_start() {
         let (s, mut rx) = sink();
         let id = c.connect(&bridge, "auto-vm", s).await.unwrap();
         let result = hello(&bridge, &id, &mut rx).await;
-        assert_eq!(result["protocol"], "0.22");
+        assert_eq!(result["protocol"], PROTOCOL_VERSION.to_string());
 
         // Shut down the auto-started core cleanly so no background process lingers.
         bridge
@@ -508,7 +514,7 @@ async fn live_ssh() {
         let (s, mut rx) = sink();
         let id = c.connect(&bridge, "live", s).await.unwrap();
         let result = hello(&bridge, &id, &mut rx).await;
-        assert_eq!(result["protocol"], "0.22");
+        assert_eq!(result["protocol"], PROTOCOL_VERSION.to_string());
     })
     .await;
 }

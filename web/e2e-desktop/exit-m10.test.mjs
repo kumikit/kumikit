@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { after, before, test } from 'node:test';
 
+import { PROTOCOL_VERSION } from '../../scripts/protocol-version.mjs';
 import { Session } from './webdriver.mjs';
 
 const need = (name) => {
@@ -51,7 +52,7 @@ function localCall(address, method, params) {
       m.error ? fail(new Error(m.error.message)) : ok(m.result);
     });
     c.once('error', fail);
-    c.write('{"jsonrpc":"2.0","id":1,"method":"core.hello","params":{"protocol":"0.22","client":{"name":"e2e","version":"0"}}}\n');
+    c.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'core.hello', params: { protocol: PROTOCOL_VERSION, client: { name: 'e2e', version: '0' } } }) + '\n');
     c.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method, params }) + '\n');
   });
 }
@@ -140,7 +141,7 @@ after(async () => {
     const c = net.connect(socket);
     c.once('error', () => done());
     c.once('connect', () => {
-      c.write('{"jsonrpc":"2.0","id":1,"method":"core.hello","params":{"protocol":"0.22","client":{"name":"e2e","version":"0"}}}\n');
+      c.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'core.hello', params: { protocol: PROTOCOL_VERSION, client: { name: 'e2e', version: '0' } } }) + '\n');
       c.write('{"jsonrpc":"2.0","id":2,"method":"core.shutdown","params":{}}\n');
     });
     c.once('close', () => done());

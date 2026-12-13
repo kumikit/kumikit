@@ -6,6 +6,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use kumikit_protocol::PROTOCOL_VERSION;
 use kumikit_shell::proxy::{LocalProxies, Target};
 use kumikit_shell::remote;
 use serde_json::{Value, json};
@@ -21,7 +22,7 @@ async fn local_call(address: &str, calls: &[(&str, Value)]) -> Vec<Value> {
     let stream = kumikit_shell::transport::connect(address).await.unwrap();
     let mut s = BufReader::new(stream);
     let mut out = Vec::new();
-    let hello = json!({"protocol":"0.22", "client": {"name": "shell-test", "version": "0"}});
+    let hello = json!({"protocol": PROTOCOL_VERSION.to_string(), "client": {"name": "shell-test", "version": "0"}});
     for (i, (method, params)) in std::iter::once(&("core.hello", hello))
         .chain(calls.iter())
         .enumerate()
@@ -128,7 +129,7 @@ async fn a_tls_core_s_loopback_port_is_served_on_a_local_port() {
         let mut ws = remote::connect(&core_addr, fingerprint, &paired.token)
             .await
             .unwrap();
-        let hello = json!({"protocol":"0.22", "client": {"name": "shell-test", "version": "0"}});
+        let hello = json!({"protocol": PROTOCOL_VERSION.to_string(), "client": {"name": "shell-test", "version": "0"}});
         ws_call(&mut ws, 1, "core.hello", hello).await;
         let opened = ws_call(&mut ws, 2, "proxy.open", json!({"port": port})).await;
         let id = opened["result"]["id"].as_str().unwrap().to_owned();

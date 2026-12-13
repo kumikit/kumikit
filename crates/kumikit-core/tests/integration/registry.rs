@@ -7,6 +7,7 @@ use crate::support;
 use std::path::PathBuf;
 
 use kumikit_plugin_host::package::SigningKey;
+use kumikit_protocol::PROTOCOL_VERSION;
 use kumikit_test_registry_fixture::{Fixture, Server, serve};
 use serde_json::{Value, json};
 use support::{Client, Core, DEADLINE, Dirs};
@@ -93,7 +94,7 @@ async fn serve_makes_no_registry_request() {
         let hello = c
             .call(
                 "core.hello",
-                json!({"protocol":"0.22", "client": {"name": "t", "version": "0"}}),
+                json!({"protocol": PROTOCOL_VERSION.to_string(), "client": {"name": "t", "version": "0"}}),
             )
             .await;
         assert!(

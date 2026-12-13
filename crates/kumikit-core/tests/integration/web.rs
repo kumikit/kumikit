@@ -8,6 +8,7 @@
 use crate::support;
 
 use futures_util::{SinkExt, StreamExt};
+use kumikit_protocol::PROTOCOL_VERSION;
 use serde_json::{Value, json};
 use support::{Client, Core, DEADLINE, Dirs, RemoteInfo, tls};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -318,7 +319,7 @@ async fn the_socket_takes_the_cookie_only_from_this_cores_page() {
         // Authenticated by the cookie: the first message is core.hello.
         let mut ws = browser_ws(&info, &origin(&info), Some(&cookie)).await.unwrap();
         ws.send(Message::text(
-            json!({"jsonrpc":"2.0","id":1,"method":"core.hello","params":{"protocol":"0.22","client":{"name":"t","version":"0"}}}).to_string(),
+            json!({"jsonrpc":"2.0","id":1,"method":"core.hello","params":{"protocol": PROTOCOL_VERSION.to_string(),"client":{"name":"t","version":"0"}}}).to_string(),
         ))
         .await
         .unwrap();
@@ -327,7 +328,7 @@ async fn the_socket_takes_the_cookie_only_from_this_cores_page() {
                 break serde_json::from_str::<Value>(t.as_str()).unwrap();
             }
         };
-        assert_eq!(hello["result"]["protocol"], "0.22", "{hello}");
+        assert_eq!(hello["result"]["protocol"], PROTOCOL_VERSION.to_string(), "{hello}");
 
         // Signing out revokes the device: its socket closes and the cookie stops working.
         let o = origin(&info);
