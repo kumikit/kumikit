@@ -858,7 +858,7 @@ impl Kernel {
         }
     }
 
-    async fn end_live_session(&self, id: &ThreadId) {
+    pub(crate) async fn end_live_session(&self, id: &ThreadId) {
         let old_session = self.lock_sessions().remove(id);
         self.gateway_revoke(id);
         if let Some(session) = old_session

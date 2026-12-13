@@ -478,6 +478,9 @@ fn encode<T: serde::Serialize>(value: &T) -> String {
 }
 
 fn kernel_err(e: KernelError) -> RpcError {
+    if let KernelError::ConflictWithFiles { message, conflicts } = e {
+        return RpcError::with_conflicts(ErrorCode::Conflict, message, conflicts);
+    }
     if e.code() == ErrorCode::Internal {
         tracing::error!(error = %e, "request failed");
     }
@@ -836,6 +839,38 @@ impl Conn {
                     .await
                     .map_err(kernel_err)?;
                 reply::<m::WorkspaceGitWorktreeCreate>(created)
+            }
+            m::WorkspaceGitWorktreeStatus::NAME => {
+                let p = parse::<m::WorkspaceGitWorktreeStatus>(params)?;
+                let status = k
+                    .workspace_git_worktree_status(&p.workspace, &p.path)
+                    .await
+                    .map_err(kernel_err)?;
+                reply::<m::WorkspaceGitWorktreeStatus>(status)
+            }
+            m::WorkspaceGitMerge::NAME => {
+                let p = parse::<m::WorkspaceGitMerge>(params)?;
+                let merged = k
+                    .workspace_git_merge(&p.workspace, &p.path)
+                    .await
+                    .map_err(kernel_err)?;
+                reply::<m::WorkspaceGitMerge>(merged)
+            }
+            m::WorkspaceGitWorktreeRemove::NAME => {
+                let p = parse::<m::WorkspaceGitWorktreeRemove>(params)?;
+                let removed = k
+                    .workspace_git_worktree_remove(&p.workspace, &p.path, p.delete_branch)
+                    .await
+                    .map_err(kernel_err)?;
+                reply::<m::WorkspaceGitWorktreeRemove>(removed)
+            }
+            m::WorkspaceGitWorktreeRecreate::NAME => {
+                let p = parse::<m::WorkspaceGitWorktreeRecreate>(params)?;
+                let recreated = k
+                    .workspace_git_worktree_recreate(&p.workspace, &p.thread)
+                    .await
+                    .map_err(kernel_err)?;
+                reply::<m::WorkspaceGitWorktreeRecreate>(recreated)
             }
             m::WorkspaceFilesList::NAME => {
                 let p = parse::<m::WorkspaceFilesList>(params)?;
