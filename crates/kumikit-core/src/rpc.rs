@@ -891,7 +891,7 @@ impl Conn {
             m::ThreadUpdate::NAME => {
                 let p = parse::<m::ThreadUpdate>(params)?;
                 let thread = k
-                    .thread_update(
+                    .thread_update_with_detach(
                         &p.thread,
                         p.provider,
                         p.model,
@@ -899,6 +899,7 @@ impl Conn {
                         p.title,
                         p.handoff,
                         p.options,
+                        p.detach_worktree,
                     )
                     .await
                     .map_err(kernel_err)?;
@@ -1728,21 +1729,31 @@ fn process_rpc_err(e: ProcessError) -> RpcError {
     }
 }
 
-/// The workspace a `workspace`-scoped call acts for: required, open, with its root.
+/// The workspace (and optional thread checkout root) a `workspace`-scoped call acts for:
+/// required, open, with its effective checkout root (worktree path when the thread has
+/// one, else the workspace root; ADR 0050).
 async fn acting_workspace(
     kernel: &Kernel,
     scoped: bool,
     workspace: Option<&WorkspaceId>,
+    thread: Option<&kumikit_protocol::model::ThreadId>,
 ) -> Result<Option<kumikit_plugin_host::runtime::WorkspaceRef>, RpcError> {
     if !scoped {
         return Ok(None);
     }
     let id = workspace
         .ok_or_else(|| RpcError::new(ErrorCode::InvalidParams, "this call needs a workspace"))?;
-    let ws = kernel.workspace_get(id).await.map_err(kernel_err)?;
+    let (ws, root) = kernel
+        .resolve_checkout_root(id, thread)
+        .await
+        .map_err(kernel_err)?;
+    let root = root
+        .to_str()
+        .ok_or_else(|| RpcError::new(ErrorCode::InvalidParams, "checkout root is not UTF-8"))?
+        .to_owned();
     Ok(Some(kumikit_plugin_host::runtime::WorkspaceRef {
         id: ws.id.0,
-        root: ws.root,
+        root,
     }))
 }
 
@@ -1756,7 +1767,7 @@ async fn run_command_call(
     let scoped = host
         .command_scope(&p.plugin, &p.command)
         .map_err(crate::plugins::host_err)?;
-    let workspace = acting_workspace(kernel, scoped, p.workspace.as_ref()).await?;
+    let workspace = acting_workspace(kernel, scoped, p.workspace.as_ref(), p.thread.as_ref()).await?;
     let args = p.args.unwrap_or_else(|| Value::Object(Default::default()));
     let (message, view) = host
         .run_command_with_confirmer(&p.plugin, &p.command, &args, workspace, confirmer)
@@ -1786,7 +1797,18 @@ async fn run_plugin_method(
         Some(Value::String(w)) => Some(WorkspaceId(w.clone())),
         _ => None,
     };
-    let workspace = acting_workspace(kernel, scoped, workspace.as_ref()).await?;
+    let thread = match params.get("thread") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(t)) if !t.is_empty() => Some(kumikit_protocol::model::ThreadId(t.clone())),
+        Some(_) if scoped => {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "thread must be a non-empty string",
+            ));
+        }
+        Some(_) => None,
+    };
+    let workspace = acting_workspace(kernel, scoped, workspace.as_ref(), thread.as_ref()).await?;
     host.call_method_with_confirmer(plugin, name, &params, workspace, confirmer)
         .await
         .map_err(crate::plugins::host_err)

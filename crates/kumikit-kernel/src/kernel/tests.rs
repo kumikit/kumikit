@@ -548,3 +548,97 @@ async fn fs_list_caps_large_directories() {
     assert_eq!(res.entries[0].name, "dir-0000");
     assert_eq!(res.entries[499].name, "dir-0499");
 }
+
+#[tokio::test]
+async fn resolve_checkout_root_uses_worktree_and_checks_workspace_membership() {
+    let e = env().await;
+    let ws_a_dir = e.dir.path().join("ws-a");
+    let ws_b_dir = e.dir.path().join("ws-b");
+    let wt_dir = e.dir.path().join("wt-a");
+    std::fs::create_dir_all(&ws_a_dir).unwrap();
+    std::fs::create_dir_all(&ws_b_dir).unwrap();
+    std::fs::create_dir_all(&wt_dir).unwrap();
+
+    let ws_a = e
+        .kernel
+        .workspace_open(ws_a_dir.to_str().unwrap())
+        .await
+        .unwrap();
+    let ws_b = e
+        .kernel
+        .workspace_open(ws_b_dir.to_str().unwrap())
+        .await
+        .unwrap();
+
+    // Without a thread: workspace root.
+    let (resolved_ws, root) = e.kernel.resolve_checkout_root(&ws_a.id, None).await.unwrap();
+    assert_eq!(resolved_ws.id, ws_a.id);
+    assert_eq!(root, PathBuf::from(&ws_a.root));
+
+    // Thread without a worktree: workspace root.
+    let plain = e
+        .kernel
+        .thread_insert(&ws_a.id, "p".into(), "m".into(), None, None)
+        .await
+        .unwrap();
+    let (_, root) = e
+        .kernel
+        .resolve_checkout_root(&ws_a.id, Some(&plain.id))
+        .await
+        .unwrap();
+    assert_eq!(root, PathBuf::from(&ws_a.root));
+
+    // Thread with a worktree: worktree root.
+    let wt_thread = e
+        .kernel
+        .thread_insert_with_worktree(
+            &ws_a.id,
+            "p".into(),
+            "m".into(),
+            Some("wt".into()),
+            None,
+            Some(wt_dir.to_str().unwrap().into()),
+        )
+        .await
+        .unwrap();
+    let (_, root) = e
+        .kernel
+        .resolve_checkout_root(&ws_a.id, Some(&wt_thread.id))
+        .await
+        .unwrap();
+    assert_eq!(
+        root,
+        PathBuf::from(wt_thread.worktree_path.as_deref().unwrap())
+    );
+
+    // Thread belonging to another workspace is refused with invalid_params.
+    let err = e
+        .kernel
+        .resolve_checkout_root(&ws_b.id, Some(&wt_thread.id))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), kumikit_protocol::ErrorCode::InvalidParams);
+
+    // Removing the worktree directory makes checkout resolution fail with not_found.
+    std::fs::remove_dir_all(&wt_dir).unwrap();
+    let err = e
+        .kernel
+        .resolve_checkout_root(&ws_a.id, Some(&wt_thread.id))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), kumikit_protocol::ErrorCode::NotFound);
+
+    // Detaching clears worktree_path while keeping the thread; checkout falls back to ws root.
+    let detached = e
+        .kernel
+        .thread_update_with_detach(&wt_thread.id, None, None, None, None, None, None, Some(true))
+        .await
+        .unwrap();
+    assert_eq!(detached.worktree_path, None);
+    let (_, root) = e
+        .kernel
+        .resolve_checkout_root(&ws_a.id, Some(&wt_thread.id))
+        .await
+        .unwrap();
+    assert_eq!(root, PathBuf::from(&ws_a.root));
+}

@@ -719,6 +719,42 @@ impl Kernel {
         Ok(row.workspace)
     }
 
+    /// Resolves the effective checkout root for a workspace-scoped plugin method or
+    /// command (`docs/spec/03-kernel.md`, ADR 0050).
+    ///
+    /// When `thread` is given, verifies that it belongs to `workspace` (`invalid_params`
+    /// otherwise) and, if the thread has a `worktree_path`, returns that canonical
+    /// worktree root instead of the workspace root.
+    pub async fn resolve_checkout_root(
+        &self,
+        workspace: &WorkspaceId,
+        thread: Option<&ThreadId>,
+    ) -> KernelResult<(Workspace, PathBuf)> {
+        let ws = self.workspace_get(workspace).await?;
+        let Some(tid) = thread else {
+            let root = PathBuf::from(&ws.root);
+            return Ok((ws, root));
+        };
+        let row = self.thread_row(tid).await?;
+        if row.thread.workspace != *workspace {
+            return Err(KernelError::InvalidParams(format!(
+                "thread {tid} does not belong to workspace {workspace}"
+            )));
+        }
+        let Some(wt) = row
+            .thread
+            .worktree_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            let root = PathBuf::from(&ws.root);
+            return Ok((ws, root));
+        };
+        let canon = canonical_dir(wt).await?;
+        Ok((ws, PathBuf::from(canon)))
+    }
+
     /// The workspace a thread belongs to.
     pub async fn thread_workspace(&self, thread: &ThreadId) -> KernelResult<WorkspaceId> {
         Ok(self.thread_row(thread).await?.thread.workspace)
