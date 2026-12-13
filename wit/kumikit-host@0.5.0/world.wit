@@ -1,0 +1,6 @@
+package kumikit:host@0.5.0;
+
+/// Additive host imports introduced in 0.5.0 (ADR 0050), linked for every plugin world.
+world extras {
+  import search;
+}

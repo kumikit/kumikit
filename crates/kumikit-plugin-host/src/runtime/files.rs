@@ -44,7 +44,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-fn io_err(e: std::io::Error) -> Error {
+pub(super) fn io_err(e: std::io::Error) -> Error {
     let code = match e.kind() {
         std::io::ErrorKind::NotFound => ErrorCode::NotFound,
         std::io::ErrorKind::AlreadyExists => ErrorCode::Conflict,
@@ -57,7 +57,7 @@ fn io_err(e: std::io::Error) -> Error {
 
 /// Validates and normalizes a workspace-relative path. Refuses NUL bytes, absolute paths,
 /// Windows prefixes and `..` components. `""` and `"."` normalize to an empty `PathBuf`.
-fn parse_rel(path: &str) -> Result<PathBuf, Error> {
+pub(super) fn parse_rel(path: &str) -> Result<PathBuf, Error> {
     if path.contains('\0') {
         return Err(err(
             ErrorCode::InvalidArgument,
@@ -109,13 +109,13 @@ fn parse_rel(path: &str) -> Result<PathBuf, Error> {
     Ok(out)
 }
 
-fn canonical_workspace(root: &Path) -> Result<PathBuf, Error> {
+pub(super) fn canonical_workspace(root: &Path) -> Result<PathBuf, Error> {
     fs::canonicalize(root).map_err(io_err)
 }
 
 /// Resolves an existing path inside `canonical_root`, verifying that neither any
 /// intermediate symlink nor the final target escapes `canonical_root`.
-fn resolve_existing(canonical_root: &Path, rel: &Path) -> Result<PathBuf, Error> {
+pub(super) fn resolve_existing(canonical_root: &Path, rel: &Path) -> Result<PathBuf, Error> {
     let mut cur = canonical_root.to_path_buf();
     for seg in rel.components() {
         cur.push(seg);
@@ -194,7 +194,7 @@ fn resolve_for_write(canonical_root: &Path, rel: &Path) -> Result<PathBuf, Error
     Ok(cur)
 }
 
-fn rel_slash(path: &Path) -> String {
+pub(super) fn rel_slash(path: &Path) -> String {
     path.components()
         .filter_map(|c| match c {
             Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
@@ -951,7 +951,7 @@ mod win_watch {
 // ---- host trait implementations ----
 
 impl HostState {
-    fn check_files_read(&self, op: &str) -> Result<PathBuf, Error> {
+    pub(super) fn check_files_read(&self, op: &str) -> Result<PathBuf, Error> {
         match self.id.grants.files {
             FilesGrant::ReadWorkspace | FilesGrant::Workspace => {}
             FilesGrant::None => {

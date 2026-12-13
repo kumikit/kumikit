@@ -2,7 +2,7 @@
 name = "kumikit-tool"
 description = "Guest-side SDK for Kumikit tool plugins (WASM components)"
 # The SDK has its own version, independent of the app (docs/spec/04-plugin-host.md#rust-sdk).
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

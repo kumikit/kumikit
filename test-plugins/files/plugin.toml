@@ -24,6 +24,12 @@ methods = [
   { name = "publish", scope = "core" },
   { name = "confirm", scope = "core" },
   { name = "list-no-ws", scope = "core" },
+  { name = "root", scope = "workspace" },
+  { name = "search-text", scope = "workspace" },
+  { name = "search-names", scope = "workspace" },
+]
+commands = [
+  { id = "root-cmd", title = "Report acting root", scope = "workspace" },
 ]
 topics = [
   { name = "changes", scope = "workspace" },

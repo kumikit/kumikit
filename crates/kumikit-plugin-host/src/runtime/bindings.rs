@@ -275,3 +275,20 @@ pub mod host_v4 {
         },
     });
 }
+
+/// `kumikit:host/extras@0.5.0`: workspace text and file-name search (ADR 0050),
+/// linked for every plugin world.
+#[allow(missing_docs, clippy::all)]
+pub mod host_v5 {
+    wasmtime::component::bindgen!({
+        path: [
+            "../../wit/kumikit-host@0.2.0",
+            "../../wit/kumikit-host@0.5.0",
+        ],
+        world: "kumikit:host/extras@0.5.0",
+        imports: { default: async },
+        with: {
+            "kumikit:host/types@0.2.0": super::base::kumikit::host::types,
+        },
+    });
+}
