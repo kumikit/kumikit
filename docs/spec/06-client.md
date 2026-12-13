@@ -158,6 +158,25 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   them. The app's capability names the main *webview*, so a plugin page gets none of the
   app's commands. On Linux the shell places plugin pages in a GTK overlay over the app's
   webview, as Tauri cannot place child webviews there.
+- **Page automation** ([ADR 0051](../decisions/0051-client-tools-and-webview-automation.md)):
+  for plugins granted `automate` (the UI kernel checks the grant), a fixed set of
+  operations on a plugin page: `webview_inspect(label)` → `{ url, title, text, elements }`
+  (visible text at most 32 KiB, at most 200 interactive elements, each `{ selector, role,
+  name, tag }`), `webview_click(label, selector)`, `webview_type(label, selector, text)`
+  (never submits), `webview_pick(label)` with `webview_pick_cancel(label)`, and
+  `webview_snapshot(label)` → `{ data, width, height }` (a base64 PNG of the visible page
+  at the webview's pixel size). The script is compiled into the shell; a plugin passes only
+  data (a selector of at most 1024 bytes, text of at most 64 KiB), embedded as JSON. It
+  runs in an isolated script world named `kumikit` on WebKitGTK and WKWebView, and in the
+  page's world on WebView2, which has no isolated world for it. What the page answers is
+  parsed into fixed shapes and cut to the limits in Rust. No element for a selector is
+  `not_found`. A pick highlights the element under the pointer; a click picks it, Escape
+  or a new page ends it. While a pick is on, and only then, the shell asks the page every
+  100 ms how it goes; the result comes on the webview's `events` channel as `picked {
+  element }` (`{ url, title, selector, tag, text, markup, bounds }`, text at most 2 KiB,
+  markup without scripts, event handlers or form values at most 4 KiB) or `pick_ended`.
+  Snapshots use the platform's own capture (`webkit_web_view_get_snapshot`,
+  `takeSnapshotWithConfiguration:`, `CapturePreview`).
 - **Port proxies** (ADR 0042): after the UI kernel called `proxy.open` on a connection,
   `proxy_listen(connection, id, port, ticket?)` returns the URL to load here. For the local
   core it is `http://localhost:<port>/`. For a core over TLS the shell listens on a free

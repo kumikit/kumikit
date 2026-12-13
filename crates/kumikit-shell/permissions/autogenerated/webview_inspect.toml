@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-webview-inspect"
+description = "Enables the webview_inspect command without any pre-configured scope."
+commands.allow = ["webview_inspect"]
+
+[[permission]]
+identifier = "deny-webview-inspect"
+description = "Denies the webview_inspect command without any pre-configured scope."
+commands.deny = ["webview_inspect"]

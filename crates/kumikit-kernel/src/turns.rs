@@ -1675,6 +1675,8 @@ impl Kernel {
             }
         };
         sink.close();
+        // Client tool calls end with the turn (ADR 0051).
+        self.client_tools_turn_ended(turn);
         let (outcome, error) = match ending {
             Ending::Done => (TurnOutcome::Done, None),
             Ending::Failed(m) => (TurnOutcome::Failed, Some(m)),

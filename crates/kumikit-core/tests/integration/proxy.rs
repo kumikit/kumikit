@@ -246,3 +246,66 @@ async fn a_remote_device_tunnels_a_loopback_port_once_the_user_allows_it() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn proxy_listeners_lists_a_port_the_test_opens_behind_the_same_gate() {
+    within(async {
+        let dirs = Dirs::new();
+        let (_core, info) = Core::start_remote(&dirs, &[], false).await;
+        let mut local = Client::hello(&dirs.address).await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        // A local connection may list ports. On Linux the test's own process owns it.
+        let listed = local.call("proxy.listeners", json!({})).await;
+        let mine = listed["listeners"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["port"] == port)
+            .cloned()
+            .unwrap_or_else(|| panic!("port {port} not in {listed}"));
+        assert_eq!(mine["address"], "127.0.0.1");
+        if cfg!(target_os = "linux") {
+            assert_eq!(mine["pid"], std::process::id());
+        }
+
+        // A paired device needs "Allow port forwarding over remote access", as for
+        // `proxy.open`.
+        let code = local.call("auth.pairing.create", json!({})).await["code"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let mut rws = support::ws(&info).await;
+        request(
+            &mut rws,
+            1,
+            "auth.pair",
+            json!({ "code": code, "deviceName": "Laptop" }),
+        )
+        .await;
+        request(
+            &mut rws,
+            2,
+            "core.hello",
+            json!({ "protocol": PROTOCOL_VERSION.to_string(), "client": { "name": "remote-test", "version": "0" } }),
+        )
+        .await;
+        let refused = request(&mut rws, 3, "proxy.listeners", json!({})).await;
+        assert_eq!(err_code(&refused), "permission_denied", "{refused}");
+        local
+            .call("core.config.set", json!({ "allowRemotePorts": true }))
+            .await;
+        let listed = request(&mut rws, 4, "proxy.listeners", json!({})).await;
+        assert!(
+            listed["result"]["listeners"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|l| l["port"] == port),
+            "{listed}"
+        );
+        drop(listener);
+    })
+    .await;
+}

@@ -38,6 +38,9 @@ const KNOWN: ReadonlySet<string> = new Set<ErrorCode>([
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: RpcError) => void };
 
+/** Notifications the client sends. */
+export type ClientNotification = 'client.focus';
+
 /** A notification from the core. */
 export type NotificationMessage = {
   [N in keyof Notifications]: { method: N; params: Notifications[N] };
@@ -69,6 +72,12 @@ export class RpcClient {
         reject(new RpcError('disconnected', String(e)));
       });
     });
+  }
+
+  /** Sends a notification: no id, no answer (`client.focus`). Dropped once closed. */
+  notify<N extends ClientNotification>(method: N, params: Notifications[N]): void {
+    if (this.#closed) return;
+    this.send(JSON.stringify({ jsonrpc: '2.0', method, params })).catch(() => {});
   }
 
   /** Handles one line from the core. Lines that are not JSON-RPC are ignored. */

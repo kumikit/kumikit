@@ -22,7 +22,8 @@ pub trait Method {
     type Result: Serialize + DeserializeOwned + TS + 'static;
 }
 
-/// A notification the core sends: name and params.
+/// A notification: name and params. The core sends all of them except `client.focus`,
+/// which the client sends.
 pub trait NotificationMethod {
     /// The wire name, for example `events.event`.
     const NAME: &'static str;
@@ -273,6 +274,14 @@ methods! {
         /// `plugin.logs`: a plugin's recent log lines, kept in memory by this core run
         /// (since 0.21).
         PluginLogs = "plugin.logs" (PluginLogsParams) -> PluginLogsResult;
+        /// `proxy.listeners`: the TCP ports listening on the core machine's loopback and
+        /// wildcard addresses (since 0.24).
+        ProxyListeners = "proxy.listeners" (Empty) -> ProxyListenersResult;
+        /// `tool.client.register`: the agent tools this client's UI plugins serve; replaces
+        /// the connection's earlier list (since 0.24, ADR 0051).
+        ToolClientRegister = "tool.client.register" (ToolClientRegisterParams) -> Empty;
+        /// `tool.client.result`: the answer to a `tool.client.call` (since 0.24).
+        ToolClientResult = "tool.client.result" (ToolClientResultParams) -> Empty;
     }
     notifications {
         /// `events.event`: one event on a subscribed topic.
@@ -283,6 +292,13 @@ methods! {
         /// `confirm.requested`: a plugin method or command on this connection asks the
         /// user to confirm an action (since 0.15).
         ConfirmRequested = "confirm.requested" (ConfirmRequest);
+        /// `client.focus`: sent by the client, not the core, when its active tab changes;
+        /// names the thread it shows, if any (since 0.24, ADR 0051).
+        ClientFocus = "client.focus" (ClientFocusParams);
+        /// `tool.client.call`: an agent calls a tool this client registered (since 0.24).
+        ToolClientCall = "tool.client.call" (ToolClientCallParams);
+        /// `tool.client.cancel`: the call's turn ended; stop working on it (since 0.24).
+        ToolClientCancel = "tool.client.cancel" (ToolClientCancelParams);
     }
 }
 
@@ -2321,9 +2337,162 @@ impl std::fmt::Debug for ProxyAttachParams {
     }
 }
 
+/// One TCP listener in `proxy.listeners` (since 0.24).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct PortListener {
+    /// The port.
+    pub port: u16,
+    /// The address it listens on: `127.0.0.1`, `::1`, `0.0.0.0` or `::`.
+    pub address: String,
+    /// The listening process, when the core can see it (its own user's processes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    /// The process's name, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<String>,
+}
+
+/// Result of `proxy.listeners` (since 0.24).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyListenersResult {
+    /// One entry per port, lowest port first.
+    pub listeners: Vec<PortListener>,
+}
+
+/// Whether a tool only reads or also changes something; a `write` tool needs an approval.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolEffect {
+    /// Reads only.
+    Read,
+    /// Changes something (the default).
+    #[default]
+    Write,
+}
+
+/// A tool a client's UI plugin serves (`tool.client.register`, since 0.24).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct ClientTool {
+    /// The UI plugin's id.
+    pub plugin: String,
+    /// The tool's name within the plugin.
+    pub name: String,
+    /// Display title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// What the tool does, for the agent.
+    pub description: String,
+    /// JSON Schema of the input.
+    #[ts(type = "unknown")]
+    pub input_schema: serde_json::Value,
+    /// `read` or `write` (default).
+    #[serde(default)]
+    pub effect: ToolEffect,
+}
+
+/// Params of `tool.client.register` (since 0.24).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolClientRegisterParams {
+    /// Every tool this connection serves; an empty list unregisters them all.
+    pub tools: Vec<ClientTool>,
+}
+
+/// Params of `client.focus` (since 0.24).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct ClientFocusParams {
+    /// The thread the client's active tab shows; absent for any other tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadId>,
+}
+
+/// Params of `tool.client.call` (since 0.24).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolClientCallParams {
+    /// Call id, passed back in `tool.client.result`.
+    pub id: String,
+    /// The UI plugin that serves the tool.
+    pub plugin: String,
+    /// The tool's name within the plugin.
+    pub tool: String,
+    /// The calling agent's thread.
+    pub thread: ThreadId,
+    /// Its workspace.
+    pub workspace: WorkspaceId,
+    /// The input, valid against the tool's schema.
+    #[ts(type = "unknown")]
+    pub input: serde_json::Value,
+}
+
+/// One item of a tool result: MCP `text` or `image` content (since 0.24).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ToolContent {
+    /// Text.
+    Text {
+        /// The text.
+        text: String,
+    },
+    /// An image.
+    Image {
+        /// Base64 of the image bytes.
+        data: String,
+        /// Its type, for example `image/png`.
+        #[serde(rename = "mimeType")]
+        mime_type: String,
+    },
+}
+
+/// Params of `tool.client.result` (since 0.24): `content`, or `error` when the call failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct ToolClientResultParams {
+    /// Call id from `tool.client.call`.
+    pub id: String,
+    /// The result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<Vec<ToolContent>>,
+    /// Why the call failed, for the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Params of `tool.client.cancel` (since 0.24).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolClientCancelParams {
+    /// Call id from `tool.client.call`.
+    pub id: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_content_is_mcp_content() {
+        let image: ToolContent =
+            serde_json::from_str(r#"{"type":"image","data":"AAA=","mimeType":"image/png"}"#)
+                .unwrap();
+        assert_eq!(
+            image,
+            ToolContent::Image {
+                data: "AAA=".into(),
+                mime_type: "image/png".into()
+            }
+        );
+        let text = serde_json::to_string(&ToolContent::Text { text: "hi".into() }).unwrap();
+        assert_eq!(text, r#"{"type":"text","text":"hi"}"#);
+    }
 
     #[test]
     fn proxy_secrets_stay_out_of_debug_output() {

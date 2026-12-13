@@ -114,6 +114,10 @@ export function createContext(k: Kernel, id: string, dispose: (() => void)[]): P
       insert: async (text, options) => k.insertIntoComposer(text, options?.address),
       register: (address, handler) => keep(k.registerComposer(address, handler)),
     },
+    tools: {
+      // Agent tools this plugin declared (ADR 0051); a disabled plugin stops serving them.
+      handle: (name, handler) => keep(k.clientTools.handle(id, name, handler)),
+    },
     ui: {
       markdown: (el, text) => renderMarkdown(el, text),
       renderItem(el: HTMLElement, props: RendererProps): Unmount {
@@ -184,6 +188,7 @@ export function createContext(k: Kernel, id: string, dispose: (() => void)[]): P
         if (proxy) keep(() => void proxy.close());
         return proxy;
       },
+      listPorts: (options) => k.listPorts(id, options?.connection),
       popover: (anchor, content, options) =>
         openOverlay(k.slots, {
           kind: 'popover',

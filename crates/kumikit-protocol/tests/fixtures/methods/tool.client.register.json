@@ -1,0 +1,44 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "method": "tool.client.register",
+    "params": {
+      "tools": [
+        {
+          "plugin": "example.ui-browser",
+          "name": "read",
+          "title": "Read the page",
+          "description": "The page's address, title, text and interactive elements.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {}
+          },
+          "effect": "read"
+        },
+        {
+          "plugin": "example.ui-browser",
+          "name": "click",
+          "description": "Clicks an element.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "selector": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "selector"
+            ]
+          },
+          "effect": "write"
+        }
+      ]
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "result": {}
+  }
+]

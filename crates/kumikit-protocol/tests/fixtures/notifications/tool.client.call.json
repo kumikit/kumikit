@@ -1,0 +1,14 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "method": "tool.client.call",
+    "params": {
+      "id": "ct-1",
+      "plugin": "example.ui-browser",
+      "tool": "read",
+      "thread": "01JCTH00000000000000000001",
+      "workspace": "01JCWS00000000000000000001",
+      "input": {}
+    }
+  }
+]

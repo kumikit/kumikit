@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Kernel } from '../src/app.svelte';
 import type { ClientPluginEntry, LineConnection, PlatformWebviews, WebviewBounds, WebviewPageEvent } from '../src/platform/index';
-import { PluginWebviews, webviewUrl } from '../src/plugins/webviews';
+import { fitSnapshot, PluginWebviews, snapshotSize, webviewUrl } from '../src/plugins/webviews';
 import { FakeCore, platformOf, settle } from './fake-core';
 
 type Call = { op: string; label?: string; arg?: unknown };
@@ -240,5 +240,137 @@ describe('Kernel.openPort', () => {
     core.handle('proxy.open', () => ({ error: { code: 'permission_denied', message: 'port forwarding is disabled over remote access' } }));
     const k = await kernel(core, [uiEntry('acme.web', { ports: true })]);
     await expect(k.openPort('acme.web', 8080)).rejects.toThrow(/disabled/);
+  });
+});
+
+/** A fake shell that also automates pages (ADR 0051). */
+function automatingShell() {
+  const base = fakeShell();
+  const shell: PlatformWebviews = {
+    ...base.shell,
+    async inspect(label) {
+      base.calls.push({ op: 'inspect', label });
+      return { url: 'https://example.com/', title: 'Example', text: 'Hello', elements: [{ selector: '#go', role: 'button', name: 'Go', tag: 'button' }] };
+    },
+    async click(label, selector) {
+      base.calls.push({ op: 'click', label, arg: selector });
+      if (selector === '#missing') throw Object.assign(new Error('no element matches #missing'), { code: 'not_found' });
+    },
+    async type(label, selector, text) {
+      base.calls.push({ op: 'type', label, arg: [selector, text] });
+    },
+    async pick(label) {
+      base.calls.push({ op: 'pick', label });
+    },
+    async pickCancel(label) {
+      base.calls.push({ op: 'pick_cancel', label });
+    },
+    async snapshot(label) {
+      base.calls.push({ op: 'snapshot', label });
+      return { data: 'A'.repeat(400), width: 4096, height: 1024 };
+    },
+  };
+  return { ...base, shell };
+}
+
+describe('page automation', () => {
+  it('needs the automate grant', async () => {
+    const { shell, calls } = automatingShell();
+    const w = new PluginWebviews(shell, () => {});
+    const h = w.open('acme.web', box({ x: 0, y: 0, width: 100, height: 100 }), { url: 'https://example.com/' })!;
+    await expect(h.inspect!()).rejects.toThrow(/automate = true/);
+    await expect(h.click!('#go')).rejects.toThrow(/automate = true/);
+    await expect(h.type!('#q', 'x')).rejects.toThrow(/automate = true/);
+    await expect(h.pick!()).rejects.toThrow(/automate = true/);
+    await expect(h.snapshot!()).rejects.toThrow(/automate = true/);
+    await settle();
+    expect(calls.map((c) => c.op)).toEqual(['create']);
+  });
+
+  it('inspects, clicks and types through the shell, and checks the arguments', async () => {
+    const { shell, calls } = automatingShell();
+    const w = new PluginWebviews(shell, () => {});
+    const h = w.open('acme.web', box({ x: 0, y: 0, width: 100, height: 100 }), { url: 'https://example.com/' }, true)!;
+    expect((await h.inspect!()).elements[0]!.selector).toBe('#go');
+    await h.click!('#go');
+    await expect(h.click!('#missing')).rejects.toThrow(/no element/);
+    await h.type!('#q', 'kumikit');
+    await expect(h.click!('')).rejects.toThrow(/selector/);
+    await expect(h.type!('#q', 'x'.repeat(70_000))).rejects.toThrow(/64 KiB/);
+    expect(calls.slice(1)).toEqual([
+      { op: 'inspect', label: 'plugin-web-1' },
+      { op: 'click', label: 'plugin-web-1', arg: '#go' },
+      { op: 'click', label: 'plugin-web-1', arg: '#missing' },
+      { op: 'type', label: 'plugin-web-1', arg: ['#q', 'kumikit'] },
+    ]);
+    h.close();
+    await expect(h.inspect!()).rejects.toThrow(/closed/);
+  });
+
+  it('resolves a pick from the page event, which plugins do not see as an event', async () => {
+    const { shell, events } = automatingShell();
+    const w = new PluginWebviews(shell, () => {});
+    const h = w.open('acme.web', box({ x: 0, y: 0, width: 100, height: 100 }), { url: 'https://example.com/' }, true)!;
+    const seen: WebviewEvent[] = [];
+    h.onEvent((e) => seen.push(e));
+    await settle();
+    const first = h.pick!();
+    await settle();
+    // A second pick ends the first one without an element.
+    const second = h.pick!();
+    await expect(first).resolves.toBeUndefined();
+    const element = { url: 'https://example.com/', title: 'Example', selector: 'h1', tag: 'h1', text: 'Hello', markup: '<h1>Hello</h1>', bounds: { x: 1, y: 2, width: 3, height: 4 } };
+    events.get('plugin-web-1')!({ kind: 'picked', element });
+    await expect(second).resolves.toEqual(element);
+    const third = h.pick!();
+    await settle();
+    events.get('plugin-web-1')!({ kind: 'pick_ended' });
+    await expect(third).resolves.toBeUndefined();
+    expect(seen).toEqual([]);
+  });
+
+  it('fits snapshots within 2048 px and 5 MiB', async () => {
+    expect(snapshotSize(1280, 720)).toEqual({ width: 1280, height: 720 });
+    expect(snapshotSize(4096, 1024)).toEqual({ width: 2048, height: 512 });
+    expect(snapshotSize(1000, 3000)).toEqual({ width: 683, height: 2048 });
+    const scaled: [number, number][] = [];
+    const scale = async (_png: { data: string }, width: number, height: number) => {
+      scaled.push([width, height]);
+      return { data: 'B'.repeat(100), width, height };
+    };
+    const { shell } = automatingShell();
+    const w = new PluginWebviews(shell, () => {}, scale);
+    const h = w.open('acme.web', box({ x: 0, y: 0, width: 100, height: 100 }), { url: 'https://example.com/' }, true)!;
+    expect(await h.snapshot!()).toEqual({ data: 'B'.repeat(100), mimeType: 'image/png', width: 2048, height: 512 });
+    expect(scaled).toEqual([[2048, 512]]);
+    // Still too large at that size: smaller again.
+    const big = 'C'.repeat(7 * 1024 * 1024);
+    let calls = 0;
+    const shrinking = async (_png: { data: string }, width: number, height: number) => ({ data: ++calls < 2 ? big : 'D', width, height });
+    const shot = await fitSnapshot({ data: big, width: 1000, height: 1000 }, shrinking);
+    expect(shot.width).toBe(490);
+    await expect(fitSnapshot({ data: big, width: 10, height: 10 }, async (_p, width, height) => ({ data: big, width, height }))).rejects.toThrow(/5 MiB/);
+  });
+});
+
+describe('Kernel.listPorts', () => {
+  it('needs the ports grant and asks the core', async () => {
+    const core = new FakeCore();
+    core.handle('proxy.listeners', () => ({ listeners: [{ port: 5173, address: '127.0.0.1', pid: 42, process: 'node' }] }));
+    const k = await kernel(core, [uiEntry('acme.web', { ports: true }), uiEntry('acme.plain', {})]);
+    await expect(k.listPorts('acme.plain')).rejects.toThrow(/ports = true/);
+    expect(core.requests.some((r) => r.method === 'proxy.listeners')).toBe(false);
+    expect(await k.listPorts('acme.web')).toEqual([{ port: 5173, address: '127.0.0.1', pid: 42, process: 'node' }]);
+  });
+
+  it('gives pages automation only with the grant', async () => {
+    const { shell, calls } = automatingShell();
+    const el = box({ x: 0, y: 0, width: 10, height: 10 });
+    const k = await kernel(new FakeCore(), [uiEntry('acme.auto', { webview: true, automate: true }), uiEntry('acme.web', { webview: true })], { webviews: shell });
+    const auto = k.openWebview('acme.auto', el, { url: 'https://example.com/' })!;
+    const plain = k.openWebview('acme.web', el, { url: 'https://example.com/' })!;
+    await auto.inspect!();
+    await expect(plain.inspect!()).rejects.toThrow(/automate/);
+    expect(calls.filter((c) => c.op === 'inspect')).toHaveLength(1);
   });
 });

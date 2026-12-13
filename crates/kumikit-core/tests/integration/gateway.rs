@@ -144,6 +144,22 @@ impl Agent {
         }
     }
 
+    /// Reads until a notification named `method` arrives.
+    async fn notification(&mut self, method: &str) {
+        loop {
+            let line = self
+                .stdout
+                .next_line()
+                .await
+                .unwrap()
+                .expect("kumikit mcp ended");
+            let v: Value = serde_json::from_str(&line).unwrap();
+            if v["method"] == method {
+                return;
+            }
+        }
+    }
+
     async fn tool(&mut self, name: &str, args: Value) -> Value {
         self.call("tools/call", json!({ "name": name, "arguments": args }))
             .await["result"]
@@ -862,6 +878,168 @@ async fn plugin_dev_serves_the_authoring_guide_through_the_gateway() {
         assert_ne!(r["isError"], true, "{r}");
         c.call("thread.cancel", json!({ "thread": thread })).await;
         c.events_until("turn.ended").await;
+    })
+    .await;
+}
+
+/// A client tool (ADR 0051) the way a UI kernel registers it.
+fn client_tool(plugin: &str, name: &str, effect: &str) -> Value {
+    json!({
+        "plugin": plugin,
+        "name": name,
+        "description": format!("{name} the page"),
+        "inputSchema": { "type": "object", "properties": { "selector": { "type": "string" } } },
+        "effect": effect,
+    })
+}
+
+/// The window's side of one call: waits for `tool.client.call`, checks it, answers.
+async fn serve_one(w: &mut Client, tool: &str, thread: &str, result: Value) -> Value {
+    let call = w.notification("tool.client.call").await;
+    assert_eq!(call["tool"], tool, "{call}");
+    assert_eq!(call["thread"], thread);
+    let mut params = result;
+    params["id"] = call["id"].clone();
+    w.call("tool.client.result", params).await;
+    call
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_serves_tools_to_the_agent_of_the_thread_it_shows() {
+    within(async {
+        let dirs = Dirs::new();
+        let (_core, _) = Core::start_with_path(&dirs, Some(&bin_dir())).await;
+        let mut c = Client::hello(&dirs.address).await;
+        install(&mut c, &probe(&dirs, true)).await;
+        install(&mut c, &tool_plugin(&dirs)).await;
+        let ws = c.call("workspace.open", json!({ "path": dirs.workspace() })).await["workspace"].clone();
+        let (thread, record) = session(&mut c, &ws["id"]).await;
+
+        // A window registers its UI plugins' tools; one has a core tool's name.
+        let mut w = Client::hello(&dirs.address).await;
+        let bad = w
+            .request(
+                "tool.client.register",
+                json!({ "tools": [{ "plugin": "acme.browser", "name": "Bad Name", "description": "x", "inputSchema": {} }] }),
+            )
+            .await;
+        assert_eq!(bad["error"]["data"]["code"], "invalid_params", "{bad}");
+        w.call(
+            "tool.client.register",
+            json!({ "tools": [
+                client_tool("test.tool", "echo", "read"),
+                client_tool("acme.browser", "read", "read"),
+                client_tool("acme.browser", "click", "write"),
+                client_tool("acme.browser", "screenshot", "read"),
+            ] }),
+        )
+        .await;
+
+        let mut agent = Agent::start(&record);
+        agent.call("initialize", json!({ "protocolVersion": "2025-11-25", "capabilities": {} })).await;
+        assert_eq!(
+            tool_names(&mut agent).await,
+            [
+                "test_tool__echo",
+                "test_tool__cwd",
+                "test_tool__touch",
+                "acme_browser__read",
+                "acme_browser__click",
+                "acme_browser__screenshot",
+            ],
+            "the clashing client tool is skipped"
+        );
+
+        c.call("thread.send", json!({ "thread": thread, "input": { "text": "hang" } })).await;
+        c.events_until("turn.started").await;
+
+        // No window shows the thread yet.
+        let r = agent.tool("acme_browser__read", json!({})).await;
+        assert_eq!(r["isError"], true, "{r}");
+        assert_eq!(
+            r["content"][0]["text"],
+            "Open this thread in a Kumikit window to use `acme_browser__read`"
+        );
+        c.events_until("tool.finished").await;
+
+        w.notify("client.focus", json!({ "thread": thread })).await;
+        // A request after the notification proves the core has read it.
+        w.call("core.activity", json!({})).await;
+
+        let pending = tokio::spawn(async move {
+            let r = agent.tool("acme_browser__read", json!({ "selector": "h1" })).await;
+            (agent, r)
+        });
+        let call = serve_one(&mut w, "read", &thread, json!({ "content": [{ "type": "text", "text": "Hello" }] })).await;
+        assert_eq!(call["plugin"], "acme.browser");
+        assert_eq!(call["workspace"], ws["id"]);
+        assert_eq!(call["input"], json!({ "selector": "h1" }));
+        let (mut agent, r) = pending.await.unwrap();
+        assert_eq!(r, json!({ "content": [{ "type": "text", "text": "Hello" }], "isError": false }));
+        let events = c.events_until("tool.finished").await;
+        let started = events.iter().find(|e| e["kind"] == "tool.started").unwrap();
+        assert_eq!(started["data"]["source"], json!({ "plugin": "acme.browser", "tool": "read" }));
+
+        // Images go to the agent as MCP image content; the log keeps their size only.
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        let pending = tokio::spawn(async move {
+            let r = agent.tool("acme_browser__screenshot", json!({})).await;
+            (agent, r)
+        });
+        serve_one(&mut w, "screenshot", &thread, json!({ "content": [{ "type": "image", "data": png, "mimeType": "image/png" }] })).await;
+        let (mut agent, r) = pending.await.unwrap();
+        assert_eq!(r["content"][0], json!({ "type": "image", "data": png, "mimeType": "image/png" }), "{r}");
+        let events = c.events_until("tool.finished").await;
+        let output = events.iter().find(|e| e["kind"] == "tool.output").unwrap();
+        assert_eq!(output["data"]["chunk"], "[image: image/png, 70 bytes]");
+
+        // A failure the client reports reaches the agent as a tool error.
+        let pending = tokio::spawn(async move {
+            let r = agent.tool("acme_browser__read", json!({})).await;
+            (agent, r)
+        });
+        serve_one(&mut w, "read", &thread, json!({ "error": "no page is open" })).await;
+        let (mut agent, r) = pending.await.unwrap();
+        assert_eq!(r["isError"], true);
+        assert_eq!(r["content"][0]["text"], "no page is open");
+        c.events_until("tool.finished").await;
+
+        // A write tool waits for the approval before the client hears of it.
+        let pending = tokio::spawn(async move {
+            let r = agent.tool("acme_browser__click", json!({ "selector": "#go" })).await;
+            (agent, r)
+        });
+        let events = c.events_until("approval.requested").await;
+        let approval = events.last().unwrap()["data"]["approval"].clone();
+        assert_eq!(approval["detail"]["tool"], "acme_browser__click");
+        c.call("thread.respondApproval", json!({ "approval": approval["id"], "decision": "allow" })).await;
+        serve_one(&mut w, "click", &thread, json!({ "content": [{ "type": "text", "text": "clicked" }] })).await;
+        let (mut agent, r) = pending.await.unwrap();
+        assert_eq!(r["content"][0]["text"], "clicked", "{r}");
+
+        // Cancelling the turn cancels a call in flight.
+        let pending = tokio::spawn(async move {
+            let r = agent.tool("acme_browser__read", json!({})).await;
+            (agent, r)
+        });
+        let call = w.notification("tool.client.call").await;
+        c.call("thread.cancel", json!({ "thread": thread })).await;
+        let cancel = w.notification("tool.client.cancel").await;
+        assert_eq!(cancel["id"], call["id"]);
+        let (mut agent, r) = pending.await.unwrap();
+        assert_eq!(r["isError"], true, "{r}");
+        let late = w
+            .request("tool.client.result", json!({ "id": call["id"], "content": [] }))
+            .await;
+        assert_eq!(late["error"]["data"]["code"], "not_found", "{late}");
+
+        // When the window goes, its tools go, and the agent hears that the list changed.
+        drop(w);
+        agent.notification("notifications/tools/list_changed").await;
+        assert_eq!(
+            tool_names(&mut agent).await,
+            ["test_tool__echo", "test_tool__cwd", "test_tool__touch"]
+        );
     })
     .await;
 }

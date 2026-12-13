@@ -102,15 +102,30 @@ pub fn ui_needs(manifest: &serde_json::Value) -> UiNeeds {
         requires_core: strings(&manifest["requires"]["core"]),
         webview: ui["webview"].as_bool() == Some(true),
         ports: ui["ports"].as_bool() == Some(true),
+        automate: ui["automate"].as_bool() == Some(true),
+        tools: {
+            let mut names: Vec<String> = manifest["contributes"]["tools"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|t| t["name"].as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            names.sort();
+            names
+        },
     }
 }
 
 /// Whether `new` needs more than `old` (10-distribution, Updates): a new network host,
-/// inline code where there was none, or web pages or core ports where there were none.
+/// inline code where there was none, or web pages, core ports or page automation where
+/// there were none. New agent tools are shown but do not widen: they are contributions.
 pub fn widens(old: &UiNeeds, new: &UiNeeds) -> bool {
     new.network.iter().any(|h| !old.network.contains(h))
         || (new.webview && !old.webview)
         || (new.ports && !old.ports)
+        || (new.automate && !old.automate)
         || (new.isolation.as_deref() == Some("inline")
             && old.isolation.as_deref() != Some("inline"))
 }
@@ -647,6 +662,27 @@ slots = [{ slot = "inspector.tab", id = "p", title = "P" }]
         };
         assert!(widens(&web_only, &needs), "ports added");
         assert!(!widens(&needs, &needs));
+    }
+
+    #[test]
+    fn automation_widens_updates_and_tools_are_listed() {
+        let web = serde_json::json!({ "ui": { "entry": "i.js", "webview": true } });
+        let automated = serde_json::json!({
+            "ui": { "entry": "i.js", "webview": true, "automate": true },
+            "contributes": { "tools": [{ "name": "read" }, { "name": "click" }] }
+        });
+        let (web, automated) = (ui_needs(&web), ui_needs(&automated));
+        assert!(automated.automate && !web.automate);
+        assert_eq!(automated.tools, ["click", "read"]);
+        assert!(widens(&web, &automated), "automate asks again");
+        let more_tools = UiNeeds {
+            tools: vec!["back".into(), "click".into(), "read".into()],
+            ..automated.clone()
+        };
+        assert!(
+            !widens(&automated, &more_tools),
+            "new tools are shown, not asked for"
+        );
     }
 
     #[test]

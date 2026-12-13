@@ -3,6 +3,8 @@
  * served by a core, or the test relay in front of real cores.
  */
 
+import type { PageInfo, PickedElement } from '@kumikit/ui-sdk';
+
 /** What arrives on a connection, in order (the shell bridge's `Incoming`). */
 export type Incoming = { type: 'line'; line: string } | { type: 'closed'; reason: string };
 
@@ -46,7 +48,19 @@ export type WebviewPageEvent =
   | { kind: 'loaded'; url: string }
   | { kind: 'title'; title: string }
   | { kind: 'new_window'; url: string }
-  | { kind: 'blocked'; url: string };
+  | { kind: 'blocked'; url: string }
+  /** The user picked an element (`webview_pick`, ADR 0051). */
+  | { kind: 'picked'; element: PickedElement }
+  /** A pick ended without an element: cancelled, or the page went away. */
+  | { kind: 'pick_ended' };
+
+/** A PNG of a page's viewport at its device size, as the shell takes it. */
+export interface WebviewSnapshot {
+  /** Base64 of the PNG. */
+  data: string;
+  width: number;
+  height: number;
+}
 
 /** Native child webviews over the app page (ADR 0042), desktop only. */
 export interface PlatformWebviews {
@@ -61,6 +75,14 @@ export interface PlatformWebviews {
   setBounds(label: string, bounds: WebviewBounds): Promise<void>;
   navigate(label: string, url: string): Promise<void>;
   action(label: string, action: 'back' | 'forward' | 'reload' | 'show' | 'hide' | 'close'): Promise<void>;
+  // Page automation (ADR 0051): fixed operations compiled into the shell.
+  inspect?(label: string): Promise<PageInfo>;
+  click?(label: string, selector: string): Promise<void>;
+  type?(label: string, selector: string, text: string): Promise<void>;
+  /** Starts a pick; the result comes as a `picked` or `pick_ended` event. */
+  pick?(label: string): Promise<void>;
+  pickCancel?(label: string): Promise<void>;
+  snapshot?(label: string): Promise<WebviewSnapshot>;
 }
 
 /** A UI plugin or theme as the client plugin store lists it. */
@@ -88,6 +110,10 @@ export interface UiNeeds {
   webview?: boolean;
   /** Opens ports on a core's machine (ADR 0042). */
   ports?: boolean;
+  /** Reads and controls the pages it shows (ADR 0051). */
+  automate?: boolean;
+  /** The agent tools it serves (ADR 0051). */
+  tools?: string[];
 }
 
 /** A UI plugin or theme a registry offers (the shell's `client_registry_search`). */

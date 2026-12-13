@@ -2,8 +2,8 @@
 
 The protocol is the only contract between a client and a core. It is defined in Rust in
 `kumikit-protocol`; TypeScript types in `@kumikit/protocol` are generated from it and never
-edited by hand. The npm package's version follows the protocol version (protocol 0.23 is
-`@kumikit/protocol` 0.23.0), and it is published with the UI SDK
+edited by hand. The npm package's version follows the protocol version (protocol 0.24 is
+`@kumikit/protocol` 0.24.0), and it is published with the UI SDK
 ([07](07-ui-plugins.md#sdk-packages)).
 
 ## Transports
@@ -235,6 +235,39 @@ and both sides ignore fields they do not know.
 | `usage.summary` | `provider?` (qualified id), `days` (1–400, today included), `tzOffsetMinutes?` (the client's offset from UTC, east positive, −1080 to 1080; default 0) | `totals` (`{ inputTokens, outputTokens, cachedInputTokens, cost?, turns }`), `threads` (threads with a counted turn), `models` (`{ provider, model, …totals }`, most tokens first), `daily` (`{ date, tokens, cost? }`, the client's days, oldest first, days without usage left out). Counts the turns this core ran that reported usage, by the day they started ([03](03-kernel.md#usage)). `inputTokens` includes cached input; `cost` adds up the turns that reported one and is absent when none did. Out-of-range `days` or offset gives `invalid_params`. |
 | `usage.limits` | `provider?` | `providers`: `{ provider, limits?, observed? }` for every available provider in `provider.list` order, or the one asked for (`not_found` if unknown). `limits` is the latest snapshot (`{ plan?, account?, accountUrl?, windows }`, each window `{ id, label, group?, usedPercent (0–100), resetsAt?, model? }`); absent when none was reported or the provider said it has none. `observed` is when it was taken. |
 | `usage.refresh` | `provider` | `{ provider, limits?, observed }`. Asks the provider to read its plan limits now ([05](05-providers.md#usage-and-limits)). Within 60 s of the last refresh of that provider it returns the stored snapshot instead. `unsupported` for a provider without a reader (`ProviderInfo.readsLimits` absent), `plugin_failed` when the reader fails, `not_found` for an unknown provider. |
+
+### Additions in 0.24
+
+Client tools and port listing ([ADR 0051](../decisions/0051-client-tools-and-webview-automation.md),
+[03](03-kernel.md#client-tools)): agent tools that a client's UI plugins serve, and the
+ports listening on the core's machine.
+
+- `tool.client.register { tools }` → `{}`: replaces the tools this connection serves.
+  Each `ClientTool` is `{ plugin, name, title?, description, inputSchema, effect }`:
+  `plugin` a plugin id, `name` `[a-z0-9_]{1,32}`, the MCP name
+  (`<plugin with _ for . and ->__<name>`) at most 64 characters, `description` 1 to 4096
+  bytes, `inputSchema` a JSON Schema object of at most 64 KiB that compiles, `effect`
+  `read` or `write`. At most 256 tools; a duplicate or any bad entry refuses the whole
+  list with `invalid_params`. A connection starts with none and loses them when it closes.
+- `client.focus { thread? }`: a client → core notification (no `id`, no answer) that the
+  connection now shows `thread` in its active tab. A call to a client tool goes to the
+  connection that registered it and focused the calling thread most recently. Without
+  `thread` (another kind of tab) nothing changes.
+- `tool.client.call { id, plugin, tool, thread, workspace, input }`: a core → client
+  notification asking the connection to run one of its tools. `input` has been checked
+  against the schema and, for `write` tools, approved by the user.
+- `tool.client.result { id, content?, error? }` → `{}`: the answer. `content` is MCP
+  content: `{ type: "text", text }` or `{ type: "image", data, mimeType }` (base64 PNG,
+  JPEG, GIF or WebP, at most 5 MiB each). `error` wins over `content`. `not_found` when no
+  call by that id waits for this connection (it was cancelled or timed out).
+- `tool.client.cancel { id }`: a core → client notification that the call is void (its turn
+  ended, or it timed out after 60 s). The client stops and does not answer.
+- `proxy.listeners {}` → `{ listeners }`: the TCP ports listening on the core's machine on
+  a loopback or wildcard address (`127.0.0.1`, `::1`, `0.0.0.0`, `::`), one per port,
+  lowest first, at most 512. Each is `{ port, address, pid?, process? }`; the process is
+  given when the core can see it. Same gate as `proxy.open`: a paired remote connection
+  gets `permission_denied` while `allowRemotePorts` is false. `unsupported` where the
+  platform has no way to list them.
 
 ### Additions in 0.23
 
@@ -528,6 +561,12 @@ its files were removed).
 | `events.event` | One event on a subscribed topic (below) |
 | `core.pluginsChanged` | `plugins`, as in `core.hello` |
 | `confirm.requested` | `{ id, plugin, summary, detail? }` — a running plugin method or command asks the user to confirm an action (since 0.15) |
+| `tool.client.call` | `{ id, plugin, tool, thread, workspace, input }` — run one of this connection's client tools and answer with `tool.client.result` (since 0.24) |
+| `tool.client.cancel` | `{ id }` — that call is void; do not answer it (since 0.24) |
+
+One notification goes the other way, from client to core: `client.focus { thread? }`, the
+thread the client's active tab shows (since 0.24). A client sends it only after
+`core.hello`.
 
 ### Errors
 

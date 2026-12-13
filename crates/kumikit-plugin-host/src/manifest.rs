@@ -355,6 +355,15 @@ pub struct ToolEntry {
     pub effect: Effect,
 }
 
+/// A tool name: `[a-z0-9_]`, 1 to 32 characters. UI plugins' tools follow the same rule.
+pub fn is_tool_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
 /// A tool's MCP name: the plugin id with `.` and `-` as `_`, `__`, the tool's name.
 pub fn mcp_tool_name(plugin: &str, tool: &str) -> String {
     format!("{}__{tool}", plugin.replace(['.', '-'], "_"))
@@ -818,12 +827,7 @@ impl Manifest {
         }
         let mut seen = BTreeSet::new();
         for t in &self.contributes.tools {
-            let ok = !t.name.is_empty()
-                && t.name.len() <= 32
-                && t.name
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-            if !ok {
+            if !is_tool_name(&t.name) {
                 p.push(format!(
                     "tool name `{}` is not valid ([a-z0-9_], at most 32)",
                     t.name

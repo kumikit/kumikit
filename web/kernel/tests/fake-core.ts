@@ -10,6 +10,7 @@ type Handler = (params: Record<string, unknown>) => unknown;
 export class FakeCore {
   handlers = new Map<string, Handler>();
   requests: { method: string; params: Record<string, unknown> }[] = [];
+  notifications: { method: string; params: Record<string, unknown> }[] = [];
   /** Events per thread topic, replayed from `after` on subscribe. */
   logs = new Map<string, EventNotification[]>();
   connections = 0;
@@ -28,6 +29,7 @@ export class FakeCore {
     this.handle('workspace.list', () => ({ workspaces: [] }));
     this.handle('thread.list', () => ({ threads: [] }));
     this.handle('events.unsubscribe', () => ({}));
+    this.handle('tool.client.register', () => ({}));
     this.handle('events.subscribe', (p) => {
       const topic = String(p.topic);
       const after = Number(p.after);
@@ -71,7 +73,11 @@ export class FakeCore {
     this.#on = on;
     return {
       send: async (line) => {
-        const msg = JSON.parse(line) as { id: number; method: string; params: Record<string, unknown> };
+        const msg = JSON.parse(line) as { id?: number; method: string; params: Record<string, unknown> };
+        if (msg.id === undefined) {
+          this.notifications.push({ method: msg.method, params: msg.params });
+          return;
+        }
         this.requests.push({ method: msg.method, params: msg.params });
         const h = this.handlers.get(msg.method);
         const out = h ? h(msg.params) : { error: { code: 'method_not_found', message: msg.method } };

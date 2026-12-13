@@ -4,6 +4,7 @@ import type { AuthPairParams } from "./AuthPairParams";
 import type { AuthPairResult } from "./AuthPairResult";
 import type { AuthTokenParams } from "./AuthTokenParams";
 import type { AuthTokenResult } from "./AuthTokenResult";
+import type { ClientFocusParams } from "./ClientFocusParams";
 import type { CommandListResult } from "./CommandListResult";
 import type { CommandResult } from "./CommandResult";
 import type { CommandRunParams } from "./CommandRunParams";
@@ -47,6 +48,7 @@ import type { ProviderModelsParams } from "./ProviderModelsParams";
 import type { ProviderModelsResult } from "./ProviderModelsResult";
 import type { ProxyAttachParams } from "./ProxyAttachParams";
 import type { ProxyCloseParams } from "./ProxyCloseParams";
+import type { ProxyListenersResult } from "./ProxyListenersResult";
 import type { ProxyOpenParams } from "./ProxyOpenParams";
 import type { ProxyOpenResult } from "./ProxyOpenResult";
 import type { PtyCloseParams } from "./PtyCloseParams";
@@ -88,6 +90,10 @@ import type { ThreadSnapshot } from "./ThreadSnapshot";
 import type { ThreadSteerResult } from "./ThreadSteerResult";
 import type { ThreadUpdateParams } from "./ThreadUpdateParams";
 import type { ThreadUpdateResult } from "./ThreadUpdateResult";
+import type { ToolClientCallParams } from "./ToolClientCallParams";
+import type { ToolClientCancelParams } from "./ToolClientCancelParams";
+import type { ToolClientRegisterParams } from "./ToolClientRegisterParams";
+import type { ToolClientResultParams } from "./ToolClientResultParams";
 import type { UnsubscribeParams } from "./UnsubscribeParams";
 import type { UsageLimitsParams } from "./UsageLimitsParams";
 import type { UsageLimitsResult } from "./UsageLimitsResult";
@@ -116,7 +122,7 @@ import type { WorktreeDeleteParams } from "./WorktreeDeleteParams";
 import type { WorktreeListResult } from "./WorktreeListResult";
 
 /** Protocol version spoken by this package, `MAJOR.MINOR`. */
-export const PROTOCOL_VERSION = "0.23";
+export const PROTOCOL_VERSION = "0.24";
 
 /** Every request method with its params and result types. */
 export type Methods = {
@@ -210,6 +216,9 @@ export type Methods = {
   "plugin.programs": { params: PluginProgramsParams; result: PluginProgramsResult };
   "plugin.programs.set": { params: PluginProgramsSetParams; result: PluginProgramsResult };
   "plugin.logs": { params: PluginLogsParams; result: PluginLogsResult };
+  "proxy.listeners": { params: Empty; result: ProxyListenersResult };
+  "tool.client.register": { params: ToolClientRegisterParams; result: Empty };
+  "tool.client.result": { params: ToolClientResultParams; result: Empty };
 };
 
 /** Every notification the core sends, with its params type. */
@@ -217,6 +226,9 @@ export type Notifications = {
   "events.event": EventNotification;
   "core.pluginsChanged": PluginsChanged;
   "confirm.requested": ConfirmRequest;
+  "client.focus": ClientFocusParams;
+  "tool.client.call": ToolClientCallParams;
+  "tool.client.cancel": ToolClientCancelParams;
 };
 
 export type MethodName = keyof Methods;

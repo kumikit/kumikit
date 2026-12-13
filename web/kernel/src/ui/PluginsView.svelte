@@ -9,7 +9,7 @@
   import type { Kernel } from '../app.svelte';
   import { isAgent } from '../plugins/agents';
   import type { ClientPlugin } from '../plugins/client.svelte';
-  import { describePermissions } from '../plugins/permissions';
+  import { describePermissions, describeUiNeeds, uiNeedsOf } from '../plugins/permissions';
   import CorePluginDialog, { type CorePluginAsk } from './CorePluginDialog.svelte';
   import { trapFocus } from './dialog';
   import LinkedWorkspaces from './LinkedWorkspaces.svelte';
@@ -248,10 +248,16 @@
 
 {#if trusting}
   {@const p = trusting}
+  {@const needs = describeUiNeeds(['ui'], uiNeedsOf(p.manifest)).slice(1)}
   <div class="scrim" role="presentation"></div>
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="kk-trust-title" tabindex="-1" use:trapFocus onkeydown={(e) => onKey(e, () => (trusting = undefined))}>
     <h2 id="kk-trust-title">Trust {p.manifest.name}?</h2>
     <p class="warning">This UI plugin runs its code inside the app, with full access to this app and to every core it is connected to. Trust it only if you trust its publisher, <strong>{publisher(p.entry.id)}</strong>.</p>
+    {#if needs.length > 0}
+      <ul class="needs" aria-label="It also">
+        {#each needs as line (line)}<li>{line}</li>{/each}
+      </ul>
+    {/if}
     <div class="actions">
       <button type="button" class="kk-button" data-autofocus onclick={() => (trusting = undefined)}>Not now</button>
       <button type="button" class="kk-button primary" onclick={() => { const id = p.entry.id; trusting = undefined; void client.trust(id); }}>Trust and enable</button>
@@ -473,6 +479,11 @@
     border-radius: var(--kk-radius-large, 0);
     background: var(--kk-surface-raised, Canvas);
     box-shadow: var(--kk-shadow-overlay, none);
+  }
+  .needs {
+    margin: 0;
+    padding-left: 1.2em;
+    font-size: var(--kk-font-size-small, small);
   }
   .dialog p {
     margin: 0;

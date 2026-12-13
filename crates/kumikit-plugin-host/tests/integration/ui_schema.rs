@@ -98,3 +98,35 @@ fn placements_and_palette_validate() {
     let errors: Vec<String> = v.iter_errors(&m).map(|e| e.to_string()).collect();
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+#[test]
+fn automation_and_client_tools_validate() {
+    let v = validator();
+    let mut m = manifest("test-plugins/ui-web/plugin.toml");
+    m["contributes"]["tools"] = serde_json::json!([
+        {"name": "read_page", "title": "Read page", "description": "Reads the page", "input": "tools/read.json", "effect": "read"},
+        {"name": "click", "description": "Clicks", "input": "tools/click.json"}
+    ]);
+    let errors: Vec<String> = v.iter_errors(&m).map(|e| e.to_string()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    type Change = fn(&mut serde_json::Value);
+    let cases: [(&str, Change); 4] = [
+        ("automate not a boolean", |m| {
+            m["ui"]["automate"] = "yes".into()
+        }),
+        ("tool name", |m| {
+            m["contributes"]["tools"][0]["name"] = "Read-Page".into()
+        }),
+        ("tool without input", |m| {
+            m["contributes"]["tools"] = serde_json::json!([{"name": "x", "description": "X"}])
+        }),
+        ("tool effect", |m| {
+            m["contributes"]["tools"][0]["effect"] = "delete".into()
+        }),
+    ];
+    for (name, change) in cases {
+        let mut bad = m.clone();
+        change(&mut bad);
+        assert!(!v.is_valid(&bad), "{name} should be refused");
+    }
+}

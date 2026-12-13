@@ -2080,3 +2080,55 @@ async fn cancelled_turn_keeps_partial_usage() {
     assert_eq!((s.totals.input_tokens, s.totals.output_tokens), (40, 7));
     assert_eq!(s.totals.cost, Some(0.15));
 }
+
+#[tokio::test]
+async fn cancelling_a_turn_cancels_its_client_tool_calls() {
+    use crate::client_tools::{ClientCall, ClientMessage};
+    use kumikit_protocol::methods::{ClientTool, ToolEffect};
+
+    let e = env().await;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let conn = e.kernel.client_connect(tx);
+    conn.register(vec![ClientTool {
+        plugin: "acme.browser".into(),
+        name: "read".into(),
+        title: None,
+        description: "Reads the page".into(),
+        input_schema: serde_json::json!({ "type": "object" }),
+        effect: ToolEffect::Read,
+    }]);
+    conn.focus(Some(e.thread.clone()));
+    e.send("block").await;
+    e.until(0, "turn.started").await;
+    let turn = e.kernel.running_turn(&e.thread).unwrap();
+    let ws = e
+        .kernel
+        .thread_get(&e.thread)
+        .await
+        .unwrap()
+        .thread
+        .workspace;
+    let k = e.kernel.clone();
+    let call = ClientCall {
+        thread: e.thread.clone(),
+        workspace: ws,
+        turn,
+        plugin: "acme.browser".into(),
+        tool: "read".into(),
+        display: "acme_browser__read".into(),
+        input: serde_json::json!({}),
+    };
+    let pending = tokio::spawn(async move { k.client_tool_call(call).await });
+    let Some(ClientMessage::Call(sent)) = rx.recv().await else {
+        panic!("the call was not sent")
+    };
+    e.kernel.thread_cancel(&e.thread).await.unwrap();
+    assert_eq!(
+        pending.await.unwrap(),
+        Err("the turn ended before the tool answered".into())
+    );
+    let Some(ClientMessage::Cancel(c)) = rx.recv().await else {
+        panic!("no cancel")
+    };
+    assert_eq!(c.id, sent.id);
+}

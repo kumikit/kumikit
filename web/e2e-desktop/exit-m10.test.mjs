@@ -1,7 +1,8 @@
 // M10 phase D on the real desktop app (ADR 0042): a UI plugin granted `webview` shows a
 // page in a native child webview. The page cannot call the app's commands, cannot leave
 // http(s), follows its view as the layout around it changes, and a core port opened with
-// `ctx.ui.openPort` loads in it. The pages come from a loopback server in this test, which
+// `ctx.ui.openPort` loads in it. Granted `automate` too (ADR 0051), the plugin inspects,
+// types into, clicks and snapshots a form page. The pages come from a loopback server in this test, which
 // also records what the page reports about itself (its IPC attempts and its own size).
 //
 // Needs what exit.test.mjs needs (KK_APP, KK_CORE_BIN, KK_BUNDLE, tauri-driver).
@@ -77,6 +78,14 @@ const PAGE = `<!doctype html><title>Web probe</title><body>probe<script>
 })();
 </script>`;
 
+// The form page for automation: it reports what is typed into it and clicked.
+const FORM = `<!doctype html><title>Form fixture</title><body><h1>Sign up</h1>
+<label>Name <input id="name"></label> <button id="go" type="button">Send</button><script>
+const name = document.getElementById('name');
+name.addEventListener('input', () => fetch('/typed?' + new URLSearchParams({ v: name.value })));
+document.getElementById('go').addEventListener('click', () => fetch('/clicked?' + new URLSearchParams({ name: name.value })));
+</script>`;
+
 before(async () => {
   server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
@@ -84,6 +93,9 @@ before(async () => {
     if (url.pathname === '/page' || url.pathname === '/served') {
       res.writeHead(200, { 'content-type': 'text/html' });
       res.end(PAGE);
+    } else if (url.pathname === '/form') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(FORM);
     } else if (url.pathname === '/escape') {
       // Tries to load the app itself inside the child webview.
       res.writeHead(200, { 'content-type': 'text/html' });
@@ -187,6 +199,17 @@ async function field(b, text) {
   return el[ELEMENT];
 }
 
+/** A data attribute of the plugin's `output`. */
+const outData = (b, key) => b.execute('return document.querySelector(\'output[aria-label="Page"]\')?.dataset[arguments[0]] ?? ""', [key]);
+
+/** Runs an automation command in the plugin and returns the result in `key`. */
+async function automate(b, command, key) {
+  await b.execute('const o = document.querySelector(\'output[aria-label="Page"]\'); delete o.dataset[arguments[0]]; delete o.dataset.failed', [key]);
+  await go(b, command);
+  await b.until(async () => (await outData(b, key)) !== '' || (await outData(b, 'failed')) !== '', `the plugin to run ${command}`);
+  return { value: await outData(b, key), failed: await outData(b, 'failed') };
+}
+
 const pageText = (b) => b.execute('return document.querySelector(\'output[aria-label="Page"]\')?.textContent ?? ""');
 
 test('a plugin page in a native webview: isolated, kept on http(s), following its view', { timeout: 300_000 }, async () => {
@@ -231,6 +254,28 @@ test('a plugin page in a native webview: isolated, kept on http(s), following it
       async () => (await b.execute('return document.querySelector(\'[aria-label="Web page"]\')?.dataset.kkWebview')) === 'shown',
       'the page to show again',
     );
+
+    step('driving a page: inspect, type, click, snapshot');
+    await go(b, `http://127.0.0.1:${port}/form`);
+    await b.until(async () => (await outData(b, 'loaded')).endsWith('/form'), 'the form to load');
+    const inspected = await automate(b, 'inspect', 'inspect');
+    assert.equal(inspected.failed, '');
+    const info = JSON.parse(inspected.value);
+    step(`inspected: ${inspected.value}`);
+    assert.equal(info.title, 'Form fixture');
+    assert.match(info.text, /Sign up/);
+    assert.ok(info.elements.includes('#name|textbox|Name'), 'the field, by its label');
+    assert.ok(info.elements.includes('#go|button|Send'), 'the button, by its text');
+    const typedFrom = seen.length;
+    assert.equal((await automate(b, 'type:#name=Ada', 'done')).failed, '');
+    await reported('/typed', typedFrom, (q) => q.v === 'Ada');
+    assert.equal((await automate(b, 'click:#go', 'done')).failed, '');
+    await reported('/clicked', typedFrom, (q) => q.name === 'Ada');
+    assert.match((await automate(b, 'click:#missing', 'done')).failed, /not_found|no element/);
+    const shot = await automate(b, 'snapshot', 'snapshot');
+    assert.equal(shot.failed, '');
+    const size = /^image\/png (\d+)x(\d+) (\d+)$/.exec(shot.value);
+    assert.ok(size && Number(size[1]) > 50 && Number(size[2]) > 50 && Number(size[3]) > 100, `a picture of the page (${shot.value})`);
 
     step('a page that tries to load the app');
     await go(b, `http://127.0.0.1:${port}/escape`);

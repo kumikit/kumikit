@@ -136,6 +136,7 @@ pub(crate) struct Inner {
     pub(crate) schedules: crate::schedule::State,
     pub(crate) defer: crate::defer::State,
     pub(crate) gateway: crate::gateway::State,
+    pub(crate) client_tools: crate::client_tools::State,
     pub(crate) usage: crate::usage::State,
     pub(crate) default_home_dir: PathBuf,
     /// The database file, for its size in `stats`.
@@ -196,6 +197,7 @@ impl Kernel {
                 schedules: Default::default(),
                 defer: Default::default(),
                 gateway: Default::default(),
+                client_tools: Default::default(),
                 usage: Default::default(),
                 default_home_dir: config.default_home_dir,
                 database,

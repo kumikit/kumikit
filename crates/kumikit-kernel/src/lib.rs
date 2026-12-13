@@ -1,6 +1,7 @@
 //! Kumikit kernel: domain model, event log, storage and the internal provider trait.
 //! See `docs/spec/03-kernel.md`.
 
+pub mod client_tools;
 pub mod clock;
 pub mod defer;
 pub mod devices;
@@ -14,6 +15,7 @@ pub mod handoff;
 mod kernel;
 pub mod plugin_logs;
 pub mod plugins;
+pub mod ports;
 pub mod process;
 pub mod provider;
 pub mod questions;

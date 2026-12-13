@@ -1,0 +1,43 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 8,
+    "method": "proxy.listeners",
+    "params": {}
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 8,
+    "result": {
+      "listeners": [
+        {
+          "port": 5173,
+          "address": "127.0.0.1",
+          "pid": 4242,
+          "process": "node"
+        },
+        {
+          "port": 8080,
+          "address": "::"
+        }
+      ]
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 9,
+    "method": "proxy.listeners",
+    "params": {}
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 9,
+    "error": {
+      "code": -32000,
+      "message": "port forwarding is disabled over remote access; enable \"Allow port forwarding over remote access\" for this core",
+      "data": {
+        "code": "permission_denied"
+      }
+    }
+  }
+]
