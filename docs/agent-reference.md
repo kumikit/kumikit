@@ -31,6 +31,14 @@ is about the code.
   `KUMIKIT_RECORD=<dir> cargo test -p kumikit-core --test exit_m0` writes fresh
   transcripts; scrub ids, times, paths and host names before committing them.
 - **Unknown error codes** deserialize as `ErrorCode::Internal`, as the spec asks.
+- **Tests never spell out the current protocol version.** Rust uses
+  `kumikit_protocol::PROTOCOL_VERSION` (its `Display` is `MAJOR.MINOR`), TypeScript imports
+  `PROTOCOL_VERSION` from `@kumikit/protocol`, and Node scripts and the desktop tests import
+  it from `scripts/protocol-version.mjs`. A bump then touches only `version.rs`, the
+  regenerated `web/protocol/`, `package-lock.json` and the spec. Tests of the compatibility
+  rule derive their other version from the constant (`handshake_first` uses the next major).
+  Older literals left in UI tests (`'0.13'` in ui-chat's schedule test) describe an older
+  core on purpose.
 
 - **`kumikit_protocol::remote`** holds the pure rules both sides print and read: the
   fingerprint format, pairing-code normalising, `host[:port]` parsing, the close code and

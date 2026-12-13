@@ -8,6 +8,7 @@ use crate::support;
 
 use std::ffi::OsStr;
 
+use kumikit_protocol::PROTOCOL_VERSION;
 use serde_json::{Value, json};
 use support::{
     Client, Core, DEADLINE, Dirs, PROBE, PROBE_MANIFEST, install, kkp, probe_kkp, provider_acp_kkp,
@@ -219,7 +220,7 @@ async fn bundled_plugins_are_seeded_once() {
         let hello = c
             .call(
                 "core.hello",
-                json!({"protocol":"0.22", "client": {"name": "t", "version": "0"}}),
+                json!({"protocol": PROTOCOL_VERSION.to_string(), "client": {"name": "t", "version": "0"}}),
             )
             .await;
         if hello["plugins"].as_array().unwrap().is_empty() {

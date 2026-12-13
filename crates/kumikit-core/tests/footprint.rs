@@ -28,6 +28,7 @@ mod support;
 
 use std::time::Duration;
 
+use kumikit_protocol::PROTOCOL_VERSION;
 use serde_json::json;
 use support::{Client, Core, Dirs, kkp, plugin_cli, provider_acp_kkp};
 
@@ -242,7 +243,7 @@ async fn sample_remote() -> (Duration, Sample) {
         (
             2,
             "core.hello",
-            json!({"protocol":"0.22", "client": {"name": "footprint", "version": "0"}}),
+            json!({"protocol": PROTOCOL_VERSION.to_string(), "client": {"name": "footprint", "version": "0"}}),
         ),
     ] {
         ws.send(Message::text(

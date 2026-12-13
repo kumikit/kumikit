@@ -1,6 +1,6 @@
 /** An in-memory core for unit tests: answers methods from handlers, records requests,
  * and can push notifications or drop the connection. */
-import type { EventNotification } from '@kumikit/protocol';
+import { PROTOCOL_VERSION, type EventNotification } from '@kumikit/protocol';
 
 import { ConnectError, type Incoming, type LineConnection, type Platform, type ProfileInfo } from '../src/platform/index';
 import type { Timers } from '../src/connections/connection.svelte';
@@ -20,9 +20,9 @@ export class FakeCore {
 
   constructor() {
     this.handle('core.hello', (p) =>
-      p.protocol === '0.22'
-        ? { protocol: '0.22', core: { version: '0', name: 'fake', os: 'linux' }, plugins: [], capabilities: ['threads', 'approvals', 'plugins', 'providers', 'workspace_events'] }
-        : { error: { code: 'protocol_mismatch', message: 'core speaks protocol 0.3' } },
+      p.protocol === PROTOCOL_VERSION
+        ? { protocol: PROTOCOL_VERSION, core: { version: '0', name: 'fake', os: 'linux' }, plugins: [], capabilities: ['threads', 'approvals', 'plugins', 'providers', 'workspace_events'] }
+        : { error: { code: 'protocol_mismatch', message: `core speaks protocol ${PROTOCOL_VERSION}` } },
     );
     this.handle('provider.list', () => ({ providers: [] }));
     this.handle('workspace.list', () => ({ workspaces: [] }));

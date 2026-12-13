@@ -4,6 +4,8 @@
 import net from 'node:net';
 import { createInterface } from 'node:readline';
 
+import { PROTOCOL_VERSION } from './protocol-version.mjs';
+
 const [socket, workspace, provider, message, expected] = process.argv.slice(2);
 const c = net.connect(socket);
 const lines = createInterface({ input: c });
@@ -34,7 +36,7 @@ const deadline = setTimeout(() => {
 }, 60_000);
 
 await new Promise((r) => c.once('connect', r));
-await call('core.hello', { protocol: '0.22', client: { name: 'template-check', version: '0' } });
+await call('core.hello', { protocol: PROTOCOL_VERSION, client: { name: 'template-check', version: '0' } });
 const { workspace: ws } = await call('workspace.open', { path: workspace });
 const { thread } = await call('thread.create', { workspace: ws.id, provider });
 // Title the thread so the kernel sends the user's message alone, without the first-turn title hint.

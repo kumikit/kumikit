@@ -603,7 +603,7 @@ mod tests {
             let f = std::fs::File::create(&archive).unwrap();
             let enc = flate2::write::GzEncoder::new(f, flate2::Compression::default());
             let mut tar = tar::Builder::new(enc);
-            let script = br#"#!/bin/sh
+            let script = r#"#!/bin/sh
 if [ "$1" = "--version" ]; then
   echo "kumikit 0.1.0-m8"
   exit 0
@@ -618,17 +618,18 @@ if [ "$1" = "bridge" ]; then
   fi
   if [ -f "$HOME/.kumikit-served" ]; then
     read -r _line
-    echo '{"jsonrpc":"2.0","id":0,"result":{"protocol":"0.22","core":{"version":"0.1.0-m8","name":"remote","os":"linux"},"plugins":[],"capabilities":[]}}'
+    echo '{"jsonrpc":"2.0","id":0,"result":{"protocol":"@PROTOCOL@","core":{"version":"0.1.0-m8","name":"remote","os":"linux"},"plugins":[],"capabilities":[]}}'
     exit 0
   fi
   exit 1
 fi
-"#;
+"#
+            .replace("@PROTOCOL@", &PROTOCOL_VERSION.to_string());
             let mut header = tar::Header::new_gnu();
             header.set_size(script.len() as u64);
             header.set_mode(0o755);
             header.set_cksum();
-            tar.append_data(&mut header, "kumikit", &script[..])
+            tar.append_data(&mut header, "kumikit", script.as_bytes())
                 .unwrap();
             let plugin_bytes = b"fake-kkp-payload";
             let mut pheader = tar::Header::new_gnu();

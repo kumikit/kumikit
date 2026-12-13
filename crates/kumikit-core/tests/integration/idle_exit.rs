@@ -5,6 +5,7 @@
 use std::ffi::OsStr;
 use std::time::Duration;
 
+use kumikit_protocol::PROTOCOL_VERSION;
 use serde_json::json;
 
 use crate::support::{Client, Core, DEADLINE, Dirs, PROBE, install, probe_kkp};
@@ -161,7 +162,7 @@ async fn core_shutdown_closes_other_connected_clients() {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "core.hello",
-            "params": { "protocol": "0.22", "client": { "name": "observer", "version": "0" } }
+            "params": { "protocol": PROTOCOL_VERSION.to_string(), "client": { "name": "observer", "version": "0" } }
         });
         write
             .write_all(format!("{hello}\n").as_bytes())

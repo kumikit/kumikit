@@ -9,6 +9,7 @@
 use crate::support;
 
 use futures_util::{SinkExt, StreamExt};
+use kumikit_protocol::PROTOCOL_VERSION;
 use kumikit_protocol::methods::METHOD_NAMES;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -92,7 +93,7 @@ impl Remote {
     async fn hello(&mut self) -> Value {
         self.call(
             "core.hello",
-            json!({"protocol":"0.22", "client": {"name": "t", "version": "0"}}),
+            json!({"protocol": PROTOCOL_VERSION.to_string(), "client": {"name": "t", "version": "0"}}),
         )
         .await
     }
@@ -149,7 +150,7 @@ async fn without_listen_the_core_is_local_only() {
         let hello = c
             .call(
                 "core.hello",
-                json!({"protocol":"0.22", "client": {"name": "t", "version": "0"}}),
+                json!({"protocol": PROTOCOL_VERSION.to_string(), "client": {"name": "t", "version": "0"}}),
             )
             .await;
         assert!(

@@ -4,6 +4,7 @@
 use crate::support;
 
 use futures_util::{SinkExt, StreamExt};
+use kumikit_protocol::PROTOCOL_VERSION;
 use serde_json::{Value, json};
 use support::{Client, Core, DEADLINE, Dirs, RemoteInfo, Ws};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -156,7 +157,7 @@ async fn a_remote_device_tunnels_a_loopback_port_once_the_user_allows_it() {
             &mut rws,
             2,
             "core.hello",
-            json!({ "protocol": "0.22", "client": { "name": "remote-test", "version": "0" } }),
+            json!({ "protocol": PROTOCOL_VERSION.to_string(), "client": { "name": "remote-test", "version": "0" } }),
         )
         .await;
         assert!(hello.get("result").is_some(), "{hello}");

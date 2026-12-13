@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /** Panel buttons (07-ui-plugins; ADR 0039): a sandboxed plugin's declarative composer and
  * status bar buttons open a new frame of its panel in a popover or dialog, or a view tab. */
+import { PROTOCOL_VERSION } from '@kumikit/protocol';
 import type { PanelButton } from '@kumikit/ui-sdk';
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,7 +29,7 @@ async function setup(slots: object[], requires?: string[], extra: Partial<Client
   const c = new FakeCore();
   if (requires?.length) {
     c.handle('core.hello', () => ({
-      protocol: '0.22',
+      protocol: PROTOCOL_VERSION,
       core: { version: '0', name: 'fake', os: 'linux' },
       plugins: requires.map((r) => ({ id: r.split('@')[0]!, version: '0.1.0', contributes: { providers: [], commands: [], settings: false } })),
       capabilities: ['threads', 'approvals', 'plugins', 'providers', 'workspace_events', 'plugin_topics', 'confirm'],

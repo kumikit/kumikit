@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use kumikit_protocol::PROTOCOL_VERSION;
 use kumikit_shell::local::{
     CORE_BIN, Found, LOCAL_IDLE_EXIT_MS, LocalCore, LocalError, connect_or_start,
     wait_until_stopped,
@@ -97,10 +98,10 @@ async fn hello(stream: Stream) -> BufReader<Stream> {
         &mut s,
         1,
         "core.hello",
-        json!({"protocol":"0.22", "client": {"name": "shell-test", "version": "0"}}),
+        json!({"protocol": PROTOCOL_VERSION.to_string(), "client": {"name": "shell-test", "version": "0"}}),
     )
     .await;
-    assert_eq!(r["result"]["protocol"], "0.22", "{r}");
+    assert_eq!(r["result"]["protocol"], PROTOCOL_VERSION.to_string(), "{r}");
     s
 }
 

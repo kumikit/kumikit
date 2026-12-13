@@ -177,10 +177,10 @@ impl Client {
         let r = self
             .call(
                 "core.hello",
-                json!({"protocol":"0.22","client":{"name":"t","version":"1"}}),
+                json!({"protocol": PROTOCOL_VERSION.to_string(),"client":{"name":"t","version":"1"}}),
             )
             .await;
-        assert_eq!(r["result"]["protocol"], "0.22", "{r}");
+        assert_eq!(r["result"]["protocol"], PROTOCOL_VERSION.to_string(), "{r}");
     }
 
     fn dir(&self) -> String {
@@ -226,10 +226,12 @@ async fn handshake_first() {
     let mut c = client().await;
     let r = c.call("workspace.list", json!({})).await;
     assert_eq!(code(&r), "handshake_required");
+    // The next major version is never compatible, whatever the current version is.
+    let next_major = format!("{}.0", PROTOCOL_VERSION.major + 1);
     let r = c
         .call(
             "core.hello",
-            json!({"protocol":"1.0","client":{"name":"t","version":"1"}}),
+            json!({"protocol": next_major, "client": {"name": "t", "version": "1"}}),
         )
         .await;
     assert_eq!(code(&r), "protocol_mismatch");
@@ -251,12 +253,12 @@ async fn hello_describes_the_core() {
     let r = c
         .call(
             "core.hello",
-            json!({"protocol":"0.22","client":{"name":"t","version":"1"}}),
+            json!({"protocol": PROTOCOL_VERSION.to_string(),"client":{"name":"t","version":"1"}}),
         )
         .await;
     assert_eq!(
         r["result"],
-        json!({"protocol":"0.22","core":{"version":"0.0.0","name":"test","os":"test",
+        json!({"protocol": PROTOCOL_VERSION.to_string(),"core":{"version":"0.0.0","name":"test","os":"test",
                        "dataSchema":kumikit_kernel::store::DATA_SCHEMA},
                "plugins":[],"capabilities":["threads","approvals","plugins","providers","workspace_events","secrets","settings","commands","schedules","gateway","plugin_topics","confirm","pty"]})
     );
