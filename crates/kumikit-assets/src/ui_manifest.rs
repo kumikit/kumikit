@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 /// The UI SDK version this Kumikit provides; manifests' `api` ranges must accept it.
-pub const UI_SDK_VERSION: &str = "0.1.12";
+pub const UI_SDK_VERSION: &str = "0.1.14";
 
 /// Slots a sandboxed panel may contribute to (07-ui-plugins, Level 2), including the
 /// declarative buttons that open a frame of it (UI SDK 0.1.9).
@@ -242,4 +242,24 @@ pub fn panel_network(dir: &Path) -> Option<Vec<String>> {
     let manifest: Manifest = toml::from_str(&text).ok()?;
     let ui = manifest.ui?;
     (ui.isolation == "iframe").then_some(ui.network)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The UI SDK package and this constant move together: a bump of one without the
+    /// other makes the app refuse plugins that declare the SDK they were built for.
+    #[test]
+    fn ui_sdk_version_matches_the_sdk_package() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/sdk/package.json");
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let package: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            package["version"].as_str(),
+            Some(UI_SDK_VERSION),
+            "bump UI_SDK_VERSION together with web/sdk/package.json"
+        );
+    }
 }
