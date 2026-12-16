@@ -394,3 +394,18 @@ async fn emit_limits_and_turn_usage_outside_a_turn_are_refused() {
     assert_eq!(code(run(&p, "limits 50").await), ErrorCode::Conflict);
     assert_eq!(code(run(&p, "usage-models").await), ErrorCode::Conflict);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pre_0_6_component_without_world_is_refused() {
+    let e = env().await;
+    let err = e
+        .runtime
+        .prepare_component(Path::new(kumikit_test_plugins::HELLO_WASM), None)
+        .await
+        .unwrap_err();
+    assert!(
+        err.0.contains("runtime.worlds"),
+        "expected missing runtime.worlds error, got: {}",
+        err.0
+    );
+}

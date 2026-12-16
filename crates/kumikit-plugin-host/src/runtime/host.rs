@@ -109,8 +109,15 @@ impl SessionShared {
         self.cancelled.notify_waiters();
     }
 
-    fn take_cancel(&self) -> bool {
+    pub(crate) fn take_cancel(&self) -> bool {
         self.cancel_pending.swap(false, Ordering::AcqRel)
+    }
+
+    pub(crate) async fn decision(&self, id: &ApprovalId) -> Result<Decision, Error> {
+        Ok(match self.wait_outcome(id).await? {
+            ApprovalOutcome::Decision(d) => d,
+            ApprovalOutcome::Answers(_) => Decision::Allow,
+        })
     }
 
     fn sink(&self) -> Option<EventSink> {
@@ -146,13 +153,6 @@ impl SessionShared {
         }
     }
 
-    async fn decision(&self, id: &ApprovalId) -> Result<Decision, Error> {
-        Ok(match self.wait_outcome(id).await? {
-            ApprovalOutcome::Decision(d) => d,
-            ApprovalOutcome::Answers(_) => Decision::Allow,
-        })
-    }
-
     async fn question_response(
         &self,
         id: &ApprovalId,
@@ -164,7 +164,7 @@ impl SessionShared {
     }
 }
 
-fn cancelled() -> Error {
+pub(crate) fn cancelled() -> Error {
     err(ErrorCode::Cancelled, "the turn was cancelled")
 }
 
@@ -568,7 +568,7 @@ impl wit_input::Host for HostState {
 
 // ---- events ----
 
-fn json(what: &str, text: &str) -> Result<serde_json::Value, Error> {
+pub(crate) fn json(what: &str, text: &str) -> Result<serde_json::Value, Error> {
     serde_json::from_str(text).map_err(|e| {
         err(
             ErrorCode::InvalidArgument,
@@ -618,7 +618,7 @@ fn to_provider_event(e: events::Event) -> Result<ProviderEvent, Error> {
 }
 
 impl HostState {
-    fn turn_sink(&self) -> Result<EventSink, Error> {
+    pub(crate) fn turn_sink(&self) -> Result<EventSink, Error> {
         self.session
             .sink()
             .ok_or_else(|| err(ErrorCode::Conflict, "no turn is running"))

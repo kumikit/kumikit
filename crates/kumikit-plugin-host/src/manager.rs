@@ -381,7 +381,7 @@ impl Manager {
         let manifest = view
             .manifest
             .ok_or_else(|| HostError::PluginFailed(format!("plugin {id} cannot be loaded")))?;
-        let (Some(world), Some(wasm)) = (manifest.world(), manifest.wasm()) else {
+        let Some(wasm) = manifest.wasm() else {
             return Err(HostError::Invalid(format!("plugin {id} has no component")));
         };
         let path = self
@@ -392,7 +392,7 @@ impl Manager {
         let prepared = self
             .inner
             .runtime
-            .prepare(&path, world)
+            .prepare_component(&path, manifest.world())
             .await
             .map_err(|e| HostError::Invalid(format!("plugin {id}: {e}")))?;
         // Keep it only if the package it was compiled from is still the installed one: a
@@ -843,7 +843,18 @@ impl Manager {
         }
         // Compile now, so a broken or unsupported component fails here, not on first use.
         if manifest.wasm().is_some() {
-            self.prepared(id).await?;
+            let prepared = self.prepared(id).await?;
+            let needs_provider = !manifest.contributes.provider_backends.is_empty()
+                || manifest
+                    .contributes
+                    .providers
+                    .iter()
+                    .any(|p| p.backend.is_empty());
+            if needs_provider && !prepared.is_provider() {
+                return Err(HostError::Invalid(format!(
+                    "plugin {id} declares providers or provider backends, so its component must export the provider interface"
+                )));
+            }
         }
         if manifest.reads_limits() {
             self.prepared_reader(id).await?;
