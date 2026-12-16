@@ -1,6 +1,6 @@
 # 0047 — Structured questions on approvals
 
-- **Status:** Accepted
+- **Status:** Accepted; partly superseded by [0052](0052-plugin-contracts-bus-and-plugin-calls.md)
 - **Date:** 2026-12-06
 
 ## Context

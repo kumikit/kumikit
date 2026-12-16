@@ -344,6 +344,7 @@ Structured questions on approvals ([ADR 0047](../decisions/0047-structured-quest
 - `Approval` gains optional `questions`: a list of `{ id, header?, question, options: [{ label, description? }], multiSelect, allowOther }`. Omitted on plain approvals.
 - `thread.respondApproval` gains optional `answers`: `[{ question, values }]`. Required with `allow` when the approval has `questions` (one value for single-select; option labels, plus at most one written answer when `allowOther` is true); refused on plain approvals, on `deny`, and with `allow_always`.
 - `approval.resolved` gains optional `answers`, carrying the accepted answers when an approval with `questions` was resolved with `allow`.
+- Forms replace `questions` and `answers` ([planned](#planned-bus-forms-and-contract-calls)).
 
 ### Additions in 0.19
 
@@ -647,6 +648,8 @@ can follow it without polling:
   counts from 1 within the subscription.
 - A listener that falls behind gets every provider's `usage.limits` again, so it
   converges.
+- Plan limits move to the `contract:kumikit.usage@1/limits` bus topic; `usage.recorded`
+  stays ([planned](#planned-bus-forms-and-contract-calls)).
 
 ### Plugin topics
 
@@ -667,6 +670,8 @@ carry live JSON events published by an enabled core plugin (since 0.15;
   subscription. Late subscribers read current state through a plugin method.
 - Workspace-scoped topics deliver only events published for that workspace; an unknown
   workspace gives `not_found`.
+- Plugin topics join the bus, with retained values and contract topics, and their kind
+  becomes `bus.message` ([planned](#planned-bus-forms-and-contract-calls)).
 
 The rules below are for thread topics.
 
@@ -682,6 +687,55 @@ Delivery rules:
   `thread.get` returns a snapshot computed from the log plus the `seq` it reflects.
 
 Event kinds are listed in [03-kernel.md](03-kernel.md#thread-events).
+
+## Planned: bus, forms and contract calls
+
+> **Planned ([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md), lands
+> in C2 as one minor version).** Not implemented yet. C3 then removes, in one major
+> change, what this replaces: `usage.limits`, `usage.refresh`, the `usage.limits` kind of
+> the usage topic, `ProviderInfo.readsLimits`, the `plugin.topic` kind and the
+> `questions` and `answers` fields.
+
+**Bus topics.** Clients subscribe with `events.subscribe { topic, after: 0 }` to:
+
+- `plugin:<plugin id>/<name>[/<workspace>]`, as today;
+- `contract:<contract id>/<name>[/<workspace>]`, for example
+  `contract:kumikit.usage@1/limits`.
+
+Every message arrives as one kind:
+
+| Kind | Data |
+|---|---|
+| `bus.message` | `{ publisher, kind, key?, data, retained? }`: `publisher` is the plugin id the core stamped, `kind` the plugin's event kind, `key` the retained key (with the publisher's prefix), `data` the JSON payload |
+
+- Retained values come first, with `retained: true`, then live messages. Like other
+  topics without a log, `after` must be 0 and `seq` counts within the subscription.
+- `kernel:` topics are for plugins only; subscribing to one gives `permission_denied`.
+- Subscribing to a topic no enabled plugin declares gives `not_found`; a scope mismatch
+  gives `invalid_params`.
+
+**Forms on approvals and confirmations.** A form is a JSON Schema subset
+([03](03-kernel.md#forms)); values are an object keyed by field.
+
+- `Approval` gains optional `form`. `thread.respondApproval` gains optional `values`,
+  required with `allow` on an approval with a form, refused otherwise and with
+  `allow_always`. `approval.resolved` gains optional `values`.
+- `confirm.requested` gains optional `form`; `confirm.respond` gains optional
+  `values`, required with `confirmed: true` when there is a form.
+
+**Contract calls.** A client calls a contract method as a plugin method named
+`<plugin id>/<contract id>/<method>`, for example
+`kumikit.usage/kumikit.usage@1/refresh { provider }`. `plugin.list` gains `contracts`:
+`{ provides: [{ id, topics, methods }], uses }` for each plugin.
+
+**New methods and fields.**
+
+| Method | Params | Result |
+|---|---|---|
+| `thread.events` | `thread`, `after`, `limit?` (default and maximum 200) | `events`: the thread's events with `seq > after`, oldest first |
+| `thread.suggestTitle` | `thread`, `title` | `updated`: false when the user has renamed the thread. Sets `titleSource: "agent"`. |
+
+- `ProviderInfo` gains `backend?`: the plugin that serves a delegated provider.
 
 ## Versioning
 

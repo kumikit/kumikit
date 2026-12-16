@@ -1,6 +1,6 @@
 # 0033 — Model settings and provider icons
 
-- **Status:** Accepted
+- **Status:** Accepted; partly superseded by [0052](0052-plugin-contracts-bus-and-plugin-calls.md)
 - **Date:** 2026-11-27
 
 ## Context

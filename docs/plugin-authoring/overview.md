@@ -26,6 +26,32 @@ a UI plugin that lists it in `[requires] core`.
 | A panel backed by workspace files, a service, or long-running work | a core plugin plus a UI panel | `core-rust`, `ui-panel` |
 | A transcript renderer or something an iframe cannot do | an inline UI module | `ui-inline` |
 
+## Do I need a core change?
+
+Almost never. Ask these in order:
+
+1. **Does it need a new OS primitive?** Something the sandbox cannot do with the host
+   calls it has (processes, files, search, PTYs, timers, outgoing HTTP), such as a new
+   kind of device or system access. → A core change, with an ADR in the Kumikit
+   repository.
+2. **Does it change the shape of a thread or a turn?** A new field on the thread record,
+   a new kind of turn input, something the kernel must record in the thread's log. →
+   A core change, with an ADR.
+3. **Anything else** is a plugin:
+   - data other plugins or UIs read → publish it on the **bus**, under a **contract**
+     (`kumikit.usage@1`) when more than one plugin may provide it;
+   - asking another plugin to do something → **plugin calls** to a contract method;
+   - acting on threads like a client (read, start, send) → `core.request`, gated by
+     `permissions.client`;
+   - asking the user a question or for confirmation → `events.ask` with a **form**;
+   - showing it → **declarative UI** (commands, views, settings), or a UI plugin.
+
+Contracts, the bus, plugin calls, `core.request` and forms come with plugin API 0.6.
+Until your SDK has them, use plugin methods (`contributes.methods`), plugin topics
+(`contributes.topics`) and the confirm and client host calls for the same jobs.
+Examples: with 0.6, plan limits and agent slash commands are contracts, not core
+features; steering, which the kernel records in the thread's log, is a core feature.
+
 ## The loop
 
 ```sh

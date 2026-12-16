@@ -1,6 +1,6 @@
 # 0028 — Steering a running turn through a host input inbox
 
-- **Status:** Accepted
+- **Status:** Accepted; partly superseded by [0052](0052-plugin-contracts-bus-and-plugin-calls.md)
 - **Date:** 2026-11-24
 
 ## Context

@@ -149,6 +149,9 @@ Decided in [ADR 0035](../decisions/0035-usage-statistics-and-plan-limits.md).
   - an account URL is kept only if it is `https`.
 - **Refresh.** `usage.refresh` calls the provider's reader at most once per 60 s
   (concurrent calls wait for one read). Nothing reads limits on a timer.
+- Plan limits move out of the kernel into the `kumikit.usage@1` contract and the
+  `kumikit.usage` plugin ([planned](#planned-bus-plugin-calls-and-corerequest),
+  [ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)).
 
 ## Storage
 
@@ -280,6 +283,8 @@ workspaces the user linked to the plugin with `plugin.setWorkspaces`) or `all`. 
 plugin sends carry `from { plugin }` in `turn.started`; approvals it answers carry
 `plugin` in `approval.resolved`; it cannot answer `allow_always`. Subscriptions are
 resources with a `wasi:io` pollable, so a plugin can wait on several things at once.
+`core.request` replaces this interface, with the same grants
+([planned](#planned-bus-plugin-calls-and-corerequest)).
 
 `kumikit:threads@0.2.0` adds to this:
 
@@ -424,6 +429,116 @@ Decided in [ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.
   `detail`. Answering Confirm sends `confirmed: true`; cancelling sends `confirmed: false`.
 - When called with no client attached (for example from a schedule) or when the calling
   connection closes before answering, `confirm.ask` fails with `cancelled`.
+- `events.ask` replaces `confirm.ask`, with an optional form
+  ([planned](#planned-bus-plugin-calls-and-corerequest)).
+
+## Planned: bus, plugin calls and `core.request`
+
+> **Planned ([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md), lands
+> in C2).** Not implemented yet. It replaces the kernel's plan limits, the client
+> interface and confirmations above, which C3 removes.
+
+The kernel routes and stores data it does not understand. It names no contract
+([04](04-plugin-host.md#planned-plugin-api-06)).
+
+### Bus and retained store
+
+- **Routing.** The routing table is built from enabled plugins' manifests
+  (`contributes.topics`, `contributes.contracts`, `permissions.subscribe`) without
+  instantiating anything, and rebuilt when plugins change.
+- **Delivery** is asynchronous and at most once. Every subscriber (a plugin, or a client
+  subscription) has a queue of 256 messages; when it is full the oldest is dropped and
+  the drop is logged. Order is kept per publisher and topic. Publishing never blocks.
+  A plugin subscription that activates wakes the plugin; one with `activate = false` is
+  skipped while the plugin has no loaded instance.
+- **Workspace scoping.** A workspace-scoped message reaches a plugin only if
+  `permissions.workspaces` allows the workspace, and a connection only if it may see it.
+- **Retained store.** A table in the core database keeps the latest value per
+  `(topic, scope, key)`, where the key is `<publisher>/<key the plugin gave>`, so no
+  plugin overwrites another's. Caps: 1 MiB per value, 256 values and 4 MiB per
+  publishing plugin. Values are deleted with their plugin's uninstall and with their
+  workspace; a disabled plugin's values are kept but not served. The data schema
+  migration that adds the table moves each `provider_limits` row into it as a
+  `contract:kumikit.usage@1/limits` value of `kumikit.usage`, keyed by provider, so no
+  snapshot is lost.
+- **Kernel topics.** The kernel publishes these, workspace-scoped and not retained. Their
+  payloads use protocol types:
+
+  | Topic | Sent when | `data` |
+  |---|---|---|
+  | `kernel:thread.created` | a thread is created, side threads and forks included | `{ thread }` |
+  | `kernel:turn.finished` | `turn.ended` is appended | `{ thread, turn, outcome, error? }` |
+  | `kernel:usage` | a `usage` event updates its turn's row in `usage_records` | `{ thread, turn, provider, model, inputTokens, outputTokens, cachedInputTokens?, cost?, models? }`, the turn's total so far |
+
+  Usage statistics stay in the kernel ([Usage](#usage)); plan limits move to the
+  `kumikit.usage@1` contract and the bundled `kumikit.usage` plugin, which also keeps the
+  60 s refresh interval.
+
+### Plugin calls
+
+- `plugins.call(target, contract, method, params)` runs the method on the target's
+  control instance as `rpc.handle("<contract id>/<method>", …)`. The caller needs the
+  contract in `uses`; the target must provide the method.
+- A qualified provider id as `target` is routed to the declaring plugin if it provides
+  the method, otherwise to the provider's backend if that does, with the declaring
+  plugin's grants, in a short-lived instance. Neither gives `not-found`.
+- The host stamps the caller (`kernel`, `client`, `plugin(<id>)`) in the callee's call
+  context. A call into a plugin already in the chain fails with `conflict` (its control
+  instance is busy with the chain). A chain is at most 4 calls deep (`limit`). The whole
+  call has 60 s of wall time, queueing included, and nested calls get what is left; when
+  it runs out the caller gets `limit` and the callee's blocked import returns
+  `cancelled`.
+- The calling client connection is passed down the chain, so a callee can ask the user.
+
+### `core.request`
+
+`core.request(method, params)` calls a protocol method as the plugin. It replaces the
+[client interface](#client-interface); each method needs one of today's
+`permissions.client` operations and acts only in the workspaces `permissions.workspaces`
+allows:
+
+| Method | Needs |
+|---|---|
+| `workspace.list` (allowed workspaces only) | `workspaces.list` |
+| `thread.list`, `thread.get`, `thread.events`, `events.subscribe` and `events.unsubscribe` for `thread:` and `workspace:` topics | `threads.read` |
+| `provider.list`, `provider.models`, `thread.create` | `threads.create` |
+| `thread.send` | `threads.send` |
+| `thread.steer` | `threads.steer` |
+| `thread.cancel` | `threads.cancel` |
+| `thread.defer` | `threads.defer` |
+| `thread.queue.remove` | `threads.queue` |
+| `thread.suggestTitle` | `threads.title.suggest` |
+| `thread.respondApproval` | `approvals.respond` |
+
+- Any other method fails with `permission_denied`.
+- The client interface's rules stay: `from { plugin }` on messages, `plugin` on answered
+  approvals and never `allow_always`, and `thread.create` takes `origin` with the bounded
+  permission mode described there.
+- Thread and workspace subscriptions made this way deliver to the plugin's
+  `subscriber.on-event`. They live in memory until unsubscribed, the plugin is disabled
+  or the core stops; a plugin has at most 64.
+
+### Forms
+
+`events.ask(kind, summary, detail, form?)` replaces `request-approval`, `questions.ask`
+and `confirm.ask`.
+
+- **Inside a turn** it is an approval with the lifecycle above: `approval.requested` with
+  an optional `form`, first answer wins, cancelled with the turn. Without a form the
+  answers are `allow`, `allow_always` and `deny`. With a form `allow` carries the values,
+  and `allow_always` is refused.
+- **Outside a turn**, in a call that came from a client connection (also through plugin
+  calls), it is a dialog on that connection, like [Confirmations](#confirmations), with
+  an optional form. Without one it is a plain confirm.
+- Anywhere else it fails with `cancelled`.
+- A form is a JSON Schema subset: an object of at most 8 fields, each text (`string`),
+  single choice (`string` with `oneOf` of `const` options), multiple choice (`array` of
+  unique options) or boolean, with `title`, Markdown `description`, `default` and
+  `x-other` (accept a written answer). At most 16 options per field and 4096 bytes per
+  text; other keywords are refused. Values are an object keyed by field; the kernel
+  checks them against the form and leaves the request pending when they fail. The
+  questions of [ADR 0047](../decisions/0047-structured-questions-on-approvals.md) map
+  onto this one to one.
 
 ## Remote directory browsing
 
