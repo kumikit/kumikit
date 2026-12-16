@@ -707,6 +707,7 @@ impl events::Host for HostState {
     }
 }
 
+// C3: remove
 impl super::bindings::ask::kumikit::ask::questions::Host for HostState {
     async fn ask(
         &mut self,
@@ -763,6 +764,7 @@ impl super::bindings::ask::kumikit::ask::questions::Host for HostState {
 
 impl super::bindings::provider::kumikit::provider::types::Host for HostState {}
 
+// C3: remove
 impl super::bindings::session_events::kumikit::session::events::Host for HostState {
     async fn emit_commands(
         &mut self,
@@ -772,7 +774,7 @@ impl super::bindings::session_events::kumikit::session::events::Host for HostSta
         if self.session.take_cancel() {
             return Err(cancelled());
         }
-        let commands = commands
+        let commands: Vec<kumikit_protocol::model::SlashCommand> = commands
             .into_iter()
             .map(|c| kumikit_protocol::model::SlashCommand {
                 name: c.name,
@@ -780,12 +782,37 @@ impl super::bindings::session_events::kumikit::session::events::Host for HostSta
                 hint: c.hint,
             })
             .collect();
-        sink.emit(ProviderEvent::CommandsAvailable { commands })
-            .await
-            .map(|_| ())
-            .map_err(kernel_err)
+        sink.emit(ProviderEvent::CommandsAvailable {
+            commands: commands.clone(),
+        })
+        .await
+        .map(|_| ())
+        .map_err(kernel_err)?;
+        // C3: remove — mirror pre-0.6 slash commands onto the agent-commands contract topic.
+        if let Some(cid) = crate::contracts::legacy_commands_contract()
+            && let Ok(ws) = self.kernel.thread_workspace(sink.thread()).await
+        {
+            let thread = sink.thread().0.clone();
+            let payload = serde_json::json!({
+                "thread": thread,
+                "commands": commands,
+            });
+            let _ = self
+                .kernel
+                .bus_publish(
+                    format!("contract:{cid}/commands"),
+                    Some(ws),
+                    self.id.plugin.clone(),
+                    "commands".into(),
+                    Some(thread),
+                    payload.to_string(),
+                )
+                .await;
+        }
+        Ok(())
     }
 
+    // C3: remove — routes through the same `limit-reached` event variant as API 0.6.
     async fn emit_limit(&mut self, reset_at: Option<String>, message: String) -> Result<(), Error> {
         let sink = self.turn_sink()?;
         if self.session.take_cancel() {
@@ -1002,6 +1029,7 @@ pub(crate) fn limits_from_wit(
     }
 }
 
+// C3: remove
 impl super::bindings::usage_report::kumikit::usage::report::Host for HostState {
     async fn emit_limits(
         &mut self,
@@ -1011,9 +1039,27 @@ impl super::bindings::usage_report::kumikit::usage::report::Host for HostState {
         if self.session.take_cancel() {
             return Err(cancelled());
         }
-        sink.report_limits(limits_from_wit(limits))
+        let snapshot = sink
+            .report_limits(limits_from_wit(limits))
             .await
-            .map_err(kernel_err)
+            .map_err(kernel_err)?;
+        // C3: remove — mirror pre-0.6 plan limits onto the usage contract topic.
+        if let Some(cid) = crate::contracts::legacy_usage_contract()
+            && let Ok(data) = serde_json::to_string(&snapshot)
+        {
+            let _ = self
+                .kernel
+                .bus_publish(
+                    format!("contract:{cid}/limits"),
+                    None,
+                    self.id.plugin.clone(),
+                    "limits".into(),
+                    Some(snapshot.provider),
+                    data,
+                )
+                .await;
+        }
+        Ok(())
     }
 
     async fn emit_turn_usage(
@@ -1122,6 +1168,7 @@ impl super::bindings::host_v3::kumikit::host0_3_0::topics::Host for HostState {
     }
 }
 
+// C3: remove — shares `ConfirmPrompt` with 0.6 `events.ask` outside a turn.
 impl super::bindings::host_v3::kumikit::host0_3_0::confirm::Host for HostState {
     async fn ask(&mut self, summary: String, detail: Option<String>) -> Result<bool, Error> {
         let Some(confirmer) = self.confirmer.clone() else {

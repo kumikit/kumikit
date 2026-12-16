@@ -593,15 +593,25 @@ impl bus::Host for HostState {
             Some(Scope::Workspace) => {
                 let ws_id = match message.scope {
                     Some(w) => kumikit_protocol::model::WorkspaceId(w),
-                    None => self.call_workspace.clone().ok_or_else(|| {
-                        to_v06_err(err(
-                            LegacyCode::InvalidArgument,
-                            format!(
-                                "topic `{}` is workspace-scoped and needs a workspace id",
-                                message.topic
-                            ),
-                        ))
-                    })?,
+                    None => match self.call_workspace.clone() {
+                        Some(w) => w,
+                        None => match self.turn_sink().ok() {
+                            Some(sink) => self
+                                .kernel
+                                .thread_workspace(sink.thread())
+                                .await
+                                .map_err(|e| to_v06_err(kernel_err(e)))?,
+                            None => {
+                                return Err(to_v06_err(err(
+                                    LegacyCode::InvalidArgument,
+                                    format!(
+                                        "topic `{}` is workspace-scoped and needs a workspace id",
+                                        message.topic
+                                    ),
+                                )));
+                            }
+                        },
+                    },
                 };
                 self.kernel
                     .workspace_require(&ws_id)

@@ -807,6 +807,20 @@ impl PluginHost {
                 }
             }
         }
+        // C3: remove — allow subscribing to plan-limits and agent-commands contract topics
+        // when pre-0.6 providers are enabled (they emit via legacy adapters rather than
+        // declaring `contributes.contracts`).
+        if !provided && !lock(&self.inner.registered).is_empty() {
+            if Some(contract) == crate::contracts::legacy_usage_contract() && topic == "limits" {
+                provided = true;
+                scope = Some(crate::manifest::Scope::Core);
+            } else if Some(contract) == crate::contracts::legacy_commands_contract()
+                && topic == "commands"
+            {
+                provided = true;
+                scope = Some(crate::manifest::Scope::Workspace);
+            }
+        }
         if !provided {
             return Err(HostError::NotFound(format!(
                 "no enabled plugin provides contract:{contract}/{topic}"
@@ -855,9 +869,19 @@ impl PluginHost {
         })
     }
 
+    /// Whether `plugin` exports a pre-0.6 plan-limits reader (used by adapters so clients
+    /// and `providers_of` see `read-limits` on legacy providers).
+    // C3: remove
+    pub fn legacy_provides_usage(&self, plugin: &str) -> bool {
+        lock(&self.inner.registered)
+            .values()
+            .any(|s| s.reader.as_deref() == Some(plugin))
+    }
+
     /// Lists enabled plugins that provide `contract`, each as `(plugin_id, topics, methods)`.
     pub fn providers_of(&self, contract: &str) -> Vec<(String, Vec<String>, Vec<String>)> {
         let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for (record, manifest) in self.inner.manager.enabled() {
             if let Some(entry) = manifest
                 .contributes
@@ -865,7 +889,17 @@ impl PluginHost {
                 .iter()
                 .find(|c| c.id == contract)
             {
+                seen.insert(record.id.clone());
                 out.push((record.id, entry.topics.clone(), entry.methods.clone()));
+            }
+        }
+        // C3: remove — expose pre-0.6 limits readers under the usage contract.
+        if Some(contract) == crate::contracts::legacy_usage_contract() {
+            for (record, _) in self.inner.manager.enabled() {
+                if !seen.contains(&record.id) && self.legacy_provides_usage(&record.id) {
+                    seen.insert(record.id.clone());
+                    out.push((record.id, vec!["limits".into()], vec!["read-limits".into()]));
+                }
             }
         }
         out.sort_by(|a, b| a.0.cmp(&b.0));
@@ -974,6 +1008,78 @@ impl PluginHost {
                 .is_ok_and(|m| manifest_provides_method(&m, &req.contract, &req.method))
             {
                 spec.backend.clone()
+            } else if Some(req.contract.as_str()) == crate::contracts::legacy_usage_contract()
+                && req.method == "read-limits"
+                && let Some(reader) = spec.reader.clone()
+            {
+                // C3: remove — route `kumikit.usage@1/read-limits` to a pre-0.6 `usage/reader` world.
+                if req.call_chain.iter().any(|p| p == &reader) {
+                    return Err(err(
+                        ErrorCode::Conflict,
+                        format!("re-entrant plugin call into `{reader}`"),
+                    ));
+                }
+                let pref = wit::ProviderRef {
+                    id: spec.local.clone(),
+                    plugin: spec.contributor.clone(),
+                    config: spec.config.clone(),
+                };
+                let shared = Arc::new(SessionShared::default());
+                let instance_slot: Arc<Mutex<Option<Instance>>> = Arc::new(Mutex::new(None));
+                let fut = async {
+                    let probe_dir = self
+                        .probe_dir(&spec.contributor)
+                        .await
+                        .map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
+                    let ic = self
+                        .instance_config(
+                            &reader,
+                            &spec.contributor,
+                            vec![probe_dir.clone()],
+                            Arc::clone(&shared),
+                            Some(probe_dir),
+                        )
+                        .map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
+                    let instance = self
+                        .start_reader(ic)
+                        .await
+                        .map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
+                    *lock(&instance_slot) = Some(instance.clone());
+                    let r = instance.read_limits(pref).await;
+                    self.drop_instance(&instance).await;
+                    *lock(&instance_slot) = None;
+                    let limits = match r {
+                        Ok(Ok(l)) => l.map(crate::runtime::host::limits_from_wit),
+                        Ok(Err(e)) => return Err(e),
+                        Err(e) => {
+                            if matches!(e, CallError::Trap { .. }) {
+                                self.failed(&reader, &e.to_string()).await;
+                            }
+                            return Err(err(ErrorCode::Internal, e.to_string()));
+                        }
+                    };
+                    serde_json::to_string(&limits)
+                        .map_err(|e| err(ErrorCode::Internal, e.to_string()))
+                };
+                return match tokio::time::timeout_at(deadline, fut).await {
+                    Ok(res) => res,
+                    Err(_) => {
+                        shared.cancel();
+                        if let Some(inst) = lock(&instance_slot).take() {
+                            let host = self.clone();
+                            tokio::spawn(async move {
+                                host.drop_instance(&inst).await;
+                            });
+                        }
+                        Err(err(
+                            ErrorCode::Limit,
+                            format!(
+                                "plugin call to `{}` exceeded the wall-clock deadline",
+                                req.target
+                            ),
+                        ))
+                    }
+                };
             } else {
                 return Err(err(
                     ErrorCode::NotFound,
@@ -1983,7 +2089,21 @@ impl Provider for WasmProvider {
     }
 
     fn reads_limits(&self) -> bool {
-        self.spec.reader.is_some()
+        if self.spec.reader.is_some() {
+            return true;
+        }
+        // C3: remove — 0.6 providers implement `read-limits` as a contract method.
+        let Ok(host) = self.host() else {
+            return false;
+        };
+        let Some(cid) = crate::contracts::legacy_usage_contract() else {
+            return false;
+        };
+        host.enabled_manifest(&self.spec.contributor)
+            .is_ok_and(|m| manifest_provides_method(&m, cid, "read-limits"))
+            || host
+                .enabled_manifest(&self.spec.backend)
+                .is_ok_and(|m| manifest_provides_method(&m, cid, "read-limits"))
     }
 
     fn read_limits(
@@ -1991,6 +2111,34 @@ impl Provider for WasmProvider {
     ) -> BoxFuture<'_, ProviderResult<Option<kumikit_protocol::model::UsageLimits>>> {
         Box::pin(async move {
             let host = self.host()?;
+            if self.spec.reader.is_none()
+                && let Some(cid) = crate::contracts::legacy_usage_contract()
+            {
+                // C3: remove — bridge legacy `usage.refresh` onto a 0.6 provider's
+                // `read-limits` contract method until C3 removes `usage.refresh`.
+                let req = PluginCallRequest {
+                    caller: self.spec.contributor.clone(),
+                    target: self.spec.id.clone(),
+                    contract: cid.to_owned(),
+                    method: "read-limits".to_owned(),
+                    params: "{}".to_owned(),
+                    workspace: None,
+                    thread: None,
+                    confirmer: None,
+                    call_chain: Vec::new(),
+                    call_depth: 0,
+                    call_deadline: Some(
+                        tokio::time::Instant::now() + host.inner.config.limits_probe_timeout,
+                    ),
+                };
+                let raw = host
+                    .call_plugin_contract(req)
+                    .await
+                    .map_err(|e| ProviderError::new(guest_message(e)))?;
+                return serde_json::from_str(&raw).map_err(|e| {
+                    ProviderError::new(format!("read-limits returned invalid JSON: {e}"))
+                });
+            }
             let Some(reader) = self.spec.reader.clone() else {
                 return Err(ProviderError::new(format!(
                     "provider {} cannot read its plan limits",
