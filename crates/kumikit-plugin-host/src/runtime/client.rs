@@ -373,8 +373,12 @@ impl client::Host for HostState {
                     format!("topic {name} is reserved"),
                 ));
             }
-            // Usage and plugin topics are for clients; no plugin permission covers them.
-            Topic::Usage | Topic::Plugin { .. } | Topic::Pty(_) => {
+            // Usage, bus and PTY topics are not available through legacy client.subscribe.
+            Topic::Usage
+            | Topic::Plugin { .. }
+            | Topic::Contract { .. }
+            | Topic::Kernel(_)
+            | Topic::Pty(_) => {
                 return Err(err(
                     ErrorCode::InvalidArgument,
                     "this topic is not available to plugins",

@@ -117,6 +117,28 @@ fn contributions(host: &PluginHost, id: &str, manifest: Option<&Manifest>) -> Co
     }
 }
 
+fn plugin_contracts(
+    manifest: Option<&Manifest>,
+) -> Option<kumikit_protocol::methods::PluginContracts> {
+    let m = manifest?;
+    if m.contributes.contracts.is_empty() && m.permissions.uses.is_empty() {
+        return None;
+    }
+    Some(kumikit_protocol::methods::PluginContracts {
+        provides: m
+            .contributes
+            .contracts
+            .iter()
+            .map(|c| kumikit_protocol::methods::ProvidedContract {
+                id: c.id.clone(),
+                topics: c.topics.clone(),
+                methods: c.methods.clone(),
+            })
+            .collect(),
+        uses: m.permissions.uses.clone(),
+    })
+}
+
 /// One installed plugin for `plugin.list` and friends.
 pub async fn installed(host: &PluginHost, view: &PluginView) -> InstalledPlugin {
     let providers = host
@@ -152,6 +174,7 @@ pub async fn installed(host: &PluginHost, view: &PluginView) -> InstalledPlugin 
             .as_ref()
             .map(|g| permissions(g, manifest)),
         contributes: contributions(host, &id, manifest),
+        contracts: plugin_contracts(manifest),
         providers,
         signed: view.record.publisher_key.is_some(),
         publisher: view.record.publisher_key.clone().map(|key| PublisherInfo {
@@ -208,6 +231,7 @@ pub fn infos(host: &PluginHost) -> Vec<PluginInfo> {
                     .map(|m| m.name.clone())
                     .collect(),
             },
+            contracts: plugin_contracts(Some(p.manifest.as_ref())),
         })
         .collect()
 }

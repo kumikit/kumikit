@@ -38,6 +38,8 @@ export interface PanelScope {
   threadWorkspace(thread: string): string | undefined;
   /** Plugin ids from the plugin's `requires.core`. */
   requires: readonly string[];
+  /** Contract ids from the plugin's `requires.uses` (ADR 0052 §5). */
+  uses?: readonly string[];
 }
 
 /** A panel's params for a `<pluginId>/*` call: any `workspace` or `thread` it names is
@@ -65,6 +67,19 @@ export function panelRefusal(method: string, params: unknown, scope: PanelScope)
   const p = (typeof params === 'object' && params !== null ? params : {}) as Record<string, unknown>;
   const slash = method.indexOf('/');
   if (slash > 0) {
+    const rest = method.slice(slash + 1);
+    const second = rest.indexOf('/');
+    if (second > 0) {
+      // Contract call: `<plugin id>/<contract id>/<method>` gated by `requires.uses` (ADR 0052 §5).
+      const contract = rest.slice(0, second);
+      const contractMethod = rest.slice(second + 1);
+      if (!contract.includes('@') || !contractMethod || contractMethod.includes('/')) {
+        return `${method}: malformed contract call`;
+      }
+      return scope.uses?.includes(contract)
+        ? null
+        : `${method}: the panel does not declare ${contract} in requires.uses`;
+    }
     return scope.requires.includes(method.slice(0, slash)) ? null : `${method}: the panel does not require ${method.slice(0, slash)}`;
   }
   if (PTY_METHODS.has(method)) {
@@ -84,13 +99,16 @@ export function panelRefusal(method: string, params: unknown, scope: PanelScope)
   return null;
 }
 
-/** Rewrites a plugin workspace topic (`plugin:<id>/<name>/<ws>`) so its workspace is
- * always the tab's, matching `panelMethodParams` (ADR 0040). */
+/** Rewrites a plugin or contract workspace topic so its workspace is always the tab's,
+ * matching `panelMethodParams` (ADR 0040, ADR 0052). */
 export function panelTopic(topic: string, workspace: string | undefined): string {
-  if (!topic.startsWith('plugin:')) return topic;
-  const parts = topic.slice('plugin:'.length).split('/');
-  if (parts.length === 3 && workspace !== undefined) {
-    return `plugin:${parts[0]}/${parts[1]}/${workspace}`;
+  for (const prefix of ['plugin:', 'contract:'] as const) {
+    if (!topic.startsWith(prefix)) continue;
+    const parts = topic.slice(prefix.length).split('/');
+    if (parts.length === 3 && workspace !== undefined) {
+      return `${prefix}${parts[0]}/${parts[1]}/${workspace}`;
+    }
+    return topic;
   }
   return topic;
 }
@@ -118,6 +136,20 @@ export function topicRefusal(topic: string, scope: PanelScope): string | null {
     }
     return null;
   }
+  if (topic.startsWith('contract:')) {
+    const parts = topic.slice('contract:'.length).split('/');
+    const [contract, name, ws] = parts;
+    if ((parts.length !== 2 && parts.length !== 3) || !contract || !contract.includes('@') || !name || (parts.length === 3 && !ws)) {
+      return `${topic}: malformed contract topic`;
+    }
+    if (!scope.uses?.includes(contract)) {
+      return `${topic}: the panel does not declare ${contract} in requires.uses`;
+    }
+    if (parts.length === 3 && scope.workspace === undefined) {
+      return 'only the tab’s workspace';
+    }
+    return null;
+  }
   if (topic.startsWith('pty:')) {
     const id = topic.slice('pty:'.length);
     if (!id) return `${topic}: malformed PTY topic`;
@@ -139,6 +171,8 @@ export interface PanelPlugin {
   id: string;
   entry: string;
   requires: string[];
+  /** Contract ids from `[requires] uses` (ADR 0052 §5). */
+  uses?: string[];
   /** The installed package's SHA-256: a reinstall loads the frame afresh. */
   hash?: string;
 }
@@ -202,6 +236,7 @@ export function mountPanel(
       return undefined;
     },
     requires: plugin.requires,
+    uses: plugin.uses ?? [],
   };
   const frame = el.ownerDocument.createElement('iframe');
   frame.setAttribute('sandbox', 'allow-scripts');

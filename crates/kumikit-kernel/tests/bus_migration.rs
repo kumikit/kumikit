@@ -36,7 +36,10 @@ fn migration_21_moves_provider_limits_into_bus_retained() {
     )
     .unwrap();
 
-    assert_eq!(migrate(&mut conn, MIGRATIONS).unwrap(), MIGRATIONS.len() as u32);
+    assert_eq!(
+        migrate(&mut conn, MIGRATIONS).unwrap(),
+        MIGRATIONS.len() as u32
+    );
 
     let mut stmt = conn
         .prepare(

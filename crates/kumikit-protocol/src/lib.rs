@@ -15,8 +15,8 @@ pub mod version;
 
 pub use error::{ErrorCode, RpcError};
 pub use event::{
-    EventNotification, PluginTopicEvent, PtyEvent, ThreadEvent, TopicEvent, UsageEvent,
-    WorkspaceEvent,
+    BusEvent, BusMessageEvent, EventNotification, PluginTopicEvent, PtyEvent, ThreadEvent,
+    TopicEvent, UsageEvent, WorkspaceEvent,
 };
 pub use methods::{Method, NotificationMethod};
 pub use topic::Topic;

@@ -574,7 +574,7 @@ impl HostState {
 impl bus::Host for HostState {
     async fn publish(&mut self, message: bus::Message) -> Result<(), types::Error> {
         use crate::manifest::Scope;
-        let (legacy_name, known_scope) = self
+        let (_legacy_name, known_scope) = self
             .check_publish_topic(&message.topic)
             .map_err(to_v06_err)?;
         let ws = match known_scope {
@@ -621,33 +621,18 @@ impl bus::Host for HostState {
                 None => None,
             },
         };
-        let msg = self
+        let _msg = self
             .kernel
             .bus_publish(
                 message.topic,
-                ws.clone(),
+                ws,
                 self.id.plugin.clone(),
-                message.kind.clone(),
+                message.kind,
                 message.key,
-                message.data.clone(),
+                message.data,
             )
             .await
             .map_err(|e| to_v06_err(kernel_err(e)))?;
-        // Keep legacy `plugin_topics` clients receiving until Commit 8 unifies them onto the bus.
-        if let Some(name) = legacy_name
-            && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&msg.data)
-        {
-            self.kernel.publish_plugin_topic(
-                self.id.plugin.clone(),
-                name,
-                ws,
-                kumikit_protocol::PluginTopicEvent::Event(kumikit_protocol::event::PluginEvent {
-                    plugin: self.id.plugin.clone(),
-                    kind: msg.kind,
-                    data: parsed,
-                }),
-            );
-        }
         Ok(())
     }
 

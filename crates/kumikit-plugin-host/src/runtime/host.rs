@@ -1098,6 +1098,16 @@ impl super::bindings::host_v3::kumikit::host0_3_0::topics::Host for HostState {
                 Some(ws_id)
             }
         };
+        // Publish to the unified bus so clients subscribed to `plugin:` topics receive
+        // `bus.message` events from pre-0.6 plugins as well (ADR 0052).
+        let bus_topic = format!("plugin:{}/{name}", self.id.plugin);
+        self.kernel.bus_publish_live(
+            bus_topic,
+            ws.clone(),
+            self.id.plugin.clone(),
+            kind.clone(),
+            data,
+        );
         self.kernel.publish_plugin_topic(
             self.id.plugin.clone(),
             name,

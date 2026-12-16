@@ -772,6 +772,49 @@ impl PluginHost {
             .ok_or_else(|| HostError::NotFound(format!("{plugin} has no topic {topic}")))
     }
 
+    /// Returns the known scope of a contract topic (`contract:<contract>/<name>`) if at
+    /// least one enabled plugin provides it, or `NotFound` otherwise (ADR 0052 §4).
+    pub fn contract_topic_scope(
+        &self,
+        contract: &str,
+        topic: &str,
+    ) -> Result<Option<crate::manifest::Scope>, HostError> {
+        let mut provided = false;
+        let mut scope = crate::contracts::builtin_contracts()
+            .get(contract)
+            .and_then(|s| s.topics.get(topic))
+            .map(|t| t.scope);
+        for (record, manifest) in self.inner.manager.enabled() {
+            if manifest
+                .contributes
+                .contracts
+                .iter()
+                .any(|c| c.id == contract && c.topics.iter().any(|t| t == topic))
+            {
+                provided = true;
+                if scope.is_none() {
+                    let pkg_dir = self
+                        .inner
+                        .manager
+                        .dirs()
+                        .package(&record.id, &record.version);
+                    let mut dummy = Vec::new();
+                    let pkg =
+                        crate::contracts::load_package_contracts(&record.id, &pkg_dir, &mut dummy);
+                    if let Some(s) = pkg.get(contract).and_then(|d| d.topics.get(topic)) {
+                        scope = Some(s.scope);
+                    }
+                }
+            }
+        }
+        if !provided {
+            return Err(HostError::NotFound(format!(
+                "no enabled plugin provides contract:{contract}/{topic}"
+            )));
+        }
+        Ok(scope)
+    }
+
     /// Calls a plugin method in its control instance (`<plugin>/<method>`), acting for
     /// `workspace`. `params` and the result are JSON.
     pub async fn call_method(

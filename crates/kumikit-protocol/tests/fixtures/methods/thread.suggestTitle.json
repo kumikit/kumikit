@@ -1,0 +1,18 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 92,
+    "method": "thread.suggestTitle",
+    "params": {
+      "thread": "01JCTH00000000000000000001",
+      "title": "Fix login redirect"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 92,
+    "result": {
+      "updated": true
+    }
+  }
+]

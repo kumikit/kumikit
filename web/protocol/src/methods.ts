@@ -80,6 +80,8 @@ import type { SubscribeResult } from "./SubscribeResult";
 import type { ThreadCreateParams } from "./ThreadCreateParams";
 import type { ThreadCreateResult } from "./ThreadCreateResult";
 import type { ThreadDeferParams } from "./ThreadDeferParams";
+import type { ThreadEventsParams } from "./ThreadEventsParams";
+import type { ThreadEventsResult } from "./ThreadEventsResult";
 import type { ThreadForkParams } from "./ThreadForkParams";
 import type { ThreadListParams } from "./ThreadListParams";
 import type { ThreadListResult } from "./ThreadListResult";
@@ -88,6 +90,8 @@ import type { ThreadSendParams } from "./ThreadSendParams";
 import type { ThreadSendResult } from "./ThreadSendResult";
 import type { ThreadSnapshot } from "./ThreadSnapshot";
 import type { ThreadSteerResult } from "./ThreadSteerResult";
+import type { ThreadSuggestTitleParams } from "./ThreadSuggestTitleParams";
+import type { ThreadSuggestTitleResult } from "./ThreadSuggestTitleResult";
 import type { ThreadUpdateParams } from "./ThreadUpdateParams";
 import type { ThreadUpdateResult } from "./ThreadUpdateResult";
 import type { ToolClientCallParams } from "./ToolClientCallParams";
@@ -122,7 +126,7 @@ import type { WorktreeDeleteParams } from "./WorktreeDeleteParams";
 import type { WorktreeListResult } from "./WorktreeListResult";
 
 /** Protocol version spoken by this package, `MAJOR.MINOR`. */
-export const PROTOCOL_VERSION = "0.24";
+export const PROTOCOL_VERSION = "0.25";
 
 /** Every request method with its params and result types. */
 export type Methods = {
@@ -163,6 +167,8 @@ export type Methods = {
   "thread.fork": { params: ThreadForkParams; result: ThreadCreateResult };
   "thread.update": { params: ThreadUpdateParams; result: ThreadUpdateResult };
   "thread.get": { params: ThreadRef; result: ThreadSnapshot };
+  "thread.events": { params: ThreadEventsParams; result: ThreadEventsResult };
+  "thread.suggestTitle": { params: ThreadSuggestTitleParams; result: ThreadSuggestTitleResult };
   "thread.send": { params: ThreadSendParams; result: ThreadSendResult };
   "thread.cancel": { params: ThreadRef; result: Empty };
   "thread.steer": { params: ThreadSendParams; result: ThreadSteerResult };

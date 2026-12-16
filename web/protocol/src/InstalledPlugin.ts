@@ -2,6 +2,7 @@
 import type { Contributions } from "./Contributions";
 import type { DeclaredProvider } from "./DeclaredProvider";
 import type { Permissions } from "./Permissions";
+import type { PluginContracts } from "./PluginContracts";
 import type { PluginFailure } from "./PluginFailure";
 import type { PluginSource } from "./PluginSource";
 import type { PluginState } from "./PluginState";
@@ -47,6 +48,10 @@ granted?: Permissions,
  * What it contributes and is available now.
  */
 contributes: Contributions, 
+/**
+ * Contracts this plugin provides and uses (since 0.25, ADR 0052).
+ */
+contracts?: PluginContracts, 
 /**
  * The providers its manifest declares, whether or not they are available now (since
  * 0.13). A plugin that declares one is an agent to clients.

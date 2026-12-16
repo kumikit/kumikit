@@ -191,6 +191,7 @@ impl Kernel {
                 id: p.id().to_owned(),
                 name: p.name().to_owned(),
                 plugin: p.contributor().to_owned(),
+                backend: (p.plugin_id() != p.contributor()).then(|| p.plugin_id().to_owned()),
                 icon: p.icon().map(str::to_owned),
                 reads_limits: p.reads_limits().then_some(true),
             })

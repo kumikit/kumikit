@@ -7,6 +7,7 @@
 import type {
   Approval,
   Attachment,
+  BusMessageEvent,
   EventNotification,
   HandoffMode,
   Methods,
@@ -30,6 +31,7 @@ import type {
 
 export type {
   Attachment,
+  BusMessageEvent,
   HandoffMode,
   PermissionMode,
   ProviderInfo,
@@ -332,17 +334,27 @@ export type PanelButtonOpens =
   | { in: 'dialog'; size?: 'small' | 'medium' | 'large' }
   | { in: 'tab'; view: string };
 
-/** Live text source for a declarative panel button: a topic of a core plugin in the
- * plugin's `requires.core` (`plugin:<plugin>/<name>[/<workspace>]`; since 0.1.10).
+/** Live text source for a declarative panel button: either a topic of a core plugin in
+ * `requires.core` (`plugin:<plugin>/<name>[/<workspace>]`; since 0.1.10) or a topic of a
+ * contract in `requires.uses` (`contract:<contract>/<name>[/<workspace>]`; since 0.1.16).
  * Events whose `data` carries `{ text?: string, tooltip?: string }` update the button. */
-export interface PanelButtonTopic {
-  /** Core plugin id (must be in the UI plugin's `requires.core`). */
-  plugin: string;
-  /** Topic name declared by that core plugin. */
-  name: string;
-  /** `core` (default) or `workspace` (follows the active tab's workspace). */
-  scope?: 'core' | 'workspace';
-}
+export type PanelButtonTopic =
+  | {
+      /** Core plugin id (must be in the UI plugin's `requires.core`). */
+      plugin: string;
+      /** Topic name declared by that core plugin. */
+      name: string;
+      /** `core` (default) or `workspace` (follows the active tab's workspace). */
+      scope?: 'core' | 'workspace';
+    }
+  | {
+      /** Contract id (must be in the UI plugin's `requires.uses`). */
+      contract: string;
+      /** Topic name declared by that contract. */
+      name: string;
+      /** `core` (default) or `workspace` (follows the active tab's workspace). */
+      scope?: 'core' | 'workspace';
+    };
 
 /** A declarative `composer.button` or `statusbar.button` of a sandboxed panel plugin
  * (since 0.1.9). */
