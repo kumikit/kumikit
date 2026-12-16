@@ -250,6 +250,15 @@ pub fn protocol_permissions(
             }
         },
         schedules: g.schedules,
+        uses: g.uses.iter().cloned().collect(),
+        subscribe: g
+            .subscribe
+            .iter()
+            .map(|s| kumikit_protocol::methods::SubscribePermission {
+                topic: s.topic.clone(),
+                activate: s.activate,
+            })
+            .collect(),
         limits: manifest.and_then(|m| m.requested().limits),
     }
 }

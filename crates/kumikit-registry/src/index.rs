@@ -7,7 +7,9 @@
 
 use std::collections::BTreeMap;
 
-use kumikit_protocol::methods::{FilesAccess, Limits, Permissions, WorkspacesAccess};
+use kumikit_protocol::methods::{
+    FilesAccess, Limits, Permissions, SubscribePermission, WorkspacesAccess,
+};
 use serde::{Deserialize, Serialize};
 
 /// The index format this code reads and writes.
@@ -125,6 +127,9 @@ pub struct UiNeeds {
     /// The agent tools it serves (`[[contributes.tools]]` names, ADR 0051), sorted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,
+    /// Contracts it reads topics from and calls methods on (`[requires] uses`, ADR 0052).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uses: Vec<String>,
 }
 
 /// `publishers/<publisher>.toml`.
@@ -206,6 +211,9 @@ pub struct VersionFile {
     /// The names of the manifest's `[[contributes.tools]]` (UI plugins).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,
+    /// Copied from the manifest's `[requires] uses` (UI plugins; ADR 0052).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uses: Vec<String>,
     /// Withdrawn.
     #[serde(default)]
     pub yanked: bool,
@@ -242,6 +250,12 @@ pub struct PermissionsFile {
     /// Runs on a schedule.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub schedules: bool,
+    /// Contracts whose topics it reads and whose methods it calls (ADR 0052).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uses: Vec<String>,
+    /// Bus topics delivered to the plugin (ADR 0052).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subscribe: Vec<SubscribePermission>,
 }
 
 /// Reads a `workspaces` value in the manifest's words.
@@ -310,6 +324,8 @@ impl VersionFile {
                 client: p.client,
                 workspaces: workspaces_access(p.workspaces.as_deref())?,
                 schedules: p.schedules,
+                uses: p.uses,
+                subscribe: p.subscribe,
                 limits,
             }))
         };
@@ -321,6 +337,7 @@ impl VersionFile {
             ports: self.ports,
             automate: self.automate,
             tools: sorted(self.tools.clone()),
+            uses: sorted(self.uses.clone()),
         });
         Ok(Version {
             version: self.version.clone(),
@@ -346,6 +363,10 @@ pub fn normalized(mut p: Permissions) -> Permissions {
     p.pty = sorted(p.pty);
     p.network = sorted(p.network);
     p.secrets = sorted(p.secrets);
+    p.client = sorted(p.client);
+    p.uses = sorted(p.uses);
+    p.subscribe.sort();
+    p.subscribe.dedup();
     p
 }
 

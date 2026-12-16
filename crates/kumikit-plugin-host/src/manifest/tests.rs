@@ -391,3 +391,109 @@ fn provider_icons_are_small_svg_or_png_files_in_the_package() {
         "{reserved:?}"
     );
 }
+
+#[test]
+fn plugin_api_0_6_contracts_uses_subscribe_and_optional_worlds() {
+    let valid = r#"
+id = "acme.monitor"
+name = "Monitor"
+version = "0.1.0"
+kind = ["integration"]
+api = "^0.6"
+
+[runtime]
+wasm = "plugin.wasm"
+
+[permissions]
+workspaces = "linked"
+uses = ["kumikit.usage@1"]
+subscribe = [
+  { topic = "contract:kumikit.usage@1/limits" },
+  { topic = "plugin:acme.git/changes", activate = false },
+  { topic = "kernel:turn.finished", activate = false },
+]
+
+[contributes]
+contracts = [{ id = "kumikit.usage@1", topics = ["limits"], methods = ["read-limits"] }]
+"#;
+    let m = Manifest::parse(valid).unwrap();
+    m.check(None).unwrap();
+    assert!(m.is_api_0_6());
+    assert_eq!(m.world(), None, "0.6 worlds are detected from exports");
+    assert!(
+        m.permissions.subscribe[0].activate,
+        "activate defaults to true"
+    );
+    assert!(!m.permissions.subscribe[1].activate);
+    let req = m.requested();
+    assert_eq!(req.uses, ["kumikit.usage@1"]);
+    assert_eq!(req.subscribe.len(), 3);
+
+    // Contract topic without contract in `uses` is refused.
+    let no_uses = valid.replace("uses = [\"kumikit.usage@1\"]", "uses = []");
+    let p = Manifest::parse(&no_uses)
+        .unwrap()
+        .check(None)
+        .unwrap_err()
+        .problems;
+    assert!(
+        has(&p, "needs `kumikit.usage@1` in permissions.uses"),
+        "{p:?}"
+    );
+
+    // `kernel:` topic without workspaces != none is refused.
+    let no_ws = valid.replace("workspaces = \"linked\"", "workspaces = \"none\"");
+    let p = Manifest::parse(&no_ws)
+        .unwrap()
+        .check(None)
+        .unwrap_err()
+        .problems;
+    assert!(has(&p, "needs permissions.workspaces"), "{p:?}");
+
+    // Unknown topic/method in a built-in contract is refused.
+    let bad_member = valid.replace("methods = [\"read-limits\"]", "methods = [\"nope\"]");
+    let p = Manifest::parse(&bad_member)
+        .unwrap()
+        .check(None)
+        .unwrap_err()
+        .problems;
+    assert!(
+        has(&p, "contract `kumikit.usage@1` has no method `nope`"),
+        "{p:?}"
+    );
+
+    let bad_sub_topic = valid.replace(
+        "contract:kumikit.usage@1/limits",
+        "contract:kumikit.usage@1/nope",
+    );
+    let p = Manifest::parse(&bad_sub_topic)
+        .unwrap()
+        .check(None)
+        .unwrap_err()
+        .problems;
+    assert!(
+        has(&p, "contract `kumikit.usage@1` has no topic `nope`"),
+        "{p:?}"
+    );
+
+    // Unknown kernel topic is refused.
+    let bad_kernel = valid.replace("kernel:turn.finished", "kernel:nonexistent");
+    let p = Manifest::parse(&bad_kernel)
+        .unwrap()
+        .check(None)
+        .unwrap_err()
+        .problems;
+    assert!(has(&p, "not a known kernel topic"), "{p:?}");
+
+    // Bad contract id in uses is refused.
+    let bad_id = valid.replace(
+        "uses = [\"kumikit.usage@1\"]",
+        "uses = [\"kumikit.usage@1\", \"not-a-contract\"]",
+    );
+    let p = Manifest::parse(&bad_id)
+        .unwrap()
+        .check(None)
+        .unwrap_err()
+        .problems;
+    assert!(has(&p, "must be `<publisher>.<name>@<major>`"), "{p:?}");
+}

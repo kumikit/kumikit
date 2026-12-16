@@ -185,4 +185,12 @@ describe('uiWidens', () => {
     expect(uiWidens(inline, inline)).toBe(false);
     expect(uiWidens(m({ entry: 'i.html', isolation: 'iframe', network: ['a.example'] }), m({ entry: 'i.html', isolation: 'iframe' }))).toBe(false);
   });
+  it('widens when requires.uses adds a contract', () => {
+    const base: ClientManifest = { ...m({ entry: 'i.html', isolation: 'iframe' }), requires: { uses: ['kumikit.usage@1'] } };
+    const wider: ClientManifest = { ...base, requires: { uses: ['kumikit.usage@1', 'acme.metrics@1'] } };
+    const narrower: ClientManifest = { ...base, requires: { uses: [] } };
+    expect(uiWidens(base, wider)).toBe(true);
+    expect(uiWidens(base, base)).toBe(false);
+    expect(uiWidens(base, narrower)).toBe(false);
+  });
 });

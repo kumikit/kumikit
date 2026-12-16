@@ -162,6 +162,7 @@ export type * from "./ShutdownParams";
 export type * from "./SlashCommand";
 export type * from "./SteerStatus";
 export type * from "./SubscribeParams";
+export type * from "./SubscribePermission";
 export type * from "./SubscribeResult";
 export type * from "./SuccessResponse";
 export type * from "./Thread";

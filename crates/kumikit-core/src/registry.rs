@@ -11,7 +11,7 @@ use kumikit_kernel::grants::Grants;
 use kumikit_kernel::plugins::PluginSource;
 use kumikit_plugin_host::lifecycle::PluginHost;
 use kumikit_plugin_host::manager::{Expected, PluginView, protocol_permissions};
-use kumikit_plugin_host::manifest::PLUGIN_API;
+use kumikit_plugin_host::manifest::{LEGACY_PLUGIN_API, PLUGIN_API};
 use kumikit_protocol::methods::{
     AvailableUpdate, InstalledPlugin, Permissions, RegistryInfo, RegistryRef, RegistryResult,
     RegistrySearchResult,
@@ -50,9 +50,10 @@ fn time(t: std::time::SystemTime) -> String {
         .unwrap_or_default()
 }
 
-/// The API version manifests' `api` ranges are checked against.
-fn api() -> String {
-    PLUGIN_API.to_string()
+/// The API versions manifests' `api` ranges are checked against during C2.
+// C3: remove LEGACY_PLUGIN_API
+fn supported_apis() -> [String; 2] {
+    [PLUGIN_API.to_string(), LEGACY_PLUGIN_API.to_string()]
 }
 
 /// Protocol permissions as kernel grants (limits are part of the version, not the grant).
@@ -150,7 +151,8 @@ impl CoreRegistry {
             .split_whitespace()
             .map(str::to_lowercase)
             .collect();
-        let api = api();
+        let apis = supported_apis();
+        let api_refs: Vec<&str> = apis.iter().map(String::as_str).collect();
         let mut results = Vec::new();
         for fi in &indexes {
             for p in fi.index.plugins.iter().filter(|p| !p.is_client_side()) {
@@ -167,7 +169,7 @@ impl CoreRegistry {
                 let Some(publisher) = fi.index.publishers.get(p.publisher()) else {
                     continue;
                 };
-                let Ok(v) = resolve::choose(p, None, &api) else {
+                let Ok(v) = resolve::choose_any(p, None, &api_refs) else {
                     continue;
                 };
                 results.push(RegistryResult {
@@ -259,8 +261,10 @@ impl CoreRegistry {
                 ),
             ));
         }
+        let apis = supported_apis();
+        let api_refs: Vec<&str> = apis.iter().map(String::as_str).collect();
         let version =
-            resolve::choose(&plugin, r.version.as_deref(), &api()).map_err(resolve_err)?;
+            resolve::choose_any(&plugin, r.version.as_deref(), &api_refs).map_err(resolve_err)?;
         let expected = expected(&fi.index, &plugin, version)?;
         let file = self.fetch(version, r.sha256.as_deref()).await?;
         let view = host
@@ -286,7 +290,8 @@ impl CoreRegistry {
         } else {
             Freshness::Cached
         };
-        let api = api();
+        let apis = supported_apis();
+        let api_refs: Vec<&str> = apis.iter().map(String::as_str).collect();
         let mut out = Vec::new();
         let mut failed = Vec::new();
         for view in host.manager().list() {
@@ -303,7 +308,7 @@ impl CoreRegistry {
             let Some(plugin) = resolve::find(&fi.index, &view.record.id) else {
                 continue;
             };
-            let Some(v) = resolve::update(plugin, &view.record.version, &api) else {
+            let Some(v) = resolve::update_any(plugin, &view.record.version, &api_refs) else {
                 continue;
             };
             let requested = normalized(v.requested.clone().unwrap_or_default());
@@ -358,7 +363,9 @@ impl CoreRegistry {
             ));
         }
         let (fi, plugin) = self.locate(id, Some(&url)).await?;
-        let v = resolve::choose(&plugin, Some(version), &api()).map_err(resolve_err)?;
+        let apis = supported_apis();
+        let api_refs: Vec<&str> = apis.iter().map(String::as_str).collect();
+        let v = resolve::choose_any(&plugin, Some(version), &api_refs).map_err(resolve_err)?;
         let requested = normalized(v.requested.clone().unwrap_or_default());
         let widens = resolve::widens(&current_permissions(&view), &requested);
         if widens && grant.map(|g| normalized(g.clone())) != Some(requested.clone()) {

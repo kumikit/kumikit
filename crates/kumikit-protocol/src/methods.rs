@@ -569,6 +569,21 @@ impl WorkspacesAccess {
     }
 }
 
+/// A bus topic subscription requested or granted by a plugin (ADR 0052).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscribePermission {
+    /// Full topic string (`contract:<id>/<name>`, `plugin:<id>/<name>`, or `kernel:<name>`).
+    pub topic: String,
+    /// When true (the default), a message activates the plugin if it is not loaded.
+    #[serde(default = "default_true")]
+    pub activate: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 /// Permissions a plugin requests or was granted.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -597,7 +612,7 @@ pub struct Permissions {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub client: Vec<String>,
-    /// Where its client operations may act.
+    /// Where its client operations and `kernel:` subscriptions may act.
     #[serde(default, skip_serializing_if = "WorkspacesAccess::is_none")]
     #[ts(as = "Option<WorkspacesAccess>", optional)]
     pub workspaces: WorkspacesAccess,
@@ -605,6 +620,14 @@ pub struct Permissions {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub schedules: bool,
+    /// Contracts whose topics it may read and whose methods it may call (ADR 0052).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub uses: Vec<String>,
+    /// Bus topics delivered to the plugin's subscriber (ADR 0052).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<SubscribePermission>>", optional)]
+    pub subscribe: Vec<SubscribePermission>,
     /// Limits above the defaults; absent when it uses the defaults.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits: Option<Limits>,

@@ -43,7 +43,7 @@ struct Manifest {
     #[serde(default)]
     ui: Option<UiSection>,
     #[serde(default)]
-    requires: Option<toml::Value>,
+    requires: Option<Requires>,
     #[serde(default)]
     contributes: Option<Contributes>,
 }
@@ -73,6 +73,17 @@ struct UiSection {
 
 fn inline() -> String {
     "inline".into()
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Requires {
+    #[serde(default)]
+    core: Vec<String>,
+    /// Contract ids this UI plugin reads topics from and calls methods on (ADR 0052).
+    #[serde(default)]
+    uses: Vec<String>,
 }
 
 // Fields are declared so unknown ones are refused; the UI kernel reads most of them.
@@ -118,10 +129,27 @@ pub fn valid_id(id: &str) -> bool {
     let mut parts = id.split('.');
     let ok = |s: &str| {
         !s.is_empty()
+            && !s.starts_with('-')
+            && !s.ends_with('-')
             && s.chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
     };
     matches!((parts.next(), parts.next(), parts.next()), (Some(a), Some(b), None) if ok(a) && ok(b))
+}
+
+/// Whether `id` is a valid contract id: `<publisher>.<name>@<major>`, at most 64 bytes.
+pub fn valid_contract_id(id: &str) -> bool {
+    if id.len() > 64 {
+        return false;
+    }
+    let Some((base, major)) = id.split_once('@') else {
+        return false;
+    };
+    valid_id(base)
+        && !major.is_empty()
+        && !major.starts_with('0')
+        && major.bytes().all(|b| b.is_ascii_digit())
+        && major.parse::<u32>().is_ok_and(|n| n >= 1)
 }
 
 /// A path inside the package that stays inside it.
@@ -264,6 +292,18 @@ pub fn check(dir: &Path) -> Result<(String, String, serde_json::Value), String> 
         }
         if iframe && ui.automate {
             problems.push("[ui] automate is only for inline plugins".into());
+        }
+    }
+    if let Some(req) = &m.requires {
+        let mut seen = std::collections::BTreeSet::new();
+        for c in &req.uses {
+            if !valid_contract_id(c) {
+                problems.push(format!(
+                    "[requires] uses `{c}` must be `<publisher>.<name>@<major>`"
+                ));
+            } else if !seen.insert(c.as_str()) {
+                problems.push(format!("[requires] uses `{c}` appears twice"));
+            }
         }
     }
     if let Some(c) = &m.contributes {

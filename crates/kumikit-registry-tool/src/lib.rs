@@ -83,6 +83,8 @@ struct ClientUi {
 struct ClientRequires {
     #[serde(default)]
     core: Vec<String>,
+    #[serde(default)]
+    uses: Vec<String>,
 }
 
 fn is_client_kind(kind: &[String]) -> bool {
@@ -107,13 +109,15 @@ pub fn facts(dir: &Path) -> Result<Facts, String> {
         let m: ClientManifest = toml::from_str(&text).map_err(|e| format!("plugin.toml: {e}"))?;
         let mut network = m.ui.as_ref().map(|u| u.network.clone()).unwrap_or_default();
         network.sort();
-        let mut requires_core = m.requires.map(|r| r.core).unwrap_or_default();
+        let (mut requires_core, mut uses) =
+            m.requires.map(|r| (r.core, r.uses)).unwrap_or_default();
         let mut tools: Vec<String> = m
             .contributes
             .map(|c| c.tools.into_iter().map(|t| t.name).collect())
             .unwrap_or_default();
         tools.sort();
         requires_core.sort();
+        uses.sort();
         Ok(Facts {
             id: m.id,
             version: m.version,
@@ -125,6 +129,7 @@ pub fn facts(dir: &Path) -> Result<Facts, String> {
                 ports: m.ui.as_ref().is_some_and(|u| u.ports),
                 automate: m.ui.as_ref().is_some_and(|u| u.automate),
                 tools,
+                uses,
                 isolation: m.ui.and_then(|u| u.isolation.or(Some("inline".into()))),
                 network,
                 requires_core,
@@ -178,6 +183,8 @@ pub fn version_entry(facts: &Facts, url: &str, sha256: &str) -> VersionFile {
                 workspaces: (!p.workspaces.is_none())
                     .then(|| kumikit_registry::index::workspaces_word(p.workspaces).to_owned()),
                 schedules: p.schedules,
+                uses: p.uses.clone(),
+                subscribe: p.subscribe.clone(),
             }),
             p.limits.map(|l| kumikit_registry::index::LimitsFile {
                 memory_mb: l.memory_mb,
@@ -201,6 +208,7 @@ pub fn version_entry(facts: &Facts, url: &str, sha256: &str) -> VersionFile {
         ports: ui.ports,
         automate: ui.automate,
         tools: ui.tools,
+        uses: ui.uses,
         yanked: false,
     }
 }

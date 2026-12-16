@@ -129,6 +129,65 @@
       "lines": [
         "can run an interactive shell (`$SHELL`), which runs with your full user access, outside the sandbox"
       ]
+    },
+    {
+      "permissions": {
+        "spawn": [],
+        "network": [],
+        "files": "none",
+        "secrets": [],
+        "tools": false,
+        "workspaces": "linked",
+        "uses": [
+          "kumikit.usage@1",
+          "acme.metrics@1"
+        ],
+        "subscribe": [
+          {
+            "topic": "contract:kumikit.usage@1/limits",
+            "activate": true
+          },
+          {
+            "topic": "plugin:acme.git/changes",
+            "activate": false
+          },
+          {
+            "topic": "kernel:turn.finished",
+            "activate": true
+          },
+          {
+            "topic": "kernel:usage",
+            "activate": false
+          }
+        ]
+      },
+      "lines": [
+        "can read and use Plan limits (`kumikit.usage@1`) from other plugins",
+        "can read and use `acme.metrics@1` from other plugins",
+        "is told about Plan limits: limits (`contract:kumikit.usage@1/limits`), and may start to handle it",
+        "is told about `changes` from `acme.git`",
+        "is told when agent turns finish in your linked workspaces, and may start to handle it",
+        "is told how many tokens agent turns use in your linked workspaces"
+      ]
+    },
+    {
+      "permissions": {
+        "spawn": [],
+        "network": [],
+        "files": "none",
+        "secrets": [],
+        "tools": false,
+        "workspaces": "all",
+        "subscribe": [
+          {
+            "topic": "kernel:thread.created",
+            "activate": false
+          }
+        ]
+      },
+      "lines": [
+        "is told when threads are created in all workspaces"
+      ]
     }
   ]
 }

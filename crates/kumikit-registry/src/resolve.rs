@@ -61,6 +61,15 @@ pub fn choose<'a>(
     wanted: Option<&str>,
     api: &str,
 ) -> Result<&'a Version, ResolveError> {
+    choose_any(plugin, wanted, &[api])
+}
+
+/// Like [`choose`], accepting any version whose `api` matches at least one entry in `apis`.
+pub fn choose_any<'a>(
+    plugin: &'a Plugin,
+    wanted: Option<&str>,
+    apis: &[&str],
+) -> Result<&'a Version, ResolveError> {
     if let Some(w) = wanted {
         let v = plugin
             .versions
@@ -81,24 +90,29 @@ pub fn choose<'a>(
     plugin
         .versions
         .iter()
-        .filter(|v| !v.yanked && api_accepts(&v.api, api))
+        .filter(|v| !v.yanked && apis.iter().any(|api| api_accepts(&v.api, api)))
         .filter_map(|v| parsed(v).map(|s| (s, v)))
         .max_by(|a, b| a.0.cmp(&b.0))
         .map(|(_, v)| v)
         .ok_or_else(|| ResolveError::Incompatible {
             id: plugin.id.clone(),
-            api: api.to_owned(),
+            api: apis.first().copied().unwrap_or_default().to_owned(),
         })
 }
 
 /// The update for a plugin installed at `current`: the highest version above it that is
 /// not yanked and whose `api` accepts `api`. Never a lower version.
 pub fn update<'a>(plugin: &'a Plugin, current: &str, api: &str) -> Option<&'a Version> {
+    update_any(plugin, current, &[api])
+}
+
+/// Like [`update`], accepting any version whose `api` matches at least one entry in `apis`.
+pub fn update_any<'a>(plugin: &'a Plugin, current: &str, apis: &[&str]) -> Option<&'a Version> {
     let current = semver::Version::parse(current).ok()?;
     plugin
         .versions
         .iter()
-        .filter(|v| !v.yanked && api_accepts(&v.api, api))
+        .filter(|v| !v.yanked && apis.iter().any(|api| api_accepts(&v.api, api)))
         .filter_map(|v| parsed(v).map(|s| (s, v)))
         .filter(|(s, _)| *s > current)
         .max_by(|a, b| a.0.cmp(&b.0))
@@ -137,6 +151,13 @@ pub fn widens(old: &Permissions, new: &Permissions) -> bool {
         call_timeout_s: None,
     };
     let (ol, nl) = (old.limits.unwrap_or(none), new.limits.unwrap_or(none));
+    let subscribe_widens =
+        new.subscribe.iter().any(
+            |ns| match old.subscribe.iter().find(|os| os.topic == ns.topic) {
+                None => true,
+                Some(os) => ns.activate && !os.activate,
+            },
+        );
     adds(&old.spawn, &new.spawn)
         || adds(&old.pty, &new.pty)
         || adds(&old.network, &new.network)
@@ -146,6 +167,8 @@ pub fn widens(old: &Permissions, new: &Permissions) -> bool {
         || adds(&old.client, &new.client)
         || workspaces_rank(new.workspaces) > workspaces_rank(old.workspaces)
         || (new.schedules && !old.schedules)
+        || adds(&old.uses, &new.uses)
+        || subscribe_widens
         || raised(ol.memory_mb, nl.memory_mb)
         || raised(ol.call_timeout_s, nl.call_timeout_s)
 }
@@ -273,8 +296,42 @@ mod tests {
                 memory_mb: Some(96),
                 call_timeout_s: Some(20),
             }),
-            ..base
+            ..base.clone()
         };
         assert!(!widens(&high, &lower));
+
+        // Contract `uses` and `subscribe` widening (ADR 0052).
+        use kumikit_protocol::methods::SubscribePermission;
+        let with_uses = Permissions {
+            uses: vec!["acme.metrics@1".into()],
+            ..base.clone()
+        };
+        assert!(widens(&base, &with_uses));
+        assert!(!widens(&with_uses, &base));
+
+        let passive_sub = Permissions {
+            subscribe: vec![SubscribePermission {
+                topic: "plugin:acme.git/changes".into(),
+                activate: false,
+            }],
+            ..base.clone()
+        };
+        let active_sub = Permissions {
+            subscribe: vec![SubscribePermission {
+                topic: "plugin:acme.git/changes".into(),
+                activate: true,
+            }],
+            ..base.clone()
+        };
+        assert!(widens(&base, &passive_sub));
+        assert!(
+            widens(&passive_sub, &active_sub),
+            "activate false -> true widens"
+        );
+        assert!(
+            !widens(&active_sub, &passive_sub),
+            "activate true -> false narrows"
+        );
+        assert!(!widens(&active_sub, &active_sub));
     }
 }

@@ -74,6 +74,15 @@ pub fn grants_of(p: &Permissions) -> Grants {
             }
         },
         schedules: p.schedules,
+        uses: p.uses.iter().cloned().collect(),
+        subscribe: p
+            .subscribe
+            .iter()
+            .map(|s| kumikit_kernel::grants::SubscribeGrant {
+                topic: s.topic.clone(),
+                activate: s.activate,
+            })
+            .collect(),
     }
 }
 

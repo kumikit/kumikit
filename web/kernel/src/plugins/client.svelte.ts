@@ -49,10 +49,13 @@ export function iconPath(v: unknown): string | undefined {
  * sandboxed panel. The shell's store decides the same for registry updates. */
 export function uiWidens(prev: ClientManifest, next: ClientManifest): boolean {
   const hosts = (m: ClientManifest) => (Array.isArray(m.ui?.network) ? m.ui.network : []);
+  const uses = (m: ClientManifest) => (Array.isArray(m.requires?.uses) ? m.requires.uses : []);
   const inline = (m: ClientManifest) => m.ui !== undefined && (m.ui.isolation ?? 'inline') === 'inline';
-  const old = hosts(prev);
+  const oldHosts = hosts(prev);
+  const oldUses = uses(prev);
   return (
-    hosts(next).some((h) => !old.includes(h)) ||
+    hosts(next).some((h) => !oldHosts.includes(h)) ||
+    uses(next).some((c) => !oldUses.includes(c)) ||
     (next.ui?.webview === true && prev.ui?.webview !== true) ||
     (next.ui?.ports === true && prev.ui?.ports !== true) ||
     (next.ui?.automate === true && prev.ui?.automate !== true) ||
@@ -88,8 +91,8 @@ export interface ClientManifest {
       opens?: unknown;
     }[];
   };
-  /** Core plugins this UI plugin needs, `<id>@<range>` (07-ui-plugins). */
-  requires?: { core?: string[] };
+  /** Core plugins (`core`) and contracts (`uses`) this UI plugin relies on (07-ui-plugins, ADR 0052). */
+  requires?: { core?: string[]; uses?: string[] };
 }
 
 export interface ClientPlugin {
