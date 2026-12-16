@@ -770,18 +770,31 @@ impl plugins::Host for HostState {
                 format!("contract `{contract}` is not in permissions.uses"),
             )));
         }
-        Err(to_v06_err(err(
-            LegacyCode::Internal,
-            "plugins.providers-of is wired in Commit 6",
-        )))
+        let Some(host) = self
+            .host
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+            .map(crate::lifecycle::PluginHost::from_inner)
+        else {
+            return Ok(Vec::new());
+        };
+        Ok(host
+            .providers_of(&contract)
+            .into_iter()
+            .map(|(plugin, topics, methods)| plugins::Provided {
+                plugin,
+                topics,
+                methods,
+            })
+            .collect())
     }
 
     async fn call(
         &mut self,
-        _target: String,
+        target: String,
         contract: String,
-        _method: String,
-        _params: String,
+        method: String,
+        params: String,
     ) -> Result<String, types::Error> {
         if !self.id.grants.may_use(&contract) {
             return Err(to_v06_err(self.deny(
@@ -789,19 +802,63 @@ impl plugins::Host for HostState {
                 format!("contract `{contract}` is not in permissions.uses"),
             )));
         }
-        Err(to_v06_err(err(
-            LegacyCode::Internal,
-            "plugins.call is wired in Commit 6",
-        )))
+        if serde_json::from_str::<serde_json::Value>(&params).is_err() {
+            return Err(to_v06_err(err(
+                LegacyCode::InvalidArgument,
+                "plugins.call params must be valid JSON",
+            )));
+        }
+        let Some(host) = self
+            .host
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+            .map(crate::lifecycle::PluginHost::from_inner)
+        else {
+            return Err(to_v06_err(err(
+                LegacyCode::Internal,
+                "plugins.call requires a plugin host",
+            )));
+        };
+        let req = crate::lifecycle::PluginCallRequest {
+            caller: self.id.plugin.clone(),
+            target,
+            contract,
+            method,
+            params,
+            workspace: self.call_workspace_ref.clone(),
+            thread: self.call_thread.as_ref().map(|t| t.0.clone()),
+            confirmer: self.confirmer.clone(),
+            call_chain: if self.call_chain.is_empty() {
+                vec![self.id.plugin.clone()]
+            } else {
+                self.call_chain.clone()
+            },
+            call_depth: self.call_depth,
+            call_deadline: self.call_deadline,
+        };
+        let session = std::sync::Arc::clone(&self.session);
+        session
+            .cancellable(host.call_plugin_contract(req))
+            .await
+            .map_err(to_v06_err)?
+            .map_err(to_v06_err)
     }
 }
 
 impl core::Host for HostState {
-    async fn request(&mut self, method: String, _params: String) -> Result<String, types::Error> {
-        Err(to_v06_err(self.deny(
-            "core.request",
-            format!("method `{method}` is not granted"),
-        )))
+    async fn request(&mut self, method: String, params: String) -> Result<String, types::Error> {
+        let access = self.access();
+        let host = self
+            .host
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+            .map(crate::lifecycle::PluginHost::from_inner);
+        let session = std::sync::Arc::clone(&self.session);
+        session
+            .cancellable(super::core_request::handle(access, host, &method, &params))
+            .await
+            .map_err(to_v06_err)?
+            .map_err(to_v06_err)
     }
 }
 

@@ -83,6 +83,7 @@ impl Env {
             settings_schema: None,
             probe_dir: None,
             session: Arc::new(SessionShared::default()),
+            host: None,
         };
         let instance = Instance::start(&self.runtime, &prepared, config, self.kernel.clone())
             .await
@@ -333,6 +334,7 @@ async fn cancel_unblocks_a_waiting_import() {
             settings_schema: None,
             probe_dir: None,
             session: Arc::clone(&session),
+            host: None,
         },
         e.kernel.clone(),
     )

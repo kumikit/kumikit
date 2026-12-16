@@ -109,6 +109,12 @@ impl SessionShared {
         self.cancelled.notify_waiters();
     }
 
+    /// Clears any pending cancellation flag before starting a fresh call on a reused
+    /// control instance.
+    pub(crate) fn clear_cancel(&self) {
+        self.cancel_pending.store(false, Ordering::Release);
+    }
+
     pub(crate) fn take_cancel(&self) -> bool {
         self.cancel_pending.swap(false, Ordering::AcqRel)
     }
@@ -124,8 +130,8 @@ impl SessionShared {
         lock(&self.turn).clone()
     }
 
-    /// Runs `fut` unless the turn is cancelled first.
-    async fn cancellable<T>(&self, fut: impl Future<Output = T>) -> Result<T, Error> {
+    /// Runs `fut` unless the turn or plugin call is cancelled first.
+    pub(crate) async fn cancellable<T>(&self, fut: impl Future<Output = T>) -> Result<T, Error> {
         let notified = self.cancelled.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
@@ -232,6 +238,17 @@ pub struct HostState {
     pub(crate) confirmer: Option<Arc<dyn Confirmer>>,
     /// Count of open plugin-owned resources (file watches, etc.) keeping this instance alive.
     pub(crate) owned_resources: Arc<AtomicUsize>,
+    /// Weak reference back to the owning [`crate::lifecycle::PluginHost`], for `plugins.call`,
+    /// `plugins.providers-of`, and `core.request("events.subscribe", ...)`.
+    pub(crate) host: Option<std::sync::Weak<crate::lifecycle::Inner>>,
+    /// Full workspace ref of the current call, passed down `plugins.call` chains.
+    pub(crate) call_workspace_ref: Option<super::WorkspaceRef>,
+    /// Active plugin call chain (plugin ids currently on the stack), for re-entry detection.
+    pub(crate) call_chain: Vec<String>,
+    /// Number of nested `plugins.call` hops in the current chain (max 4, ADR 0052 §5).
+    pub(crate) call_depth: usize,
+    /// Shared wall-clock deadline for the current `plugins.call` chain (60 s default).
+    pub(crate) call_deadline: Option<tokio::time::Instant>,
 }
 
 /// Model settings by model id, as reported through `kumikit:models/options`.

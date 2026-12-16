@@ -115,6 +115,46 @@ impl HostBusRouter {
             .and_then(Weak::upgrade)
             .map(PluginHost::from_inner)
     }
+
+    /// Enqueues a direct event (from a `core.request("events.subscribe", ...)` subscription)
+    /// into `plugin`'s bounded queue of 256 messages and delivers it to `subscriber.on-event`.
+    pub(crate) fn deliver_direct(&self, plugin: &str, message: BusMessage) {
+        let Some(host) = self.host() else {
+            return;
+        };
+        let to_spawn = {
+            let mut st = lock(&self.state);
+            let pq = st
+                .queues
+                .entry(plugin.to_owned())
+                .or_insert_with(|| PluginQueue {
+                    queue: BoundedQueue::new(SUBSCRIBER_QUEUE_CAPACITY, format!("plugin:{plugin}")),
+                    running: false,
+                });
+            pq.queue.push(
+                DeliveryItem {
+                    message,
+                    activate: true,
+                    workspaces: WorkspacesGrant::All, // workspace was checked on subscribe
+                },
+                "core.subscribe",
+            );
+            if !pq.running {
+                pq.running = true;
+                Some(Arc::clone(&pq.queue))
+            } else {
+                None
+            }
+        };
+        if let Some(queue) = to_spawn
+            && let Ok(handle) = tokio::runtime::Handle::try_current()
+        {
+            let plugin = plugin.to_owned();
+            handle.spawn(async move {
+                drain_plugin_queue(host, plugin, queue).await;
+            });
+        }
+    }
 }
 
 impl BusRouter for HostBusRouter {

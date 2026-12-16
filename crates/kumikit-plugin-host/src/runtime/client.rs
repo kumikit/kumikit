@@ -123,26 +123,31 @@ impl wasmtime_wasi::p2::Pollable for SubscriptionRes {
 /// What a client call is checked against, cloned out of the store so no borrow of it
 /// is held across an await.
 #[derive(Clone)]
-struct Access {
-    kernel: Kernel,
+pub(crate) struct Access {
+    pub(crate) kernel: Kernel,
     /// The plugin whose code runs (for logs).
-    plugin: String,
+    pub(crate) plugin: String,
     /// The plugin whose grants apply, recorded as the one acting.
-    actor: String,
-    grants: kumikit_kernel::grants::Grants,
-    /// Workspace of the calling thread during a gateway `tool.call`, if any.
-    call_workspace: Option<WorkspaceId>,
+    pub(crate) actor: String,
+    pub(crate) grants: kumikit_kernel::grants::Grants,
+    /// Workspace of the current call, if any.
+    pub(crate) call_workspace: Option<WorkspaceId>,
     /// The calling thread during a gateway `tool.call`, if any.
-    call_thread: Option<ThreadId>,
+    pub(crate) call_thread: Option<ThreadId>,
 }
 
 impl Access {
-    fn deny(&self, op: &str, reason: String) -> Error {
+    pub(crate) fn deny(&self, op: &str, reason: String) -> Error {
         tracing::warn!(plugin = %self.plugin, grants = %self.actor, op, %reason, "permission denied");
+        self.kernel.plugin_log(
+            &self.plugin,
+            kumikit_kernel::plugin_logs::LogLevel::Warn,
+            &format!("permission denied ({op}): {reason}"),
+        );
         err(ErrorCode::PermissionDenied, reason)
     }
 
-    fn need(&self, op: &str) -> Result<(), Error> {
+    pub(crate) fn need(&self, op: &str) -> Result<(), Error> {
         if self.grants.may_client(op) {
             Ok(())
         } else {
@@ -153,7 +158,7 @@ impl Access {
         }
     }
 
-    async fn may_act_in(&self, ws: &WorkspaceId) -> Result<bool, Error> {
+    pub(crate) async fn may_act_in(&self, ws: &WorkspaceId) -> Result<bool, Error> {
         // Tool calls with `workspaces = "linked"` may act in their calling thread's
         // workspace automatically (ADR 0030) while staying isolated from other workspaces
         // unless linked or granted `all`.
@@ -168,7 +173,7 @@ impl Access {
             .map_err(kernel_err)
     }
 
-    async fn need_workspace(&self, op: &str, ws: &WorkspaceId) -> Result<(), Error> {
+    pub(crate) async fn need_workspace(&self, op: &str, ws: &WorkspaceId) -> Result<(), Error> {
         if self.may_act_in(ws).await? {
             Ok(())
         } else {
@@ -179,7 +184,11 @@ impl Access {
         }
     }
 
-    async fn need_thread(&self, op: &str, thread: &ThreadId) -> Result<WorkspaceId, Error> {
+    pub(crate) async fn need_thread(
+        &self,
+        op: &str,
+        thread: &ThreadId,
+    ) -> Result<WorkspaceId, Error> {
         let ws = self
             .kernel
             .thread_workspace(thread)
@@ -191,7 +200,7 @@ impl Access {
 }
 
 impl HostState {
-    fn access(&self) -> Access {
+    pub(crate) fn access(&self) -> Access {
         Access {
             kernel: self.kernel.clone(),
             plugin: self.id.plugin.clone(),
@@ -527,7 +536,7 @@ fn strictness(mode: PermissionMode) -> u8 {
 /// always the calling thread, so a plugin can't pick another thread's mode to be bounded
 /// by, or leave the bound out by naming no origin (ADR 0034). Outside a tool call the
 /// origin is what the request names.
-fn resolve_origin(
+pub(crate) fn resolve_origin(
     call_thread: Option<&ThreadId>,
     requested: Option<ThreadId>,
 ) -> Result<Option<ThreadId>, String> {
@@ -550,7 +559,7 @@ fn resolve_origin(
 ///   borrow a `full_access` thread's mode by naming it as origin.
 ///
 /// `Err` carries the reason for `permission-denied`.
-fn bounded_mode(
+pub(crate) fn bounded_mode(
     requested: Option<PermissionMode>,
     origin: Option<PermissionMode>,
     from_call: bool,

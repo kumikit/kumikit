@@ -11,6 +11,7 @@
 
 pub mod bindings;
 pub mod client;
+pub mod core_request;
 pub mod files;
 pub mod host;
 pub mod host_v06;
@@ -18,8 +19,8 @@ pub mod outbound;
 pub mod search;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock, Weak};
 
 use kumikit_kernel::Kernel;
 use kumikit_kernel::process::OwnerId;
@@ -482,6 +483,16 @@ impl Runtime {
     }
 }
 
+/// Opaque weak reference back to the owning [`crate::lifecycle::PluginHost`].
+#[derive(Clone)]
+pub struct HostRef(pub(crate) Weak<crate::lifecycle::Inner>);
+
+impl std::fmt::Debug for HostRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostRef").finish_non_exhaustive()
+    }
+}
+
 /// How to start an instance.
 #[derive(Debug, Clone)]
 pub struct InstanceConfig {
@@ -499,6 +510,8 @@ pub struct InstanceConfig {
     pub settings_schema: Option<PathBuf>,
     /// Isolated empty directory for `list-models` probes, exposed as `KUMIKIT_PROBE_DIR`.
     pub probe_dir: Option<PathBuf>,
+    /// Weak reference back to the owning plugin host (for `plugins.*` and `core.request`).
+    pub host: Option<HostRef>,
 }
 
 enum Bindings {
@@ -573,6 +586,23 @@ impl RpcContext {
     }
 }
 
+/// Per-call metadata for `plugins.call` chains (ADR 0052 §5).
+#[derive(Debug, Default)]
+pub struct CallFrame {
+    /// Confirmation handler routed to the calling client connection, if any.
+    pub confirmer: Option<Arc<dyn Confirmer>>,
+    /// Active plugin ids on the call stack (used to detect re-entry).
+    pub call_chain: Vec<String>,
+    /// Number of nested `plugins.call` hops so far (max 4).
+    pub call_depth: usize,
+    /// Shared wall-clock deadline across the call chain.
+    pub call_deadline: Option<tokio::time::Instant>,
+    /// Set to `true` once the instance task begins executing this call.
+    pub started: Option<Arc<AtomicBool>>,
+    /// Set to `true` by the caller if the deadline expired while queued.
+    pub aborted: Option<Arc<AtomicBool>>,
+}
+
 type Job = Box<
     dyn for<'a> FnOnce(
             &'a mut Store<HostState>,
@@ -597,6 +627,7 @@ struct InstanceInner {
     kernel: Kernel,
     in_flight: Arc<AtomicUsize>,
     owned_resources: Arc<AtomicUsize>,
+    session: Arc<SessionShared>,
 }
 
 impl Drop for InstanceInner {
@@ -669,6 +700,7 @@ impl Instance {
             NEXT_OWNER.fetch_add(1, Ordering::Relaxed)
         ));
         let owned_resources = Arc::new(AtomicUsize::new(0));
+        let session_handle = Arc::clone(&config.session);
         let state = HostState {
             wasi: wasi.build(),
             http: wasmtime_wasi_http::WasiHttpCtx::new(),
@@ -688,6 +720,11 @@ impl Instance {
             model_options: None,
             confirmer: None,
             owned_resources: Arc::clone(&owned_resources),
+            host: config.host.map(|h| h.0),
+            call_workspace_ref: None,
+            call_chain: Vec::new(),
+            call_depth: 0,
+            call_deadline: None,
         };
         let mut store = Store::new(engine.engine(), state);
         engine::apply_limits(&mut store);
@@ -726,8 +763,14 @@ impl Instance {
                 kernel,
                 in_flight: Arc::new(AtomicUsize::new(0)),
                 owned_resources,
+                session: session_handle,
             }),
         })
+    }
+
+    /// The shared session/cancellation handle for this instance.
+    pub fn session(&self) -> &Arc<SessionShared> {
+        &self.inner.session
     }
 
     /// Whether a call is currently running or this instance holds plugin-owned resources
@@ -897,18 +940,71 @@ impl Instance {
         ctx: RpcContext,
         confirmer: Option<Arc<dyn Confirmer>>,
     ) -> Result<Result<String, GuestError>, CallError> {
+        self.handle_rpc_frame(
+            method,
+            params,
+            ctx,
+            CallFrame {
+                confirmer,
+                ..CallFrame::default()
+            },
+        )
+        .await
+    }
+
+    /// Calls `rpc.handle` with full plugin API 0.6 [`RpcContext`] and [`CallFrame`]
+    /// (propagating call chain, depth, wall-clock deadline, and cancellation flags).
+    pub async fn handle_rpc_frame(
+        &self,
+        method: String,
+        params: String,
+        ctx: RpcContext,
+        frame: CallFrame,
+    ) -> Result<Result<String, GuestError>, CallError> {
         let plugin = self.inner.plugin.clone();
         self.call(move |store, b| {
             Box::pin(async move {
+                if frame
+                    .aborted
+                    .as_ref()
+                    .is_some_and(|a| a.load(Ordering::Acquire))
+                {
+                    return (
+                        Ok(Err(host::err(
+                            bindings::base::kumikit::host::types::ErrorCode::Cancelled,
+                            "plugin call expired before starting",
+                        ))),
+                        true,
+                    );
+                }
+                if let Some(started) = &frame.started {
+                    started.store(true, Ordering::Release);
+                }
+                store.data().session.clear_cancel();
                 let legacy_ctx = ctx.to_legacy();
                 let (acting, prev_ws) = act_for(store, &legacy_ctx);
-                let prev_confirm = std::mem::replace(&mut store.data_mut().confirmer, confirmer);
+                let prev_ws_ref = std::mem::replace(
+                    &mut store.data_mut().call_workspace_ref,
+                    ctx.workspace.clone(),
+                );
+                let prev_confirm =
+                    std::mem::replace(&mut store.data_mut().confirmer, frame.confirmer);
                 let prev_thread = std::mem::replace(
                     &mut store.data_mut().call_thread,
                     ctx.thread
                         .as_ref()
                         .map(|t| kumikit_protocol::model::ThreadId(t.clone())),
                 );
+                let chain = if frame.call_chain.is_empty() {
+                    vec![plugin.clone()]
+                } else {
+                    frame.call_chain
+                };
+                let prev_chain = std::mem::replace(&mut store.data_mut().call_chain, chain);
+                let prev_depth =
+                    std::mem::replace(&mut store.data_mut().call_depth, frame.call_depth);
+                let prev_deadline =
+                    std::mem::replace(&mut store.data_mut().call_deadline, frame.call_deadline);
                 let r = match b {
                     Bindings::Base(p) => {
                         p.kumikit_plugin_rpc()
@@ -940,12 +1036,22 @@ impl Instance {
                             .map(|r| r.map_err(host_v06::from_v06_err))
                     }
                     Bindings::Reader(_) => {
-                        store.data_mut().call_thread = prev_thread;
+                        let data = store.data_mut();
+                        data.call_deadline = prev_deadline;
+                        data.call_depth = prev_depth;
+                        data.call_chain = prev_chain;
+                        data.call_thread = prev_thread;
+                        data.call_workspace_ref = prev_ws_ref;
                         restore_call_scope(store, acting, prev_ws, prev_confirm);
                         return (Err(CallError::WrongWorld(WORLD_PLUGIN)), true);
                     }
                 };
-                store.data_mut().call_thread = prev_thread;
+                let data = store.data_mut();
+                data.call_deadline = prev_deadline;
+                data.call_depth = prev_depth;
+                data.call_chain = prev_chain;
+                data.call_thread = prev_thread;
+                data.call_workspace_ref = prev_ws_ref;
                 restore_call_scope(store, acting, prev_ws, prev_confirm);
                 finish(&plugin, store, r)
             })
@@ -961,6 +1067,10 @@ impl Instance {
         let plugin = self.inner.plugin.clone();
         self.call(move |store, b| {
             Box::pin(async move {
+                let prev_chain =
+                    std::mem::replace(&mut store.data_mut().call_chain, vec![plugin.clone()]);
+                let prev_depth = std::mem::replace(&mut store.data_mut().call_depth, 0);
+                let prev_deadline = store.data_mut().call_deadline.take();
                 let r = match b {
                     Bindings::V06Plugin(p) => p
                         .kumikit_plugin_subscriber()
@@ -973,12 +1083,20 @@ impl Instance {
                         .await
                         .map(|r| r.map_err(host_v06::from_v06_err)),
                     _ => {
+                        let data = store.data_mut();
+                        data.call_deadline = prev_deadline;
+                        data.call_depth = prev_depth;
+                        data.call_chain = prev_chain;
                         return (
                             Err(CallError::WrongWorld("kumikit:plugin/plugin@0.6.0")),
                             true,
                         );
                     }
                 };
+                let data = store.data_mut();
+                data.call_deadline = prev_deadline;
+                data.call_depth = prev_depth;
+                data.call_chain = prev_chain;
                 finish(&plugin, store, r)
             })
         })
@@ -997,7 +1115,15 @@ impl Instance {
         self.call(move |store, b| {
             Box::pin(async move {
                 let (acting, prev_ws) = act_for(store, &ctx);
+                let prev_ws_ref = std::mem::replace(
+                    &mut store.data_mut().call_workspace_ref,
+                    ctx.workspace.clone(),
+                );
                 let prev_confirm = std::mem::replace(&mut store.data_mut().confirmer, confirmer);
+                let prev_chain =
+                    std::mem::replace(&mut store.data_mut().call_chain, vec![plugin.clone()]);
+                let prev_depth = std::mem::replace(&mut store.data_mut().call_depth, 0);
+                let prev_deadline = store.data_mut().call_deadline.take();
                 let r = match b {
                     Bindings::Base(p) => {
                         p.kumikit_plugin_commands()
@@ -1032,10 +1158,20 @@ impl Instance {
                             .map(parse_v06_command_result)
                     }
                     Bindings::Reader(_) => {
+                        let data = store.data_mut();
+                        data.call_deadline = prev_deadline;
+                        data.call_depth = prev_depth;
+                        data.call_chain = prev_chain;
+                        data.call_workspace_ref = prev_ws_ref;
                         restore_call_scope(store, acting, prev_ws, prev_confirm);
                         return (Err(CallError::WrongWorld(WORLD_PLUGIN)), true);
                     }
                 };
+                let data = store.data_mut();
+                data.call_deadline = prev_deadline;
+                data.call_depth = prev_depth;
+                data.call_chain = prev_chain;
+                data.call_workspace_ref = prev_ws_ref;
                 restore_call_scope(store, acting, prev_ws, prev_confirm);
                 finish(&plugin, store, r)
             })
@@ -1052,6 +1188,10 @@ impl Instance {
         let plugin = self.inner.plugin.clone();
         self.call(move |store, b| {
             Box::pin(async move {
+                let prev_chain =
+                    std::mem::replace(&mut store.data_mut().call_chain, vec![plugin.clone()]);
+                let prev_depth = std::mem::replace(&mut store.data_mut().call_depth, 0);
+                let prev_deadline = store.data_mut().call_deadline.take();
                 let r = match b {
                     Bindings::Base(p) => {
                         p.kumikit_plugin_timers()
@@ -1099,8 +1239,18 @@ impl Instance {
                             .await
                             .map(|r| r.map(|_| ()).map_err(host_v06::from_v06_err))
                     }
-                    Bindings::Reader(_) => return (Err(CallError::WrongWorld(WORLD_PLUGIN)), true),
+                    Bindings::Reader(_) => {
+                        let data = store.data_mut();
+                        data.call_deadline = prev_deadline;
+                        data.call_depth = prev_depth;
+                        data.call_chain = prev_chain;
+                        return (Err(CallError::WrongWorld(WORLD_PLUGIN)), true);
+                    }
                 };
+                let data = store.data_mut();
+                data.call_deadline = prev_deadline;
+                data.call_depth = prev_depth;
+                data.call_chain = prev_chain;
                 finish(&plugin, store, r)
             })
         })
@@ -1134,10 +1284,16 @@ impl Instance {
                     root: call.workspace_root.clone(),
                 });
                 let prev_call_ws = std::mem::replace(&mut store.data_mut().call_workspace, call_ws);
+                let prev_ws_ref =
+                    std::mem::replace(&mut store.data_mut().call_workspace_ref, ws_ref.clone());
                 let prev_call_thread = store
                     .data_mut()
                     .call_thread
                     .replace(kumikit_protocol::model::ThreadId(call.thread.clone()));
+                let prev_chain =
+                    std::mem::replace(&mut store.data_mut().call_chain, vec![plugin.clone()]);
+                let prev_depth = std::mem::replace(&mut store.data_mut().call_depth, 0);
+                let prev_deadline = store.data_mut().call_deadline.take();
                 let r = match b {
                     Bindings::Tool(p) => p.kumikit_tool_tool().call_call(&mut *store, &call).await,
                     Bindings::V06Plugin(p) => {
@@ -1169,15 +1325,25 @@ impl Instance {
                             .map(parse_v06_tool_result)
                     }
                     _ => {
-                        store.data_mut().call_thread = prev_call_thread;
-                        store.data_mut().call_workspace = prev_call_ws;
-                        store.data_mut().id.workspaces = acting;
+                        let data = store.data_mut();
+                        data.call_deadline = prev_deadline;
+                        data.call_depth = prev_depth;
+                        data.call_chain = prev_chain;
+                        data.call_thread = prev_call_thread;
+                        data.call_workspace_ref = prev_ws_ref;
+                        data.call_workspace = prev_call_ws;
+                        data.id.workspaces = acting;
                         return (Err(CallError::WrongWorld(WORLD_TOOL)), true);
                     }
                 };
-                store.data_mut().call_thread = prev_call_thread;
-                store.data_mut().call_workspace = prev_call_ws;
-                store.data_mut().id.workspaces = acting;
+                let data = store.data_mut();
+                data.call_deadline = prev_deadline;
+                data.call_depth = prev_depth;
+                data.call_chain = prev_chain;
+                data.call_thread = prev_call_thread;
+                data.call_workspace_ref = prev_ws_ref;
+                data.call_workspace = prev_call_ws;
+                data.id.workspaces = acting;
                 finish(&plugin, store, r)
             })
         })
