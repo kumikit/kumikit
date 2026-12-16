@@ -9,6 +9,7 @@ pub mod devices;
 pub mod error;
 pub mod files;
 pub mod fold;
+pub mod forms;
 pub mod gateway;
 mod git;
 pub mod grants;

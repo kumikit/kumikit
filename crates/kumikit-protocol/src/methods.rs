@@ -1493,7 +1493,7 @@ pub struct QueueMoveParams {
 }
 
 /// Params of `thread.respondApproval`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct RespondApprovalParams {
@@ -1505,6 +1505,10 @@ pub struct RespondApprovalParams {
     /// questions, refused otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answers: Option<Vec<QuestionAnswer>>,
+    /// Values for the approval's form (ADR 0052): required with `allow` when it has a
+    /// form, refused otherwise and with `allow_always`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub values: Option<serde_json::Value>,
 }
 
 /// Params of `events.subscribe`.
@@ -2097,7 +2101,7 @@ pub struct WorkspaceGitWorktreeRecreateParams {
 
 /// Params of `confirm.requested`: a plugin method or command asks the user to confirm an
 /// action (since 0.15).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ConfirmRequest {
@@ -2110,16 +2114,24 @@ pub struct ConfirmRequest {
     /// Optional longer detail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// Optional JSON Schema form to show in the confirmation dialog (ADR 0052).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<serde_json::Value>,
 }
 
 /// Params of `confirm.respond`: the user's answer to `confirm.requested` (since 0.15).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
 pub struct ConfirmRespondParams {
     /// Request id from `confirm.requested`.
     pub id: String,
     /// True if confirmed, false if declined.
     pub confirmed: bool,
+    /// Values filled into the confirmation's form, required with `confirmed: true` when
+    /// `confirm.requested` carried a `form` (ADR 0052).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub values: Option<serde_json::Value>,
 }
 
 /// Metadata of a kernel-owned PTY session (`pty.list`, since 0.16, ADR 0041).

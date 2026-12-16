@@ -2189,6 +2189,21 @@ impl Provider for WasmProvider {
         })
     }
 
+    fn respond_form(
+        &self,
+        session: String,
+        approval: ApprovalId,
+        values: serde_json::Value,
+    ) -> BoxFuture<'_, ProviderResult<()>> {
+        Box::pin(async move {
+            let host = self.host()?;
+            if let Some(s) = host.session(&self.spec.backend, &session) {
+                s.shared.answer_form(approval, values);
+            }
+            Ok(())
+        })
+    }
+
     fn cancel(&self, session: String) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             let Ok(host) = self.host() else { return };

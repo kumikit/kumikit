@@ -162,6 +162,7 @@ mod tests {
             summary: "s".into(),
             detail: None,
             questions: Vec::new(),
+            form: None,
             status: ApprovalStatus::Pending,
         };
         let events = [
@@ -195,6 +196,7 @@ mod tests {
                 by: None,
                 plugin: None,
                 answers: None,
+                values: None,
             }),
         );
         assert_eq!(f.status, ThreadStatus::Running);

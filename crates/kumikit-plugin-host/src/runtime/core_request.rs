@@ -396,7 +396,13 @@ pub(crate) async fn handle(
             access.need_thread("approvals.respond", &thread).await?;
             access
                 .kernel
-                .respond_approval_by_plugin(&p.approval, p.decision, &access.actor)
+                .respond_approval_by_plugin_with_values(
+                    &p.approval,
+                    p.decision,
+                    p.answers,
+                    p.values,
+                    &access.actor,
+                )
                 .await
                 .map_err(kernel_err)?;
             to_json(&Empty {})

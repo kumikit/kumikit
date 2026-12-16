@@ -934,13 +934,16 @@ impl events::Host for HostState {
     }
 
     async fn ask(&mut self, request: events::AskRequest) -> Result<events::Answer, types::Error> {
-        if request.form.is_some() {
-            return Err(to_v06_err(err(
-                LegacyCode::InvalidArgument,
-                "forms on events.ask are wired in Commit 7",
-            )));
-        }
-        // Inside a turn: plain approval.
+        let form = match request.form.as_deref() {
+            Some(raw) => {
+                let parsed = json("ask form", raw).map_err(to_v06_err)?;
+                kumikit_kernel::forms::check_form(&parsed)
+                    .map_err(|e| to_v06_err(kernel_err(e)))?;
+                Some(parsed)
+            }
+            None => None,
+        };
+        // Inside a turn: an approval (plain or with a form, ADR 0052 §7).
         if let Ok(sink) = self.turn_sink() {
             let detail = request
                 .detail
@@ -948,6 +951,18 @@ impl events::Host for HostState {
                 .map(|d| json("approval detail", d))
                 .transpose()
                 .map_err(to_v06_err)?;
+            if let Some(form) = form {
+                let id = sink
+                    .request_form(request.kind, request.summary, detail, form)
+                    .await
+                    .map_err(|e| to_v06_err(kernel_err(e)))?;
+                return Ok(
+                    match self.session.form_response(&id).await.map_err(to_v06_err)? {
+                        Some(values) => events::Answer::Allow(Some(values.to_string())),
+                        None => events::Answer::Deny,
+                    },
+                );
+            }
             let id = sink
                 .request_approval(request.kind, request.summary, detail)
                 .await
@@ -960,7 +975,7 @@ impl events::Host for HostState {
                 },
             );
         }
-        // Outside a turn: dialog on the calling client connection.
+        // Outside a turn: dialog on the calling client connection (cancellable on deadline).
         let Some(confirmer) = self.confirmer.clone() else {
             return Err(to_v06_err(err(
                 LegacyCode::Cancelled,
@@ -971,10 +986,18 @@ impl events::Host for HostState {
             plugin: self.id.plugin.clone(),
             summary: request.summary,
             detail: request.detail,
+            form,
         };
-        match confirmer.confirm(prompt).await {
-            Some(true) => Ok(events::Answer::Allow(None)),
-            Some(false) => Ok(events::Answer::Deny),
+        let session = std::sync::Arc::clone(&self.session);
+        match session
+            .cancellable(confirmer.confirm(prompt))
+            .await
+            .map_err(to_v06_err)?
+        {
+            Some(resp) if resp.confirmed => {
+                Ok(events::Answer::Allow(resp.values.map(|v| v.to_string())))
+            }
+            Some(_) => Ok(events::Answer::Deny),
             None => Err(to_v06_err(err(
                 LegacyCode::Cancelled,
                 "the client disconnected before answering",

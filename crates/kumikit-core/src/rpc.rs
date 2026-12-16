@@ -338,13 +338,26 @@ enum Deferred {
     },
 }
 
-/// Routes `kumikit:host/confirm` prompts to this connection and delivers `confirm.respond`
-/// answers back to waiting plugin calls (ADR 0040).
+struct PendingConfirm {
+    form: Option<Value>,
+    tx: tokio::sync::oneshot::Sender<kumikit_plugin_host::runtime::host::ConfirmResponse>,
+}
+
+/// Routes `kumikit:host/confirm` and `events.ask` prompts to this connection and delivers
+/// `confirm.respond` answers back to waiting plugin calls (ADR 0040, ADR 0052 §7).
 #[derive(Debug)]
 struct ConnConfirmer {
     tx: mpsc::Sender<String>,
-    pending: Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>>,
+    pending: Arc<Mutex<HashMap<String, PendingConfirm>>>,
     next_id: AtomicU64,
+}
+
+impl std::fmt::Debug for PendingConfirm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingConfirm")
+            .field("has_form", &self.form.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl ConnConfirmer {
@@ -356,19 +369,27 @@ impl ConnConfirmer {
         }
     }
 
-    fn respond(&self, id: &str, confirmed: bool) -> bool {
-        let sender = self
-            .pending
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(id);
-        match sender {
-            Some(tx) => {
-                let _ = tx.send(confirmed);
-                true
-            }
-            None => false,
+    fn respond(&self, id: &str, confirmed: bool, values: Option<Value>) -> Result<(), RpcError> {
+        let mut map = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(entry) = map.get(id) else {
+            return Err(RpcError::new(
+                ErrorCode::NotFound,
+                format!("no pending confirmation {id}"),
+            ));
+        };
+        // Validate BEFORE removing so invalid values leave the prompt pending (ADR 0052 §7).
+        let checked =
+            kumikit_kernel::forms::check_confirm_values(entry.form.as_ref(), confirmed, values)
+                .map_err(kernel_err)?;
+        if let Some(removed) = map.remove(id) {
+            let _ = removed
+                .tx
+                .send(kumikit_plugin_host::runtime::host::ConfirmResponse {
+                    confirmed,
+                    values: checked,
+                });
         }
+        Ok(())
     }
 
     fn cancel_all(&self) {
@@ -383,16 +404,28 @@ impl Confirmer for ConnConfirmer {
     fn confirm(
         &self,
         prompt: ConfirmPrompt,
-    ) -> Pin<Box<dyn Future<Output = Option<bool>> + Send + '_>> {
+    ) -> Pin<
+        Box<
+            dyn Future<Output = Option<kumikit_plugin_host::runtime::host::ConfirmResponse>>
+                + Send
+                + '_,
+        >,
+    > {
         Box::pin(async move {
             let id = format!("cfm_{}", self.next_id.fetch_add(1, Ordering::Relaxed));
             let (ans_tx, ans_rx) = tokio::sync::oneshot::channel();
             {
                 let mut map = self.pending.lock().unwrap_or_else(|p| p.into_inner());
-                map.insert(id.clone(), ans_tx);
+                map.insert(
+                    id.clone(),
+                    PendingConfirm {
+                        form: prompt.form.clone(),
+                        tx: ans_tx,
+                    },
+                );
             }
             struct Guard {
-                pending: Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>>,
+                pending: Arc<Mutex<HashMap<String, PendingConfirm>>>,
                 id: String,
             }
             impl Drop for Guard {
@@ -412,6 +445,7 @@ impl Confirmer for ConnConfirmer {
                 plugin: prompt.plugin,
                 summary: prompt.summary,
                 detail: prompt.detail,
+                form: prompt.form,
             };
             let params = serde_json::to_value(req).ok()?;
             let line = encode(&Notification::new(m::ConfirmRequested::NAME, params));
@@ -1104,10 +1138,11 @@ impl Conn {
             m::ThreadRespondApproval::NAME => {
                 let p = parse::<m::ThreadRespondApproval>(params)?;
                 // Local connections have no device id.
-                k.respond_approval_with_answers(
+                k.respond_approval_with_values(
                     &p.approval,
                     p.decision,
                     p.answers,
+                    p.values,
                     self.device.clone(),
                 )
                 .await
@@ -1565,12 +1600,7 @@ impl Conn {
             m::CommandRun::NAME => run_command_call(&self.kernel, &self.host, params, None).await,
             m::ConfirmRespond::NAME => {
                 let p = parse::<m::ConfirmRespond>(params)?;
-                if !self.confirmer.respond(&p.id, p.confirmed) {
-                    return Err(RpcError::new(
-                        ErrorCode::NotFound,
-                        format!("no pending confirmation {}", p.id),
-                    ));
-                }
+                self.confirmer.respond(&p.id, p.confirmed, p.values)?;
                 reply::<m::ConfirmRespond>(Empty {})
             }
             m::PtyList::NAME => {

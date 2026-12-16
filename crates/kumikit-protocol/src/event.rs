@@ -174,6 +174,10 @@ pub struct ApprovalResolved {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub answers: Option<Vec<QuestionAnswer>>,
+    /// The values filled into the approval's form, when it had one and was allowed (ADR 0052).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub values: Option<Value>,
 }
 
 /// `usage`: tokens (and optionally cost) used by a turn so far.

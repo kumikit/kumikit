@@ -10,6 +10,8 @@ import type {
   ComposerHandler,
   Connection,
   Dispose,
+  FormSchema,
+  FormValues,
   InspectorProps,
   Placement,
   Slot,
@@ -96,9 +98,11 @@ export type Dialog =
       message: string;
       /** Shown in full under the message, for example a link's whole URL. */
       detail?: string;
+      /** Optional JSON Schema form (ADR 0052 §7). */
+      form?: FormSchema;
       confirmLabel: string;
       tone?: 'danger' | 'primary';
-      onConfirm: () => Promise<void> | void;
+      onConfirm: (values?: FormValues) => Promise<void> | void;
       onCancel?: () => void;
     }
   | undefined;
@@ -401,23 +405,35 @@ export class Kernel {
     this.#confirmActive = true;
     const { conn, req } = next;
     const pluginName = this.corePlugins.plugins.find((p) => p.id === req.plugin)?.name ?? req.plugin;
-    const finish = (confirmed: boolean) => {
+    const finish = async (confirmed: boolean, values?: FormValues) => {
+      const params: { id: string; confirmed: boolean; values?: FormValues } = {
+        id: req.id,
+        confirmed,
+      };
+      if (confirmed && values !== undefined) params.values = values;
+      try {
+        await conn.call('confirm.respond', params);
+      } catch (e) {
+        if (confirmed && req.form !== undefined) {
+          // Server rejected the values; keep dialog open so the user can correct them.
+          throw e;
+        }
+      }
       this.#confirmActive = false;
-      const send = conn.call('confirm.respond', { id: req.id, confirmed }).catch(() => {});
       queueMicrotask(() => {
         if (!this.dialog && this.#confirmQueue.length > 0) this.#drainConfirm();
       });
-      return send;
     };
     this.dialog = {
       kind: 'confirm',
       title: req.summary,
       message: `${pluginName} asks to confirm this action.`,
       ...(req.detail !== undefined ? { detail: req.detail } : {}),
+      ...(req.form !== undefined && req.form !== null ? { form: req.form as unknown as FormSchema } : {}),
       confirmLabel: 'Confirm',
       tone: 'primary',
-      onConfirm: async () => {
-        await finish(true);
+      onConfirm: async (values?: FormValues) => {
+        await finish(true, values);
       },
       onCancel: () => {
         void finish(false);
@@ -1738,11 +1754,12 @@ export class Kernel {
         approval: string;
         decision: 'allow' | 'allow_always' | 'deny';
         answers?: QuestionAnswer[];
+        values?: Record<string, unknown>;
         address?: ThreadAddress;
       };
       const connection = a.address?.connection ?? this.connection.id;
       await this.attempt('Cannot answer the approval', () =>
-        this.threads.respond(connection, a.approval, a.decision, a.answers),
+        this.threads.respond(connection, a.approval, a.decision, a.answers, a.values),
       );
     });
     c.register({ id: 'thread.send', title: 'Send a message', when: 'never' }, async (args) => {

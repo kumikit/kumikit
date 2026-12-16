@@ -58,6 +58,7 @@ fn process_err(e: ProcessError) -> Error {
 enum ApprovalOutcome {
     Decision(Decision),
     Answers(Vec<QuestionAnswer>),
+    Form(serde_json::Value),
 }
 
 /// State shared between a session's instance and the host side of its provider: the
@@ -102,6 +103,12 @@ impl SessionShared {
         self.decided.notify_waiters();
     }
 
+    /// Delivers validated form values to a form approval (ADR 0052 §7).
+    pub fn answer_form(&self, approval: ApprovalId, values: serde_json::Value) {
+        lock(&self.outcomes).insert(approval, ApprovalOutcome::Form(values));
+        self.decided.notify_waiters();
+    }
+
     /// Cancels the running turn: the import the guest is blocked in (or its next
     /// blocking import) returns `cancelled`, once.
     pub fn cancel(&self) {
@@ -122,7 +129,7 @@ impl SessionShared {
     pub(crate) async fn decision(&self, id: &ApprovalId) -> Result<Decision, Error> {
         Ok(match self.wait_outcome(id).await? {
             ApprovalOutcome::Decision(d) => d,
-            ApprovalOutcome::Answers(_) => Decision::Allow,
+            ApprovalOutcome::Answers(_) | ApprovalOutcome::Form(_) => Decision::Allow,
         })
     }
 
@@ -165,7 +172,17 @@ impl SessionShared {
     ) -> Result<Option<Vec<QuestionAnswer>>, Error> {
         Ok(match self.wait_outcome(id).await? {
             ApprovalOutcome::Answers(a) => Some(a),
-            ApprovalOutcome::Decision(_) => None,
+            ApprovalOutcome::Decision(_) | ApprovalOutcome::Form(_) => None,
+        })
+    }
+
+    pub(crate) async fn form_response(
+        &self,
+        id: &ApprovalId,
+    ) -> Result<Option<serde_json::Value>, Error> {
+        Ok(match self.wait_outcome(id).await? {
+            ApprovalOutcome::Form(v) => Some(v),
+            ApprovalOutcome::Decision(_) | ApprovalOutcome::Answers(_) => None,
         })
     }
 }
@@ -175,8 +192,8 @@ pub(crate) fn cancelled() -> Error {
 }
 
 /// A confirmation prompt sent by a plugin during a client-initiated method or command
-/// (`kumikit:host/confirm`, ADR 0040).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// (`kumikit:host/confirm`, ADR 0040; optional form in ADR 0052 §7).
+#[derive(Debug, Clone, PartialEq)]
 pub struct ConfirmPrompt {
     /// The plugin asking.
     pub plugin: String,
@@ -184,6 +201,17 @@ pub struct ConfirmPrompt {
     pub summary: String,
     /// Optional longer detail.
     pub detail: Option<String>,
+    /// Optional JSON Schema form to show in the confirmation dialog (ADR 0052 §7).
+    pub form: Option<serde_json::Value>,
+}
+
+/// The user's answer to a [`ConfirmPrompt`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfirmResponse {
+    /// True if confirmed, false if declined.
+    pub confirmed: bool,
+    /// Validated form values when confirmed with a form.
+    pub values: Option<serde_json::Value>,
 }
 
 /// Routes a confirmation prompt to the calling client connection and waits for an answer.
@@ -193,7 +221,7 @@ pub trait Confirmer: Send + Sync + std::fmt::Debug {
     fn confirm(
         &self,
         prompt: ConfirmPrompt,
-    ) -> Pin<Box<dyn Future<Output = Option<bool>> + Send + '_>>;
+    ) -> Pin<Box<dyn Future<Output = Option<ConfirmResponse>> + Send + '_>>;
 }
 
 /// Who an instance is and what it may do.
@@ -1096,13 +1124,18 @@ impl super::bindings::host_v3::kumikit::host0_3_0::confirm::Host for HostState {
             plugin: self.id.plugin.clone(),
             summary,
             detail,
+            form: None,
         };
-        confirmer.confirm(prompt).await.ok_or_else(|| {
-            err(
-                ErrorCode::Cancelled,
-                "the client disconnected before confirming",
-            )
-        })
+        confirmer
+            .confirm(prompt)
+            .await
+            .map(|r| r.confirmed)
+            .ok_or_else(|| {
+                err(
+                    ErrorCode::Cancelled,
+                    "the client disconnected before confirming",
+                )
+            })
     }
 }
 

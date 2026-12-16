@@ -247,6 +247,7 @@
     title={kernel.dialog.title}
     message={kernel.dialog.message}
     detail={kernel.dialog.detail}
+    form={kernel.dialog.form}
     confirmLabel={kernel.dialog.confirmLabel}
     tone={kernel.dialog.tone ?? 'danger'}
     onConfirm={kernel.dialog.onConfirm}

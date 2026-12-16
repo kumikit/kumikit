@@ -166,6 +166,17 @@ pub trait Provider: Send + Sync + fmt::Debug {
         let _ = answers;
         self.respond_approval(session, approval, Decision::Allow)
     }
+    /// Delivers the validated form values to an approval asked with
+    /// [`EventSink::request_form`] (ADR 0052 §7). Defaults to delivering a plain `allow`.
+    fn respond_form(
+        &self,
+        session: String,
+        approval: ApprovalId,
+        values: Value,
+    ) -> BoxFuture<'_, ProviderResult<()>> {
+        let _ = values;
+        self.respond_approval(session, approval, Decision::Allow)
+    }
     /// Asks the provider to stop the running turn. The kernel also drops the `send`
     /// future afterwards, so a provider that ignores this cannot keep a turn open.
     fn cancel(&self, session: String) -> BoxFuture<'_, ()>;
@@ -518,7 +529,7 @@ impl EventSink {
         summary: impl Into<String>,
         detail: Option<Value>,
     ) -> KernelResult<ApprovalId> {
-        self.request(kind.into(), summary.into(), detail, Vec::new())
+        self.request(kind.into(), summary.into(), detail, Vec::new(), None)
             .await
     }
 
@@ -539,7 +550,23 @@ impl EventSink {
             ));
         }
         crate::questions::check_questions(&questions)?;
-        self.request(kind.into(), summary.into(), detail, questions)
+        self.request(kind.into(), summary.into(), detail, questions, None)
+            .await
+    }
+
+    /// Asks the person to fill in a JSON Schema form as an approval (ADR 0052 §7).
+    /// The form must pass [`crate::forms::check_form`] (`invalid_params` otherwise).
+    /// Validated values arrive through [`Provider::respond_form`]; a decline arrives
+    /// through [`Provider::respond_approval`] as `deny`.
+    pub async fn request_form(
+        &self,
+        kind: impl Into<String>,
+        summary: impl Into<String>,
+        detail: Option<Value>,
+        form: Value,
+    ) -> KernelResult<ApprovalId> {
+        crate::forms::check_form(&form)?;
+        self.request(kind.into(), summary.into(), detail, Vec::new(), Some(form))
             .await
     }
 
@@ -549,6 +576,7 @@ impl EventSink {
         summary: String,
         detail: Option<Value>,
         questions: Vec<Question>,
+        form: Option<Value>,
     ) -> KernelResult<ApprovalId> {
         self.check_open()?;
         let id = ApprovalId(self.kernel.new_id());
@@ -560,6 +588,7 @@ impl EventSink {
             summary,
             detail,
             questions,
+            form,
             status: ApprovalStatus::Pending,
         };
         self.kernel

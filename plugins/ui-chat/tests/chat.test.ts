@@ -10,6 +10,7 @@ import SideThread from '../src/SideThread.svelte';
 import Steer from '../src/Steer.svelte';
 import Tool from '../src/Tool.svelte';
 import { mountLive } from '../src/live.svelte';
+import { mountForm } from '../../../web/kernel/src/ui/form-host';
 
 const address = { connection: 'local', workspace: 'w', thread: 't' };
 
@@ -355,6 +356,7 @@ describe('the approval renderer', () => {
       const c = mount(Approval, {
         target,
         props: {
+          ctx: { ui: { renderForm: mountForm } } as unknown as PluginContext,
           item: { kind: 'approval', approval: qApproval },
           run: async (cmd: string, a?: unknown) => void ran.push([cmd, a]),
         },
@@ -414,6 +416,7 @@ describe('the approval renderer', () => {
       const resolved = mount(Approval, {
         target,
         props: {
+          ctx: { ui: { renderForm: mountForm } } as unknown as PluginContext,
           item: {
             kind: 'approval',
             approval: qApproval,
@@ -432,6 +435,56 @@ describe('the approval renderer', () => {
       expect(target.textContent).toContain('read, admin');
       expect(target.querySelectorAll('button')).toHaveLength(0);
       unmount(resolved);
+
+      // ADR 0052 form approval sends `values` on submit and renders resolved values.
+      const formApproval = {
+        id: 'af1',
+        thread: 't',
+        turn: 'u1',
+        kind: 'question',
+        summary: 'Deploy settings',
+        form: {
+          type: 'object',
+          properties: {
+            env: {
+              type: 'string',
+              title: 'Environment',
+              oneOf: [{ const: 'staging' }, { const: 'prod' }],
+            },
+            confirm: { type: 'boolean', title: 'Run migrations', default: true },
+          },
+          required: ['env', 'confirm'],
+        },
+        status: 'pending' as const,
+      };
+      const formRan: unknown[] = [];
+      const fc = mount(Approval, {
+        target,
+        props: {
+          ctx: { ui: { renderForm: mountForm } } as unknown as PluginContext,
+          item: { kind: 'approval', approval: formApproval },
+          run: async (cmd: string, a?: unknown) => void formRan.push([cmd, a]),
+        },
+      });
+      flushSync();
+      const formSubmit = target.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+      expect(formSubmit.disabled).toBe(true);
+      target.querySelector<HTMLInputElement>('input[type="radio"]')!.click();
+      flushSync();
+      expect(formSubmit.disabled).toBe(false);
+      formSubmit.click();
+      flushSync();
+      expect(formRan).toEqual([
+        [
+          'approval.respond',
+          {
+            approval: 'af1',
+            decision: 'allow',
+            values: { env: 'staging', confirm: true },
+          },
+        ],
+      ]);
+      unmount(fc);
     } finally {
       target.remove();
     }
@@ -763,6 +816,20 @@ describe('composer and transcript polish (M7 step 7)', () => {
           questions: [
             { id: 'auth', question: 'Which auth?', options: [{ label: 'OAuth' }], multiSelect: false, allowOther: false },
           ],
+          status: 'pending',
+        },
+        {
+          id: 'af1',
+          thread: 'th',
+          turn: 'u1',
+          kind: 'question',
+          summary: 'Choose target',
+          form: {
+            type: 'object',
+            properties: {
+              target: { type: 'string', oneOf: [{ const: 'staging' }] },
+            },
+          },
           status: 'pending',
         },
       ],

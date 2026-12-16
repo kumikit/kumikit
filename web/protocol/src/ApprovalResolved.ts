@@ -2,6 +2,7 @@
 import type { ApprovalId } from "./ApprovalId";
 import type { QuestionAnswer } from "./QuestionAnswer";
 import type { Resolution } from "./Resolution";
+import type { JsonValue } from "./serde_json/JsonValue";
 
 /**
  * `approval.resolved`: an approval was answered or cancelled.
@@ -26,4 +27,8 @@ plugin?: string,
 /**
  * The answers to the approval's questions, when it had any and was allowed (ADR 0047).
  */
-answers?: Array<QuestionAnswer>, };
+answers?: Array<QuestionAnswer>, 
+/**
+ * The values filled into the approval's form, when it had one and was allowed (ADR 0052).
+ */
+values?: JsonValue, };

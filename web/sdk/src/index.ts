@@ -48,7 +48,7 @@ import type { Slot, TokenName } from './generated';
 
 export type { Slot, TokenName, TokenType } from './generated';
 export { CONTRAST_PAIRS, SDK_VERSION, SLOTS, TOKENS } from './generated';
-export { isComposing, tokenVar } from './helpers';
+export { formValuesToAnswers, isComposing, questionsToForm, tokenVar } from './helpers';
 
 /** Undoes a registration or a mount. */
 export type Dispose = () => void;
@@ -87,7 +87,14 @@ export type TranscriptItem =
       result?: unknown;
     }
   | { kind: 'file.changed'; path: string; diff?: string }
-  | { kind: 'approval'; approval: Approval; resolution?: Resolution; answers?: QuestionAnswer[] }
+  | {
+      kind: 'approval';
+      approval: Approval;
+      resolution?: Resolution;
+      answers?: QuestionAnswer[];
+      /** Submitted values when the approval carried a JSON Schema `form` (ADR 0052). */
+      values?: Record<string, unknown>;
+    }
   | { kind: 'plugin.event'; plugin: string; event: string; data: unknown }
   /** A message the user sent with `thread.steer`, where the agent took it (since 0.1.4). */
   | { kind: 'steer'; text: string }
@@ -508,6 +515,8 @@ export interface PluginContext {
     /** Renders markdown into `el` with the UI kernel's renderer. Raw HTML is shown as
      * text; links are not followed. */
     markdown(el: HTMLElement, text: string): void;
+    /** Mounts the UI kernel's JSON Schema form renderer into `el` (ADR 0052 §7). */
+    renderForm?(el: HTMLElement, options: FormMountOptions): FormHandle;
     /** Mounts the registered `transcript.renderer` for an item (from any plugin), or a
      * plain fallback, into `el`. */
     renderItem(el: HTMLElement, props: RendererProps): Unmount;
@@ -759,6 +768,88 @@ export interface ThemeChoiceInfo {
   appearance: 'system' | 'light' | 'dark';
   /** Turn motion off even if the system does not ask to. */
   reduceMotion: boolean;
+}
+
+/** A choice option in an ADR 0052 §7 form field. */
+export interface FormChoiceOption {
+  const: string;
+  description?: string;
+}
+
+/** One field schema in an ADR 0052 §7 form. */
+export type FormFieldSchema =
+  | {
+      type: 'string';
+      title?: string;
+      description?: string;
+      default?: string;
+      maxLength?: number;
+      oneOf?: undefined;
+    }
+  | {
+      type: 'string';
+      oneOf: FormChoiceOption[];
+      title?: string;
+      description?: string;
+      default?: string;
+      'x-other'?: boolean;
+    }
+  | {
+      type: 'array';
+      uniqueItems: true;
+      items: { oneOf: FormChoiceOption[] };
+      title?: string;
+      description?: string;
+      default?: string[];
+      'x-other'?: boolean;
+    }
+  | {
+      type: 'boolean';
+      title?: string;
+      description?: string;
+      default?: boolean;
+    };
+
+/** An ADR 0052 §7 JSON Schema form. */
+export interface FormSchema {
+  type: 'object';
+  description?: string;
+  properties: Record<string, FormFieldSchema>;
+  required?: string[];
+}
+
+/** One submitted value in a form. */
+export type FormValue = string | string[] | boolean;
+
+/** Submitted values of a form, keyed by property name. */
+export type FormValues = Record<string, FormValue>;
+
+/** Options for `ctx.ui.renderForm`. */
+export interface FormMountOptions {
+  schema: FormSchema;
+  /** Unique prefix for radio input `name` attributes. */
+  idPrefix?: string;
+  /** Label for the submit button (defaults to `Submit`). */
+  submitLabel?: string;
+  /** Optional cancel / decline button label. */
+  cancelLabel?: string;
+  /** Visual tone for the cancel button (`danger` for approval Decline). */
+  cancelTone?: 'danger' | 'default';
+  /** Hide built-in submit/cancel buttons (when hosted in a dialog with its own footer). */
+  hideActions?: boolean;
+  /** Called whenever the user edits a field with the current values and validity. */
+  onChange?: (values: FormValues, valid: boolean) => void;
+  /** Called when the form is submitted with valid values. */
+  onSubmit?: (values: FormValues) => void;
+  /** Called when the cancel / decline button is clicked. */
+  onCancel?: () => void;
+}
+
+/** Handle returned by `ctx.ui.renderForm`. */
+export interface FormHandle {
+  getValues(): FormValues;
+  isValid(): boolean;
+  unmount(): void;
 }
 
 /** A UI plugin module's default export. */

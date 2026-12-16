@@ -40,6 +40,11 @@ detail?: JsonValue,
  */
 questions?: Array<Question>, 
 /**
+ * JSON Schema form the agent asks the person to fill in (ADR 0052). When present the
+ * approval is answered with `allow` and `values`, or declined with `deny`.
+ */
+form?: JsonValue, 
+/**
  * Current status.
  */
 status: ApprovalStatus, };
