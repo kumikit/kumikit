@@ -274,15 +274,8 @@ impl files::HostWatcher for HostState {
     }
 
     async fn forward(&mut self, r: Resource<WatchRes>, topic: String) -> Result<(), types::Error> {
-        use super::bindings::host_v3::kumikit::host0_3_0::files as legacy;
-        // Strip `plugin:<self>/` prefix if given as a full 0.6 topic string; Commit 5
-        // wires forwarding directly through the bus for contract topics as well.
-        let name = topic
-            .strip_prefix(&format!("plugin:{}/", self.id.plugin))
-            .unwrap_or(&topic)
-            .to_owned();
-        <HostState as legacy::HostWatcher>::forward(self, r, name)
-            .await
+        let (legacy_topic, scope) = self.check_publish_topic(&topic).map_err(to_v06_err)?;
+        self.forward_watcher_to_bus(r, topic, legacy_topic, scope)
             .map_err(to_v06_err)
     }
 
@@ -482,23 +475,287 @@ impl timers::Host for HostState {
     }
 }
 
+impl HostState {
+    /// Checks whether this plugin is allowed to publish to `topic`. Returns
+    /// `(legacy_plugin_topic_name, known_scope)`.
+    pub(crate) fn check_publish_topic(
+        &self,
+        topic: &str,
+    ) -> Result<(Option<String>, Option<crate::manifest::Scope>), LegacyError> {
+        if topic.starts_with("kernel:") {
+            return Err(self.deny(
+                "bus.publish",
+                format!("only the kernel may publish to `{topic}`"),
+            ));
+        }
+        if let Some(rest) = topic.strip_prefix("plugin:") {
+            let Some((pid, name)) = rest.split_once('/') else {
+                return Err(err(
+                    LegacyCode::InvalidArgument,
+                    format!("topic `{topic}` must be `plugin:<plugin id>/<name>`"),
+                ));
+            };
+            if pid != self.id.plugin {
+                return Err(self.deny(
+                    "bus.publish",
+                    format!(
+                        "plugin `{}` cannot publish to another plugin's topic `{topic}`",
+                        self.id.plugin
+                    ),
+                ));
+            }
+            let Some(&scope) = self.id.topics.get(name) else {
+                return Err(err(
+                    LegacyCode::InvalidArgument,
+                    format!("topic `{name}` is not declared in this plugin's manifest"),
+                ));
+            };
+            return Ok((Some(name.to_owned()), Some(scope)));
+        }
+        if let Some(rest) = topic.strip_prefix("contract:") {
+            let Some((cid, name)) = rest.split_once('/') else {
+                return Err(err(
+                    LegacyCode::InvalidArgument,
+                    format!("topic `{topic}` must be `contract:<contract id>/<name>`"),
+                ));
+            };
+            let key = (cid.to_owned(), name.to_owned());
+            let Some(&scope) = self.id.contract_topics.get(&key) else {
+                return Err(self.deny(
+                    "bus.publish",
+                    format!(
+                        "plugin `{}` does not provide `{topic}` in contributes.contracts",
+                        self.id.plugin
+                    ),
+                ));
+            };
+            return Ok((None, scope));
+        }
+        Err(err(
+            LegacyCode::InvalidArgument,
+            format!("topic `{topic}` must start with `plugin:` or `contract:`"),
+        ))
+    }
+
+    async fn check_workspace_readable(
+        &mut self,
+        op: &str,
+        ws: &kumikit_protocol::model::WorkspaceId,
+    ) -> Result<(), LegacyError> {
+        if self.call_workspace.as_ref() == Some(ws) {
+            return Ok(());
+        }
+        match self.id.grants.workspaces {
+            kumikit_kernel::grants::WorkspacesGrant::All => Ok(()),
+            kumikit_kernel::grants::WorkspacesGrant::Linked => {
+                if self
+                    .kernel
+                    .plugin_workspaces(&self.id.grants_from)
+                    .await
+                    .map_err(kernel_err)?
+                    .iter()
+                    .any(|w| w == ws)
+                {
+                    Ok(())
+                } else {
+                    Err(self.deny(
+                        op,
+                        format!("workspace `{}` is not linked to this plugin", ws.0),
+                    ))
+                }
+            }
+            kumikit_kernel::grants::WorkspacesGrant::None => {
+                Err(self.deny(op, format!("plugin has no access to workspace `{}`", ws.0)))
+            }
+        }
+    }
+}
+
 impl bus::Host for HostState {
-    async fn publish(&mut self, _message: bus::Message) -> Result<(), types::Error> {
-        Err(to_v06_err(err(
-            LegacyCode::Internal,
-            "bus.publish is wired in Commit 5",
-        )))
+    async fn publish(&mut self, message: bus::Message) -> Result<(), types::Error> {
+        use crate::manifest::Scope;
+        let (legacy_name, known_scope) = self
+            .check_publish_topic(&message.topic)
+            .map_err(to_v06_err)?;
+        let ws = match known_scope {
+            Some(Scope::Core) => {
+                if message.scope.is_some() {
+                    return Err(to_v06_err(err(
+                        LegacyCode::InvalidArgument,
+                        format!(
+                            "topic `{}` is core-scoped and must not name a workspace",
+                            message.topic
+                        ),
+                    )));
+                }
+                None
+            }
+            Some(Scope::Workspace) => {
+                let ws_id = match message.scope {
+                    Some(w) => kumikit_protocol::model::WorkspaceId(w),
+                    None => self.call_workspace.clone().ok_or_else(|| {
+                        to_v06_err(err(
+                            LegacyCode::InvalidArgument,
+                            format!(
+                                "topic `{}` is workspace-scoped and needs a workspace id",
+                                message.topic
+                            ),
+                        ))
+                    })?,
+                };
+                self.kernel
+                    .workspace_require(&ws_id)
+                    .await
+                    .map_err(|e| to_v06_err(kernel_err(e)))?;
+                Some(ws_id)
+            }
+            None => match message.scope {
+                Some(w) => {
+                    let ws_id = kumikit_protocol::model::WorkspaceId(w);
+                    self.kernel
+                        .workspace_require(&ws_id)
+                        .await
+                        .map_err(|e| to_v06_err(kernel_err(e)))?;
+                    Some(ws_id)
+                }
+                None => None,
+            },
+        };
+        let msg = self
+            .kernel
+            .bus_publish(
+                message.topic,
+                ws.clone(),
+                self.id.plugin.clone(),
+                message.kind.clone(),
+                message.key,
+                message.data.clone(),
+            )
+            .await
+            .map_err(|e| to_v06_err(kernel_err(e)))?;
+        // Keep legacy `plugin_topics` clients receiving until Commit 8 unifies them onto the bus.
+        if let Some(name) = legacy_name
+            && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&msg.data)
+        {
+            self.kernel.publish_plugin_topic(
+                self.id.plugin.clone(),
+                name,
+                ws,
+                kumikit_protocol::PluginTopicEvent::Event(kumikit_protocol::event::PluginEvent {
+                    plugin: self.id.plugin.clone(),
+                    kind: msg.kind,
+                    data: parsed,
+                }),
+            );
+        }
+        Ok(())
     }
 
     async fn current(
         &mut self,
-        _topic: String,
-        _scope: Option<String>,
+        topic: String,
+        scope: Option<String>,
     ) -> Result<Vec<bus::Retained>, types::Error> {
-        Err(to_v06_err(err(
-            LegacyCode::Internal,
-            "bus.current is wired in Commit 5",
-        )))
+        use crate::manifest::Scope;
+        let known_scope = if topic.starts_with("kernel:") {
+            return Err(to_v06_err(self.deny(
+                "bus.current",
+                format!("`{topic}` is a kernel topic and has no retained values"),
+            )));
+        } else if let Some(rest) = topic.strip_prefix("contract:") {
+            let Some((cid, name)) = rest.split_once('/') else {
+                return Err(to_v06_err(err(
+                    LegacyCode::InvalidArgument,
+                    format!("topic `{topic}` must be `contract:<contract id>/<name>`"),
+                )));
+            };
+            if !self.id.grants.may_use(cid) {
+                return Err(to_v06_err(self.deny(
+                    "bus.current",
+                    format!("contract `{cid}` is not in permissions.uses"),
+                )));
+            }
+            crate::contracts::builtin_contracts()
+                .get(cid)
+                .and_then(|s| s.topics.get(name))
+                .map(|t| t.scope)
+        } else if let Some(rest) = topic.strip_prefix("plugin:") {
+            let Some((pid, name)) = rest.split_once('/') else {
+                return Err(to_v06_err(err(
+                    LegacyCode::InvalidArgument,
+                    format!("topic `{topic}` must be `plugin:<plugin id>/<name>`"),
+                )));
+            };
+            if pid != self.id.plugin && self.id.grants.subscription(&topic).is_none() {
+                return Err(to_v06_err(self.deny(
+                    "bus.current",
+                    format!("topic `{topic}` is not in permissions.subscribe"),
+                )));
+            }
+            if pid == self.id.plugin {
+                self.id.topics.get(name).copied()
+            } else {
+                None
+            }
+        } else {
+            return Err(to_v06_err(err(
+                LegacyCode::InvalidArgument,
+                format!("topic `{topic}` must start with `plugin:` or `contract:`"),
+            )));
+        };
+
+        let ws = match known_scope {
+            Some(Scope::Core) => {
+                if scope.is_some() {
+                    return Err(to_v06_err(err(
+                        LegacyCode::InvalidArgument,
+                        format!("topic `{topic}` is core-scoped and must not name a workspace"),
+                    )));
+                }
+                None
+            }
+            Some(Scope::Workspace) => {
+                let ws_id = match scope {
+                    Some(w) => kumikit_protocol::model::WorkspaceId(w),
+                    None => self.call_workspace.clone().ok_or_else(|| {
+                        to_v06_err(err(
+                            LegacyCode::InvalidArgument,
+                            format!("topic `{topic}` is workspace-scoped and needs a workspace id"),
+                        ))
+                    })?,
+                };
+                self.check_workspace_readable("bus.current", &ws_id)
+                    .await
+                    .map_err(to_v06_err)?;
+                Some(ws_id)
+            }
+            None => match scope {
+                Some(w) => {
+                    let ws_id = kumikit_protocol::model::WorkspaceId(w);
+                    self.check_workspace_readable("bus.current", &ws_id)
+                        .await
+                        .map_err(to_v06_err)?;
+                    Some(ws_id)
+                }
+                None => None,
+            },
+        };
+
+        let rows = self
+            .kernel
+            .bus_current(&topic, ws.as_ref())
+            .await
+            .map_err(|e| to_v06_err(kernel_err(e)))?;
+        Ok(rows
+            .into_iter()
+            .map(|r| bus::Retained {
+                publisher: r.publisher,
+                key: r.key,
+                kind: r.kind,
+                data: r.data,
+                time: r.time.0,
+            })
+            .collect())
     }
 }
 

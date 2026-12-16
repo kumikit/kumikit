@@ -138,6 +138,7 @@ pub(crate) struct Inner {
     pub(crate) gateway: crate::gateway::State,
     pub(crate) client_tools: crate::client_tools::State,
     pub(crate) usage: crate::usage::State,
+    pub(crate) bus: crate::bus::State,
     pub(crate) default_home_dir: PathBuf,
     /// The database file, for its size in `stats`.
     database: PathBuf,
@@ -199,6 +200,7 @@ impl Kernel {
                 gateway: Default::default(),
                 client_tools: Default::default(),
                 usage: Default::default(),
+                bus: Default::default(),
                 default_home_dir: config.default_home_dir,
                 database,
                 plugin_logs: Default::default(),
@@ -1235,6 +1237,15 @@ impl Kernel {
     }
 
     pub(crate) fn announce(&self, event: WorkspaceEvent) {
+        if let WorkspaceEvent::ThreadCreated(ref change) = event {
+            let ws = change.thread.workspace.clone();
+            let thread = change.thread.clone();
+            self.bus_publish_kernel(
+                "thread.created",
+                ws,
+                || serde_json::json!({ "thread": thread }),
+            );
+        }
         // No listener is not an error.
         let _ = self.inner.workspace_events.send(event);
     }
@@ -1273,6 +1284,10 @@ impl Kernel {
             ThreadEvent::Usage(u) => Some(u.clone()),
             _ => None,
         };
+        let turn_ended = match &event {
+            ThreadEvent::TurnEnded(te) => Some(te.clone()),
+            _ => None,
+        };
         let seq = self
             .inner
             .store
@@ -1282,6 +1297,20 @@ impl Kernel {
         if changes_status {
             self.announce_row(thread, WorkspaceEvent::ThreadUpdated)
                 .await;
+        }
+        if let Some(te) = turn_ended
+            && self.bus_has_listeners("kernel:turn.finished")
+            && let Ok(ws) = self.thread_workspace(thread).await
+        {
+            let mut payload = serde_json::json!({
+                "thread": thread.0,
+                "turn": te.turn.0,
+                "outcome": te.outcome,
+            });
+            if let Some(ref e) = te.error {
+                payload["error"] = serde_json::Value::String(e.clone());
+            }
+            self.bus_publish_kernel("turn.finished", ws, || payload);
         }
         if let Some(u) = usage {
             self.usage_recorded(thread, &u).await;

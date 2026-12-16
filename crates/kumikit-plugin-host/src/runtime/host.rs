@@ -203,6 +203,10 @@ pub struct Identity {
     pub workspaces: Vec<PathBuf>,
     /// Topics declared in this plugin's manifest (`name -> scope`).
     pub topics: HashMap<String, crate::manifest::Scope>,
+    /// Contract topics this plugin provides (`(contract_id, topic_name) -> Option<Scope>`).
+    /// `Some(scope)` when the contract schema is known; `None` for external custom contracts
+    /// whose schema is not loaded by the core.
+    pub contract_topics: HashMap<(String, String), Option<crate::manifest::Scope>>,
 }
 
 /// The data in each instance's store.

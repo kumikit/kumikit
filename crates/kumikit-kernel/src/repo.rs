@@ -187,6 +187,7 @@ pub fn workspace_delete(conn: &Connection, id: &WorkspaceId) -> KernelResult<Vec
     )?;
     conn.execute("DELETE FROM threads WHERE workspace = ?1", [wid])?;
     conn.execute("DELETE FROM plugin_workspaces WHERE workspace = ?1", [wid])?;
+    conn.execute("DELETE FROM bus_retained WHERE scope = ?1", [wid])?;
     conn.execute("DELETE FROM workspaces WHERE id = ?1", [wid])?;
     Ok(rows.into_iter().map(|r| r.public()).collect())
 }

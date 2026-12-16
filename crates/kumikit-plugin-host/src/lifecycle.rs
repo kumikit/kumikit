@@ -270,12 +270,13 @@ pub struct Failure {
 
 type ModelsSlot = Arc<tokio::sync::Mutex<Option<(Instant, Vec<Model>)>>>;
 
-struct Inner {
+pub(crate) struct Inner {
     manager: Manager,
     config: HostConfig,
     runs: Mutex<HashMap<String, PluginRun>>,
     registered: Mutex<BTreeMap<String, ProviderSpec>>,
     models_cache: Mutex<HashMap<String, ModelsSlot>>,
+    bus_router: Arc<crate::bus_router::HostBusRouter>,
     reaper: AtomicBool,
     /// Bumped after the available providers were recomputed.
     changed: tokio::sync::watch::Sender<u64>,
@@ -303,20 +304,57 @@ fn perr(e: impl std::fmt::Display) -> ProviderError {
 }
 
 impl PluginHost {
+    pub(crate) fn from_inner(inner: Arc<Inner>) -> Self {
+        PluginHost { inner }
+    }
+
+    pub(crate) fn bus_router(&self) -> &Arc<crate::bus_router::HostBusRouter> {
+        &self.inner.bus_router
+    }
+
+    pub(crate) fn has_loaded_control(&self, plugin: &str) -> bool {
+        lock(&self.inner.runs)
+            .get(plugin)
+            .is_some_and(|r| r.control.is_some())
+    }
+
+    pub(crate) fn loaded_control(&self, plugin: &str) -> Option<Instance> {
+        let mut runs = lock(&self.inner.runs);
+        let run = runs.get_mut(plugin)?;
+        if let Some((inst, last_used)) = run.control.as_mut() {
+            *last_used = self.now();
+            return Some(inst.clone());
+        }
+        None
+    }
+
+    pub(crate) async fn control_for_bus(&self, plugin: &str) -> Result<Instance, ProviderError> {
+        self.control(plugin).await
+    }
+
+    pub(crate) async fn record_bus_failure(&self, plugin: &str, err: &CallError) {
+        if let CallError::Trap { message, .. } = err {
+            self.failed(plugin, message).await;
+        }
+    }
+
     /// Registers the enabled plugins' providers and starts plugins that ask for
     /// `startup` activation (in the background). Instantiates nothing else.
     pub async fn open(manager: Manager, config: HostConfig) -> PluginHost {
-        let host = PluginHost {
-            inner: Arc::new(Inner {
-                manager,
-                config,
-                runs: Mutex::new(HashMap::new()),
-                registered: Mutex::new(BTreeMap::new()),
-                models_cache: Mutex::new(HashMap::new()),
-                reaper: AtomicBool::new(false),
-                changed: tokio::sync::watch::Sender::new(0),
-            }),
-        };
+        let bus_router = crate::bus_router::HostBusRouter::new();
+        let inner = Arc::new(Inner {
+            manager,
+            config,
+            runs: Mutex::new(HashMap::new()),
+            registered: Mutex::new(BTreeMap::new()),
+            models_cache: Mutex::new(HashMap::new()),
+            bus_router: Arc::clone(&bus_router),
+            reaper: AtomicBool::new(false),
+            changed: tokio::sync::watch::Sender::new(0),
+        });
+        bus_router.attach(&inner);
+        inner.manager.kernel().set_bus_router(bus_router);
+        let host = PluginHost { inner };
         host.reconcile().await;
         for (record, manifest) in host.inner.manager.enabled() {
             if manifest.activation.on.iter().any(|t| t == "startup") && manifest.wasm().is_some() {
@@ -817,6 +855,7 @@ impl PluginHost {
     /// unregisters the difference with the kernel.
     async fn reconcile(&self) {
         let enabled = self.inner.manager.enabled();
+        self.inner.bus_router.rebuild(&enabled);
         self.sync_schedules(&enabled).await;
         // key -> (backend plugin, its version, its schema file)
         let mut backends: HashMap<String, (String, String, Option<PathBuf>)> = HashMap::new();
@@ -1017,6 +1056,23 @@ impl PluginHost {
             .iter()
             .map(|t| (t.name.clone(), t.scope))
             .collect();
+        let pkg_dir = self
+            .inner
+            .manager
+            .dirs()
+            .package(backend, &code.record.version);
+        let mut dummy = Vec::new();
+        let pkg_contracts = crate::contracts::load_package_contracts(backend, &pkg_dir, &mut dummy);
+        let mut contract_topics = HashMap::new();
+        for c in &manifest.contributes.contracts {
+            let schema = pkg_contracts
+                .get(&c.id)
+                .or_else(|| crate::contracts::builtin_contracts().get(&c.id));
+            for t in &c.topics {
+                let scope = schema.and_then(|s| s.topics.get(t)).map(|def| def.scope);
+                contract_topics.insert((c.id.clone(), t.clone()), scope);
+            }
+        }
         Ok(InstanceConfig {
             identity: Identity {
                 plugin: backend.to_owned(),
@@ -1024,6 +1080,7 @@ impl PluginHost {
                 grants,
                 workspaces,
                 topics,
+                contract_topics,
             },
             data_dir: self.inner.manager.dirs().plugin_data(backend),
             memory: manifest.memory_limit(),

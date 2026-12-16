@@ -392,21 +392,54 @@ impl Kernel {
     /// Announces `usage.recorded` for a turn's usage that was just committed.
     pub(crate) async fn usage_recorded(&self, thread: &ThreadId, usage: &Usage) {
         let turn = usage.turn.clone();
-        let provider = self
+        let row = self
             .inner
             .store
             .read(move |c| {
                 Ok::<_, KernelError>(
                     c.query_row(
-                        "SELECT provider FROM usage_records WHERE turn = ?1",
+                        "SELECT u.provider, u.model, th.workspace
+                         FROM usage_records u
+                         LEFT JOIN threads th ON th.id = u.thread
+                         WHERE u.turn = ?1",
                         [turn.as_str()],
-                        |r| r.get::<_, String>(0),
+                        |r| {
+                            Ok((
+                                r.get::<_, String>(0)?,
+                                r.get::<_, String>(1)?,
+                                r.get::<_, Option<String>>(2)?,
+                            ))
+                        },
                     )
                     .optional()?,
                 )
             })
             .await;
-        if let Ok(Some(provider)) = provider {
+        if let Ok(Some((provider, model, workspace))) = row {
+            if let Some(ws) = workspace
+                && self.bus_has_listeners("kernel:usage")
+            {
+                let mut payload = serde_json::json!({
+                    "thread": thread.0,
+                    "turn": usage.turn.0,
+                    "provider": provider,
+                    "model": model,
+                    "inputTokens": usage.input_tokens,
+                    "outputTokens": usage.output_tokens,
+                });
+                if let Some(cached) = usage.cached_input_tokens {
+                    payload["cachedInputTokens"] = serde_json::json!(cached);
+                }
+                if let Some(cost) = usage.cost {
+                    payload["cost"] = serde_json::json!(cost);
+                }
+                if !usage.models.is_empty() {
+                    payload["models"] = serde_json::json!(usage.models);
+                }
+                self.bus_publish_kernel("usage", kumikit_protocol::model::WorkspaceId(ws), || {
+                    payload
+                });
+            }
             self.announce_usage(UsageEvent::Recorded(UsageRecorded {
                 provider,
                 thread: thread.clone(),
