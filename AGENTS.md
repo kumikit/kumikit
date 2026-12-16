@@ -123,6 +123,11 @@ From M2 (npm commands run at the repository root, an npm workspace):
   changing anything is major and needs an ADR. Update the recorded fixtures with the change.
 - WIT packages in `wit/` are versioned. Never change a published version in place: add a
   new version.
+- **No backward compatibility before 1.0.** An interface (WIT, protocol, manifest, UI SDK)
+  is replaced and the old one deleted in the same release, with no deprecation period;
+  adapters may bridge a replacement only until it is complete. A removal still needs an
+  ADR, but one ADR can cover a whole replacement
+  ([ADR 0052](docs/decisions/0052-plugin-contracts-bus-and-plugin-calls.md)).
 - The manifest format, the token set and the slot list are public APIs under the same
   rules: published UI SDK versions live in `web/sdk/api/<version>/`, recorded in
   `web/sdk/api/PUBLISHED` ([ADR 0014](docs/decisions/0014-ui-sdk-versioning.md)).

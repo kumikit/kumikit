@@ -178,7 +178,8 @@ Whenever a message is taken, the kernel appends `input.steered` to the thread's 
 steering messages still in the inbox when `send` finishes are moved to the front of the
 queue with `queue.added { front: true, reason: "not_steered" }`. Providers that stay on
 `kumikit:provider/plugin@0.2.0` need no changes; `thread.steer` queues their messages at
-the front instead.
+the front instead. In plugin API 0.6 the `input` import is part of the provider world
+([planned](#planned-providers-on-plugin-api-06)).
 
 ## Handoff
 
@@ -219,6 +220,8 @@ published `kumikit:provider@0.2.0` world. The host links the additive import
 - A provider entry in `plugin.toml` may also declare `icon = "<path>"` (an `.svg` or
   `.png` inside the package, at most 32 KiB). The plugin host reads it at registration
   and `provider.list` returns it as a `data:` URL in `ProviderInfo.icon`.
+- In plugin API 0.6 the settings come in `model.options` instead
+  ([planned](#planned-providers-on-plugin-api-06)).
 
 ## Usage and limits
 
@@ -270,6 +273,9 @@ or `kumikit:plugin/plugin@0.2.0`.
   as a prompt, the reader checks the CLI's version first.
 - Rust providers use `kumikit_provider::usage` and `export_limits_reader!`.
 
+Plan limits move to the `kumikit.usage@1` contract
+([planned](#planned-providers-on-plugin-api-06)).
+
 ## Questions
 
 Decided in [ADR 0047](../decisions/0047-structured-questions-on-approvals.md). A provider
@@ -285,6 +291,48 @@ entry; in Rust, `kumikit_provider::questions`):
   16 options per question, 4096 bytes per text field, unique non-empty ids and option
   labels, and at least one option or `allow-other = true`) and checks the answers before
   delivering them. Outside a turn it fails with `conflict`.
+
+In plugin API 0.6 questions are a form on `events.ask`
+([planned](#planned-providers-on-plugin-api-06)).
+
+## Planned: providers on plugin API 0.6
+
+> **Planned ([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md), lands
+> in C2).** Not implemented yet. The sections above describe today's packages, which C3
+> deletes. What users see does not change.
+
+A provider builds for the `provider` world of `kumikit:plugin@0.6.0`, with `api =
+"^0.6"` and no `runtime.worlds`. The additive packages fold into it:
+
+- **Models.** `list-models` returns each model with its settings in `model.options`
+  (`id`, `label`, `kind?`, `values`, `default?`), replacing `set-options`. The kernel's
+  handling of thread settings is unchanged.
+- **Steering.** The `input` import (`take`, `read-stdout`) is part of the provider world;
+  a provider whose agent takes input mid-turn reports `steer` on its models, as before.
+- **Usage.** The `usage` event carries `cached-input-tokens` and the per-model breakdown
+  (`models`), replacing `emit-turn-usage`. `limit.reached` is the `limit-reached` event.
+- **Plan limits** use the `kumikit.usage@1` contract instead of `kumikit:usage`:
+
+  ```toml
+  [contributes]
+  contracts = [{ id = "kumikit.usage@1", topics = ["limits"], methods = ["read-limits"] }]
+  ```
+
+  - During a turn the provider publishes a snapshot on `contract:kumikit.usage@1/limits`,
+    retained under its qualified provider id. The snapshot is `{ provider, limits: {
+    plan?, account?, accountUrl?, windows } }`, tidied as today (the SDK helper clamps
+    percentages, cuts texts to 200 bytes, keeps at most 32 windows and only `https`
+    account URLs).
+  - A provider that can read limits on demand serves `read-limits` through `rpc.handle`
+    (`kumikit.usage@1/read-limits`). The bundled `kumikit.usage` plugin calls it when the
+    user asks for a refresh, at most once per 60 s, by qualified provider id: the host
+    routes it to the declaring plugin, or to its backend with the declaring plugin's
+    grants, as the reader is routed today. It must not run a model prompt.
+- **Slash commands** are published on `contract:kumikit.agent-commands@1/commands`
+  (workspace-scoped, retained per thread) instead of `emit-commands`.
+- **Questions** use `events.ask(kind, summary, detail, form)`. The form is the JSON
+  Schema subset of [03](03-kernel.md#forms); each question of [Questions](#questions)
+  maps to one field, and the answer comes back as `allow(values)` or `deny`.
 
 ## Testing providers
 

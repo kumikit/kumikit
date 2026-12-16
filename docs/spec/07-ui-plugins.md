@@ -235,6 +235,8 @@ Decided in [ADR 0019](../decisions/0019-sandboxed-panels.md).
   - `plugin:<pluginId>/<name>` and `plugin:<pluginId>/<name>/<workspace>` topics of the
     plugins in its `requires.core`; for workspace-scoped topics the bridge rewrites the
     workspace to the tab's (and refuses when the tab has no workspace).
+  - with `requires.uses`, contract topics and methods
+    ([planned](#planned-contracts-for-ui-plugins)).
 
   Everything else fails with `permission_denied`: other connections, writes (`thread.send`,
   approvals, `plugin.*`, `registry.*`, `settings.*`, `secret.*`, `auth.*`,
@@ -427,3 +429,40 @@ ctx.tools.handle('read_page', async (input, { thread, signal }) => {
 - The tools are listed at install ("agents can use: …"). An update that adds tools does
   not ask again: a tool runs only code the user already trusted, and each `write` call
   needs approval.
+
+## Planned: contracts for UI plugins
+
+> **Planned ([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md), lands
+> in C2 with a UI SDK minor version).** Not implemented yet. Until then, panels reach
+> only the plugins in `requires.core`, as described above.
+
+A UI plugin can use data from whichever core plugins provide a contract, without naming
+them:
+
+```toml
+[requires]
+uses = ["kumikit.usage@1"]
+```
+
+- **`requires.uses`** lists contracts (ids from [04](04-plugin-host.md#planned-plugin-api-06)).
+  They are shown at install ("can read and use Plan limits (`kumikit.usage@1`)") and
+  when an update adds one, as `[ui] network` hosts are.
+  Unlike `requires.core`, an unmet `uses` does not hide the plugin: with no provider, its
+  topics are simply empty.
+- **Panel bridge.** Besides what is listed above, a panel may:
+  - subscribe to `contract:<id>/<name>` topics of the contracts in its `uses`, getting
+    retained values first and then `bus.message` events
+    ([02](02-protocol.md#planned-bus-forms-and-contract-calls)); for workspace-scoped
+    topics the bridge sets the workspace to the tab's, as for plugin topics;
+  - call `<plugin id>/<contract id>/<method>` for a method of a contract in its `uses`,
+    on any plugin that provides it (found in `plugin.list`'s `contracts`), with the tab's
+    `workspace` and `thread` injected as for plugin methods.
+
+  Anything else stays `permission_denied`.
+- **Buttons.** A `statusbar.button` or `composer.button` `topic` may name a contract
+  topic (`{ contract, name, scope? }`, with the contract in `uses`) as well as a plugin
+  topic.
+- **Forms.** The UI kernel draws one form renderer for confirm dialogs, and the UI SDK
+  offers it to UI plugins, framework-free, so `ui-chat` draws question approvals with it
+  (`TranscriptItem` gains `form?` and `values?`). Keyboard, IME and **Approve all**
+  behave as today.

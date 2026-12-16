@@ -1,6 +1,6 @@
 # 0040 — Core capabilities for UI-facing plugins: topics, files and confirmations
 
-- **Status:** Accepted
+- **Status:** Accepted; partly superseded by [0052](0052-plugin-contracts-bus-and-plugin-calls.md)
 - **Date:** 2026-11-29
 
 ## Context

@@ -89,6 +89,22 @@ fn topics_carry_their_machine_readable_sources() {
     }
 }
 
+/// Agents decide between a plugin and a core change from the overview (ADR 0052).
+#[test]
+fn overview_says_when_a_core_change_is_needed() {
+    let overview = topic("overview").unwrap();
+    assert!(overview.contains("## Do I need a core change?"));
+    for answer in [
+        "OS primitive",
+        "thread or a turn",
+        "contract",
+        "plugin calls",
+        "form",
+    ] {
+        assert!(overview.contains(answer), "overview lacks {answer}");
+    }
+}
+
 #[test]
 fn the_current_wit_packages_are_the_sdks() {
     let packages = wit_packages();

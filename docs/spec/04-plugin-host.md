@@ -125,6 +125,9 @@ settings field's `x-secret` names a secret in `permissions.secrets`.
 
 `[runtime]` is optional: a plugin without one contributes only delegated providers
 (below). The kernel plugin API version is `0.2` ([ADR 0022](../decisions/0022-wit-0-2-and-dropping-0-1.md)).
+Plugin API 0.6 adds `contributes.contracts`, `permissions.uses` and
+`permissions.subscribe`, and drops `runtime.worlds` ([planned](#planned-plugin-api-06),
+[ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)).
 
 ## Interfaces (WIT)
 
@@ -137,6 +140,9 @@ current 0.x versions (0.2.0 since M5; 0.1.0 plugins must be rebuilt,
 each published directory, and a test fails if one changes. The packages stay `0.x`
 through M5 and freeze at 1.0.0 after it, before the official registry opens to third
 parties ([ADR 0020](../decisions/0020-interface-freeze-after-m5.md)).
+Every package in the table below is replaced by `kumikit:host@0.6.0` and
+`kumikit:plugin@0.6.0` and then deleted ([planned](#planned-plugin-api-06),
+[ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)).
 
 Rust guests use one SDK crate per world: `kumikit-plugin` (`sdk/rust`, the base world)
 and `kumikit-provider` (`sdk/rust-provider`, the provider world, sharing the base crate's
@@ -353,7 +359,9 @@ The core keeps each plugin's recent log lines in memory, for `plugin.logs`
   plugin may use: `workspaces.list`, `threads.read` (list, get, subscribe),
   `threads.create`, `threads.send`, `threads.steer`, `threads.cancel`,
   `approvals.respond`. `workspaces` limits where:
-  `none`, `linked` (the workspaces the user linked to it) or `all`.
+  `none`, `linked` (the workspaces the user linked to it) or `all`. In plugin API 0.6 the
+  same operations gate protocol methods called through `core.request`
+  ([planned](#planned-plugin-api-06)).
 - `schedules` lets a plugin run on a schedule (manifest triggers and `timers`).
 - `files` (`read-workspace` or `workspace`) gates `kumikit:host/files@0.3.0`
   ([ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md)) and
@@ -381,7 +389,9 @@ The core keeps each plugin's recent log lines in memory, for `plugin.logs`
 A plugin publishes live JSON events on topics declared under `[contributes] topics` via
 `topics.publish(name, workspace, kind, data)` (payload capped at 1 MiB). A `watcher`
 resource from `files.watch` can also call `forward(topic)` so debounced batches publish
-directly as kind `"files.changed"` without blocking guest execution.
+directly as kind `"files.changed"` without blocking guest execution. The bus replaces
+these topics, with retained values and subscriptions between plugins
+([planned](#planned-plugin-api-06)).
 
 ### Files
 
@@ -424,6 +434,112 @@ provider-backends = [{ key = "acp", schema = "acp.schema.json" }]
 - An entry without a backend key is served by its own plugin's component.
 - If no enabled plugin serves the key, or the entry's table fails the backend's schema
   (logged as a warning), the provider is unavailable and not listed.
+
+## Planned: plugin API 0.6
+
+> **Planned ([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md), lands
+> in C2).** Not implemented yet. Until C3 removes it, the text above describes what runs
+> today; where the two disagree, this section is the target.
+
+Plugin API 0.6 replaces every WIT package above with two, `kumikit:host@0.6.0` and
+`kumikit:plugin@0.6.0`, and adds generic ways for plugins to share data the kernel does
+not understand: **contracts**, a **bus**, **plugin calls**, **`core.request`** and
+**forms**. Before 1.0 there is no backward compatibility: old interfaces are deleted in
+the release that replaces them, and `wit/PUBLISHED` still forbids editing a published
+version in place.
+
+### Contracts
+
+A contract is a named, versioned JSON file of topics and methods, with JSON Schemas for
+their payloads. Its id is `<publisher>.<name>@<major>` (`kumikit.usage@1`, at most 64
+bytes). `kumikit.*` contracts live in the repository's `contracts/` and ship with the
+SDKs; other publishers ship theirs in their package (`contracts/<id>.json`). Any plugin
+may provide or use any contract. An optional field, a topic or a method may be added
+within a major version; any other change is a new major version and a new id.
+`kumikit plugin check` checks manifests against contracts; the core only checks that
+payloads are JSON and within the caps.
+
+### Manifest
+
+```toml
+api = "^0.6"                           # no runtime.worlds: the host reads the component's exports
+
+[contributes]
+contracts = [{ id = "kumikit.usage@1", topics = ["limits"], methods = ["read-limits"] }]
+
+[permissions]
+uses = ["kumikit.usage@1"]             # read its topics, call its methods
+subscribe = [                          # delivered to subscriber.on-event
+  { topic = "contract:kumikit.usage@1/limits" },
+  { topic = "kernel:turn.finished", activate = false },
+]
+workspaces = "linked"
+```
+
+- `contributes.contracts`: the topics this plugin publishes and the methods it serves for
+  each contract. Install lists them ("provides Plan limits").
+- `permissions.uses`: contracts whose topics the plugin reads (`bus.current`) and whose
+  methods it calls (`plugins.providers-of`, `plugins.call`).
+- `permissions.subscribe`: topics delivered to the plugin. A `contract:` topic needs its
+  contract in `uses`; a `kernel:` topic needs `workspaces` other than `none`. Each entry
+  activates the plugin for a message unless `activate = false`, which delivers only
+  while the plugin has a loaded instance.
+- Install shows `uses` and `subscribe` in plain words: "can read and use Plan limits
+  (`kumikit.usage@1`) from other plugins", "is told when agent turns finish in your
+  linked workspaces, and may start to handle it". An update that adds to either asks for
+  the grant again; a change to `contributes.contracts` does not.
+
+### Interfaces
+
+| Package | What it is |
+|---|---|
+| `kumikit:host@0.6.0` | `types`, `log`, `kv`, `secrets`, `settings`, `process`, `pty`, `files`, `search` and `timers` as before; `bus` (`publish`, `current`); `plugins` (`providers-of`, `call`); `core` (`request`); `events` (`emit` inside a turn, `ask` with an optional form) |
+| `kumikit:plugin@0.6.0` | Exports `lifecycle`, `rpc` (`handle`), `subscriber` (`on-event`) and `provider`; the provider-only import `input` (steering); worlds `plugin` and `provider` |
+
+- **`rpc.handle` carries every call into a plugin:** its own methods (`status`),
+  `tool/<name>` (a tool gateway call), `command/<id>`, `timer/<key>` and
+  `<contract id>/<method>` (`kumikit.usage@1/read-limits`). Plugin method names have no
+  `/` and contract ids always have `@`, so the names cannot collide.
+- **Call context.** `call-context` has the `caller` (`kernel`, `client` or
+  `plugin(<id>)`, stamped by the host), the acting `workspace`, the `thread` and, for a
+  call routed for a provider, the `provider`.
+- One Rust crate per world: `kumikit-plugin` (it absorbs `kumikit-tool`) and
+  `kumikit-provider`.
+
+### Bus
+
+- **Topics.** `plugin:<plugin id>/<name>` (only that plugin publishes, as declared in
+  `contributes.topics`), `contract:<contract id>/<name>` (plugins that provide the topic)
+  and `kernel:<name>` (only the kernel). A workspace-scoped topic takes the workspace
+  beside the topic: `bus.publish` has a `scope` (none means the acting workspace).
+- **Publishing** `{ topic, scope?, kind, key?, data }` never blocks. `data` is JSON of at
+  most 1 MiB. The host stamps the publisher and the time.
+- **Retained values.** With a `key`, the message also replaces the stored value under
+  `(topic, scope, <publisher>/<key>)`; `data` `null` removes it. Values are persisted, at
+  most 1 MiB each, 256 values and 4 MiB per publishing plugin (`limit` beyond). Read them
+  with `bus.current(topic, scope)`. They go with their plugin's uninstall or their
+  workspace's deletion.
+- **Delivery** to `subscriber.on-event` is asynchronous and at most once, through a queue
+  of 256 messages per subscriber that drops the oldest (and logs it). Order is kept per
+  publisher and topic. Workspace-scoped messages reach only plugins whose
+  `permissions.workspaces` allows the workspace. The kernel's topics are in
+  [03](03-kernel.md#planned-bus-plugin-calls-and-corerequest).
+- `files` watchers `forward` to a bus topic the plugin may publish to.
+
+### Plugin calls and `core.request`
+
+- `plugins.call(target, contract, method, params)` calls a method another plugin provides.
+  `target` is a plugin id or a qualified provider id (routed to the declaring plugin, or
+  to its backend with the declaring plugin's grants). A call into a plugin already in the
+  call chain fails with `conflict`; chains are at most 4 deep (`limit`); a call has 60 s
+  of wall time, shared with the calls it makes.
+- `core.request(method, params)` calls a protocol method as the plugin, gated by
+  `permissions.client` and `permissions.workspaces`
+  ([03](03-kernel.md#planned-bus-plugin-calls-and-corerequest)).
+- `events.ask(kind, summary, detail, form?)` is an approval inside a turn and a dialog on
+  the calling connection outside one ([03](03-kernel.md#planned-bus-plugin-calls-and-corerequest)).
+- Each grant (`uses`, `subscribe`, each `core.request` method) has a test that its
+  denied path returns `permission-denied`.
 
 ## Sidecar plugins (not in 1.0)
 
