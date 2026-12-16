@@ -1,0 +1,35 @@
+package kumikit:plugin@0.6.0;
+
+/// Exports every plugin implements.
+interface lifecycle {
+  use kumikit:host/types@0.6.0.{error};
+
+  /// Called once after each instance is created, before any other export.
+  activate: func() -> result<_, error>;
+  /// Called before an instance is dropped (idle unload, disable, shutdown).
+  deactivate: func();
+}
+
+/// Carries every call into a plugin:
+/// - plugin methods (`<name>`);
+/// - tool gateway calls (`tool/<name>`, result `{ text, structured?, isError? }`);
+/// - commands (`command/<id>`, result `{ message?, view? }`);
+/// - timers (`timer/<key>`, params `{ due }`);
+/// - contract methods (`<contract id>/<method>`).
+interface rpc {
+  use kumikit:host/types@0.6.0.{error};
+  use types.{call-context};
+
+  /// Handles one call. `params` and the result are JSON text.
+  handle: func(method: string, params: string, ctx: call-context) -> result<string, error>;
+}
+
+/// Receives bus messages (from `permissions.subscribe`) and `thread:` / `workspace:` events
+/// (from `core.request("events.subscribe", …)`).
+interface subscriber {
+  use kumikit:host/types@0.6.0.{error};
+  use types.{bus-event};
+
+  /// Handles one event. Errors are logged; the event is not redelivered.
+  on-event: func(event: bus-event) -> result<_, error>;
+}

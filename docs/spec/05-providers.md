@@ -301,7 +301,7 @@ In plugin API 0.6 questions are a form on `events.ask`
 > in C2).** Not implemented yet. The sections above describe today's packages, which C3
 > deletes. What users see does not change.
 
-A provider builds for the `provider` world of `kumikit:plugin@0.6.0`, with `api =
+A provider builds for the `provider-plugin` world of `kumikit:plugin@0.6.0`, with `api =
 "^0.6"` and no `runtime.worlds`. The additive packages fold into it:
 
 - **Models.** `list-models` returns each model with its settings in `model.options`

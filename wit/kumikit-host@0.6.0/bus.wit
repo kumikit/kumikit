@@ -1,0 +1,46 @@
+package kumikit:host@0.6.0;
+
+/// The core message bus and retained value store (`docs/spec/04-plugin-host.md`, ADR 0052).
+///
+/// Topic strings:
+/// - `plugin:<plugin id>/<name>`: only that plugin publishes (declared in `contributes.topics`).
+/// - `contract:<contract id>/<name>`: plugins declaring the topic in `contributes.contracts` publish;
+///   reading requires the contract in `permissions.uses`.
+/// - `kernel:<name>`: only the kernel publishes (publishing is refused).
+interface bus {
+  use types.{error};
+
+  /// A message to publish on the bus.
+  record message {
+    /// `plugin:<id>/<name>` or `contract:<id>/<name>` (`kernel:…` is refused).
+    topic: string,
+    /// Workspace id for workspace-scoped topics; none means the acting workspace.
+    scope: option<string>,
+    /// Short event kind (`[a-z][a-z0-9._-]*`, at most 64 bytes).
+    kind: string,
+    /// When set, the message is also retained under `<publisher>/<key>`.
+    key: option<string>,
+    /// JSON payload (at most 1 MiB). `"null"` with a key removes the retained value.
+    data: string,
+  }
+
+  /// A retained value stored on a topic.
+  record retained {
+    /// Plugin id stamped by the host.
+    publisher: string,
+    /// Full retained key (`<publisher>/<key>`).
+    key: string,
+    /// Event kind.
+    kind: string,
+    /// JSON payload.
+    data: string,
+    /// RFC 3339 UTC timestamp stamped by the host.
+    time: string,
+  }
+
+  /// Publishes a message asynchronously (never blocks on subscribers).
+  publish: func(message: message) -> result<_, error>;
+
+  /// Reads all retained values currently stored for `topic` (and `scope` for workspace topics).
+  current: func(topic: string, scope: option<string>) -> result<list<retained>, error>;
+}

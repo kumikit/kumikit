@@ -343,7 +343,7 @@ becomes `0.6`.
   `process`, `pty`, `files`, `search`, `timers`) plus `bus`, `plugins`, `core` and
   `events`.
 - `kumikit:plugin@0.6.0`: the exports `lifecycle`, `rpc`, `subscriber` and `provider`, the
-  provider-only import `input` (steering), and two worlds, `plugin` and `provider`.
+  provider-only import `input` (steering), and two worlds, `plugin` and `provider-plugin`.
 - **`rpc.handle` carries every call into a plugin.** Besides plugin methods it receives:
   - `tool/<name>` for a tool gateway call (params: the tool input; result:
     `{ text, structured?, isError? }`);
@@ -591,7 +591,7 @@ world plugin {
   export subscriber;
 }
 
-world provider {
+world provider-plugin {
   include plugin;
   import input;
   export provider;

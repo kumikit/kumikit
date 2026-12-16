@@ -494,7 +494,7 @@ workspaces = "linked"
 | Package | What it is |
 |---|---|
 | `kumikit:host@0.6.0` | `types`, `log`, `kv`, `secrets`, `settings`, `process`, `pty`, `files`, `search` and `timers` as before; `bus` (`publish`, `current`); `plugins` (`providers-of`, `call`); `core` (`request`); `events` (`emit` inside a turn, `ask` with an optional form) |
-| `kumikit:plugin@0.6.0` | Exports `lifecycle`, `rpc` (`handle`), `subscriber` (`on-event`) and `provider`; the provider-only import `input` (steering); worlds `plugin` and `provider` |
+| `kumikit:plugin@0.6.0` | Exports `lifecycle`, `rpc` (`handle`), `subscriber` (`on-event`) and `provider`; the provider-only import `input` (steering); worlds `plugin` and `provider-plugin` |
 
 - **`rpc.handle` carries every call into a plugin:** its own methods (`status`),
   `tool/<name>` (a tool gateway call), `command/<id>`, `timer/<key>` and
