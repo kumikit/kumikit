@@ -12,6 +12,16 @@ is about the code.
   `#![allow(clippy::unwrap_used, clippy::expect_used)]`.
 - **Toolchain pin.** `rust-toolchain.toml` pins the version CI uses. It only applies under
   rustup; a system `cargo` earlier on `PATH` ignores it.
+- **Heavy commands go through `scripts/limited.sh`.** A plain workspace build starts one
+  `rustc` per hardware thread. `test-plugins/kumikit-test-plugins/build.rs` runs a second
+  `cargo` (guests and helper programs, release mode) that drops the outer build's jobserver
+  and `CARGO_*` variables, so it adds as many again and ignores `-j` and
+  `CARGO_BUILD_JOBS`. Linkers start their own threads on top, and large debug binaries keep
+  the disk busy. On a 16-thread machine this reached a load of 75 and froze the desktop.
+  `nice` does not prevent it: Linux applies it within a session or control group, not
+  between the build and the desktop. The script sets a CPU affinity mask, which every child
+  process inherits and sizes its pools by. `scripts/desktop/run.sh` passes the mask on to
+  its container, which would not inherit it.
 - **Licences.** `deny.toml` is the enforced allowlist (AGENTS.md list plus `Unicode-3.0`).
   Run `cargo deny check licenses bans sources` after adding a dependency.
 

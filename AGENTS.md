@@ -52,6 +52,15 @@ milestone; do not start a later milestone's code before the earlier one's exit c
 
 ## Verify
 
+Keep the computer usable. These commands can take every core and lock up the desktop:
+- Run every build, clippy, test suite, e2e, container and footprint command through
+  `sh scripts/limited.sh <command>`: it uses half of the cores. `nice` or `cargo -j` alone
+  is not enough ([why](docs/agent-reference.md#workspace-and-tooling)).
+- Run one heavy command at a time, and never start one in parallel with other tool calls.
+  After an interrupted run, check that nothing is left (`pgrep -af 'cargo|rustc'`).
+- While working, check only the crate you changed (`cargo check -p …`, `cargo test -p …`).
+  Run the whole workspace once, at the end.
+
 Now:
 - `sh scripts/check-docs.sh`: AGENTS.md size, and every relative Markdown link resolves.
 - `sh scripts/check-no-keys.sh`: no PEM private key in a tracked file.
