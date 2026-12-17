@@ -1065,7 +1065,9 @@ impl PluginHost {
                     Ok(res) => res,
                     Err(_) => {
                         shared.cancel();
-                        if let Some(inst) = lock(&instance_slot).take() {
+                        let inst = lock(&instance_slot).take();
+                        if let Some(inst) = inst {
+                            self.kernel().supervisor().kill_owner(inst.owner()).await;
                             let host = self.clone();
                             tokio::spawn(async move {
                                 host.drop_instance(&inst).await;
@@ -1162,7 +1164,9 @@ impl PluginHost {
                 Err(_) => {
                     aborted.store(true, Ordering::Release);
                     shared.cancel();
-                    if let Some(inst) = lock(&instance_slot).take() {
+                    let inst = lock(&instance_slot).take();
+                    if let Some(inst) = inst {
+                        self.kernel().supervisor().kill_owner(inst.owner()).await;
                         let host = self.clone();
                         tokio::spawn(async move {
                             host.drop_instance(&inst).await;
