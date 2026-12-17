@@ -6,7 +6,7 @@ import { expect, it } from 'vitest';
 
 import Meter from '../src/Meter.svelte';
 import plugin from '../src/index';
-import { newer } from '../src/store.svelte';
+import { UsageStore, newer } from '../src/store.svelte';
 
 const CLAUDE = 'acme.provider-claude/claude';
 const PLAIN = 'acme.provider-plain/plain';
@@ -160,6 +160,46 @@ it('keeps a pushed snapshot that is newer than a read', () => {
   expect(newer(fresh, old)).toBe(fresh);
   expect(newer(old, undefined)).toBe(old);
   expect(newer(old, { provider: CLAUDE })).toBe(old);
+});
+
+it('reads the plugin list again when the usage refresher was not enabled yet', async () => {
+  // The first list predates the core enabling its bundled `kumikit.usage` plugin.
+  let lists = 0;
+  const calls: string[] = [];
+  const connection = {
+    id: 'local',
+    async call(method: string, params: unknown) {
+      calls.push(method);
+      switch (method) {
+        case 'provider.list':
+          return { providers: [{ id: CLAUDE, name: 'Claude Code', plugin: 'acme.provider-claude' }] };
+        case 'plugin.list':
+          lists += 1;
+          return {
+            plugins: [
+              {
+                id: 'acme.provider-claude',
+                state: 'enabled',
+                contracts: { provides: [{ id: 'kumikit.usage@1', methods: ['read-limits'] }], uses: [] },
+              },
+              ...(lists > 1
+                ? [{ id: 'kumikit.usage', state: 'enabled', contracts: { provides: [{ id: 'kumikit.usage@1', methods: ['refresh'] }], uses: [] } }]
+                : []),
+            ],
+          };
+        case 'kumikit.usage/kumikit.usage@1/refresh':
+          return limits(40, '2026-11-28T12:05:00.000Z', (params as { provider: string }).provider);
+        default:
+          throw new Error(`unexpected ${method}`);
+      }
+    },
+  } as unknown as Connection;
+  const store = new UsageStore(connection);
+  await store.load();
+  await store.refresh(CLAUDE);
+  expect(lists).toBe(2);
+  expect(calls.at(-1)).toBe('kumikit.usage/kumikit.usage@1/refresh');
+  expect(store.limits[CLAUDE]?.limits?.windows[0]?.usedPercent).toBe(40);
 });
 
 it('shows the fullest window from contract:kumikit.usage@1/limits and refreshes via contract call', async () => {

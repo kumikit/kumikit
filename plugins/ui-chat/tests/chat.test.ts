@@ -318,7 +318,7 @@ describe('the approval renderer', () => {
     unmount(done);
   });
 
-  it('renders a question form, validates completion, submits answers and shows the answered view', () => {
+  it('renders a question form, validates completion, submits values and shows the answered view', () => {
     const qApproval = {
       id: 'aq1',
       thread: 't',
@@ -326,27 +326,27 @@ describe('the approval renderer', () => {
       kind: 'question',
       summary: 'Answer these questions',
       detail: { raw: 'should not show' },
-      questions: [
-        {
-          id: 'auth',
-          header: 'Auth',
-          question: 'Which auth method?',
-          options: [
-            { label: 'OAuth', description: 'Token based' },
-            { label: 'API key' },
-          ],
-          multiSelect: false,
-          allowOther: true,
+      form: {
+        type: 'object',
+        properties: {
+          auth: {
+            type: 'string',
+            title: 'Auth',
+            description: 'Which auth method?',
+            oneOf: [{ const: 'OAuth', description: 'Token based' }, { const: 'API key' }],
+            'x-other': true,
+          },
+          scopes: {
+            type: 'array',
+            title: 'Scopes',
+            description: 'Which scopes?',
+            uniqueItems: true,
+            items: { oneOf: [{ const: 'read' }, { const: 'write' }] },
+            'x-other': true,
+          },
         },
-        {
-          id: 'scopes',
-          header: 'Scopes',
-          question: 'Which scopes?',
-          options: [{ label: 'read' }, { label: 'write' }],
-          multiSelect: true,
-          allowOther: true,
-        },
-      ],
+        required: ['auth', 'scopes'],
+      },
       status: 'pending' as const,
     };
     const ran: unknown[] = [];
@@ -397,22 +397,19 @@ describe('the approval renderer', () => {
           {
             approval: 'aq1',
             decision: 'allow',
-            answers: [
-              { question: 'auth', values: ['SSO'] },
-              { question: 'scopes', values: ['read', 'admin'] },
-            ],
+            values: { auth: 'SSO', scopes: ['read', 'admin'] },
           },
         ],
       ]);
 
-      // Decline sends deny without answers.
+      // Decline sends deny without values.
       const decline = [...target.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Decline')!;
       decline.click();
       flushSync();
       expect(ran.at(-1)).toEqual(['approval.respond', { approval: 'aq1', decision: 'deny' }]);
       unmount(c);
 
-      // Resolved view renders the recorded answers without form inputs.
+      // Resolved view renders the recorded values without form inputs.
       const resolved = mount(Approval, {
         target,
         props: {
@@ -421,10 +418,7 @@ describe('the approval renderer', () => {
             kind: 'approval',
             approval: qApproval,
             resolution: 'allow',
-            answers: [
-              { question: 'auth', values: ['SSO'] },
-              { question: 'scopes', values: ['read', 'admin'] },
-            ],
+            values: { auth: 'SSO', scopes: ['read', 'admin'] },
           },
           run: async () => {},
         },
@@ -813,9 +807,7 @@ describe('composer and transcript polish (M7 step 7)', () => {
           turn: 'u1',
           kind: 'question',
           summary: 'Which auth?',
-          questions: [
-            { id: 'auth', question: 'Which auth?', options: [{ label: 'OAuth' }], multiSelect: false, allowOther: false },
-          ],
+          form: { type: 'object', properties: { auth: { type: 'string', oneOf: [{ const: 'OAuth' }] } } },
           status: 'pending',
         },
         {

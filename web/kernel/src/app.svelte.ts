@@ -3,7 +3,7 @@
  * commands, slots, theme and settings, and the kernel's own commands. Components read it;
  * nothing here names a plugin.
  */
-import type { Attachment, PermissionMode, QuestionAnswer, Thread } from '@kumikit/protocol';
+import type { Attachment, PermissionMode, Thread } from '@kumikit/protocol';
 import { PLACEMENTS } from '@kumikit/ui-sdk';
 import { untrack } from 'svelte';
 import type {
@@ -1753,13 +1753,12 @@ export class Kernel {
       const a = args as {
         approval: string;
         decision: 'allow' | 'allow_always' | 'deny';
-        answers?: QuestionAnswer[];
         values?: Record<string, unknown>;
         address?: ThreadAddress;
       };
       const connection = a.address?.connection ?? this.connection.id;
       await this.attempt('Cannot answer the approval', () =>
-        this.threads.respond(connection, a.approval, a.decision, a.answers, a.values),
+        this.threads.respond(connection, a.approval, a.decision, a.values),
       );
     });
     c.register({ id: 'thread.send', title: 'Send a message', when: 'never' }, async (args) => {

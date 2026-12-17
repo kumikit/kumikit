@@ -24,7 +24,6 @@ export class UsageStore {
   #refresher = $state<string | undefined>(undefined);
   /** Enabled plugin ids providing `kumikit.usage@1/read-limits`, discovered from `plugin.list`. */
   #readers = $state<Set<string>>(new Set());
-  #loadedPlugins = $state(false);
   readonly connection: Connection;
   #stopLimits: (() => void) | undefined;
   #stopUsage: (() => void) | undefined;
@@ -43,12 +42,7 @@ export class UsageStore {
       this.limits = { ...this.limits, [snap.provider]: newer(snap, this.limits[snap.provider]) };
     });
     this.#stopUsage = this.connection.subscribe('usage', 0, (e: EventNotification) => {
-      if (e.kind === 'usage.recorded') {
-        this.version += 1;
-      } else if (e.kind === 'usage.limits') {
-        // C3: remove — fallback for cores/providers emitting only on the legacy `usage` topic.
-        this.limits = { ...this.limits, [e.data.provider]: newer(e.data, this.limits[e.data.provider]) };
-      }
+      if (e.kind === 'usage.recorded') this.version += 1;
     });
   }
 
@@ -61,12 +55,8 @@ export class UsageStore {
 
   /** Whether `provider` can read its plan limits on demand via `kumikit.usage@1/read-limits`. */
   canReadLimits(provider: ProviderInfo): boolean {
-    if (this.#loadedPlugins) {
-      if (this.#readers.has(provider.plugin)) return true;
-      if (provider.backend && this.#readers.has(provider.backend)) return true;
-      return false;
-    }
-    return provider.readsLimits === true;
+    if (this.#readers.has(provider.plugin)) return true;
+    return provider.backend !== undefined && this.#readers.has(provider.backend);
   }
 
   /** Reads the providers and discovers `kumikit.usage@1` providers; concurrent calls share one read. */
@@ -89,7 +79,6 @@ export class UsageStore {
         }
         this.#readers = readers;
         this.#refresher = refresher;
-        this.#loadedPlugins = plugins.plugins.length > 0;
       } finally {
         this.#loading = undefined;
       }
@@ -101,15 +90,12 @@ export class UsageStore {
   async refresh(provider: string): Promise<void> {
     this.refreshing = { ...this.refreshing, [provider]: true };
     try {
-      let got: ProviderLimits;
-      if (this.#refresher) {
-        got = await this.connection.call<ProviderLimits>(`${this.#refresher}/${USAGE_CONTRACT}/refresh`, {
-          provider,
-        });
-      } else {
-        // C3: remove — fallback when talking to an older core without `kumikit.usage`.
-        got = await this.connection.call('usage.refresh', { provider });
-      }
+      // The list may predate the core enabling its bundled plugins: read it again first.
+      if (!this.#refresher) await this.load();
+      if (!this.#refresher) throw new Error(`no enabled plugin provides ${USAGE_CONTRACT} refresh`);
+      const got = await this.connection.call<ProviderLimits>(`${this.#refresher}/${USAGE_CONTRACT}/refresh`, {
+        provider,
+      });
       this.limits = { ...this.limits, [provider]: newer(got, this.limits[provider]) };
     } finally {
       const { [provider]: _, ...rest } = this.refreshing;
