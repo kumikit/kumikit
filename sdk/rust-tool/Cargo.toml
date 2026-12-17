@@ -15,5 +15,4 @@ categories = ["wasm", "api-bindings"]
 workspace = true
 
 [dependencies]
-kumikit-plugin.workspace = true
 wit-bindgen = { version = "0.61.1", default-features = false, features = ["macros", "realloc", "std", "bitflags"] }

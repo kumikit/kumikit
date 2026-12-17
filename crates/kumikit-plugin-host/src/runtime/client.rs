@@ -6,12 +6,11 @@
 use std::collections::VecDeque;
 
 use kumikit_kernel::{Kernel, ThreadSubscription};
-use kumikit_protocol::event::QueueTrigger;
-use kumikit_protocol::methods::ModelInfo;
-use kumikit_protocol::methods::SteerStatus;
-use kumikit_protocol::model::{
-    ApprovalId, Decision, PermissionMode, QueueEntryId, ThreadId, UserInput, WorkspaceId,
+use kumikit_protocol::methods::{
+    ProviderListResult, ProviderModelsResult, QueueEntryResult, SteerStatus, ThreadCreateResult,
+    ThreadListResult, ThreadSendResult, ThreadSteerResult, WorkspaceListResult,
 };
+use kumikit_protocol::model::{PermissionMode, ThreadId, UserInput, WorkspaceId};
 use kumikit_protocol::{Topic, WorkspaceEvent};
 use tokio::sync::broadcast;
 use wasmtime::component::Resource;
@@ -123,26 +122,31 @@ impl wasmtime_wasi::p2::Pollable for SubscriptionRes {
 /// What a client call is checked against, cloned out of the store so no borrow of it
 /// is held across an await.
 #[derive(Clone)]
-struct Access {
-    kernel: Kernel,
+pub(crate) struct Access {
+    pub(crate) kernel: Kernel,
     /// The plugin whose code runs (for logs).
-    plugin: String,
+    pub(crate) plugin: String,
     /// The plugin whose grants apply, recorded as the one acting.
-    actor: String,
-    grants: kumikit_kernel::grants::Grants,
-    /// Workspace of the calling thread during a gateway `tool.call`, if any.
-    call_workspace: Option<WorkspaceId>,
+    pub(crate) actor: String,
+    pub(crate) grants: kumikit_kernel::grants::Grants,
+    /// Workspace of the current call, if any.
+    pub(crate) call_workspace: Option<WorkspaceId>,
     /// The calling thread during a gateway `tool.call`, if any.
-    call_thread: Option<ThreadId>,
+    pub(crate) call_thread: Option<ThreadId>,
 }
 
 impl Access {
-    fn deny(&self, op: &str, reason: String) -> Error {
+    pub(crate) fn deny(&self, op: &str, reason: String) -> Error {
         tracing::warn!(plugin = %self.plugin, grants = %self.actor, op, %reason, "permission denied");
+        self.kernel.plugin_log(
+            &self.plugin,
+            kumikit_kernel::plugin_logs::LogLevel::Warn,
+            &format!("permission denied ({op}): {reason}"),
+        );
         err(ErrorCode::PermissionDenied, reason)
     }
 
-    fn need(&self, op: &str) -> Result<(), Error> {
+    pub(crate) fn need(&self, op: &str) -> Result<(), Error> {
         if self.grants.may_client(op) {
             Ok(())
         } else {
@@ -153,7 +157,7 @@ impl Access {
         }
     }
 
-    async fn may_act_in(&self, ws: &WorkspaceId) -> Result<bool, Error> {
+    pub(crate) async fn may_act_in(&self, ws: &WorkspaceId) -> Result<bool, Error> {
         // Tool calls with `workspaces = "linked"` may act in their calling thread's
         // workspace automatically (ADR 0030) while staying isolated from other workspaces
         // unless linked or granted `all`.
@@ -168,7 +172,7 @@ impl Access {
             .map_err(kernel_err)
     }
 
-    async fn need_workspace(&self, op: &str, ws: &WorkspaceId) -> Result<(), Error> {
+    pub(crate) async fn need_workspace(&self, op: &str, ws: &WorkspaceId) -> Result<(), Error> {
         if self.may_act_in(ws).await? {
             Ok(())
         } else {
@@ -179,7 +183,11 @@ impl Access {
         }
     }
 
-    async fn need_thread(&self, op: &str, thread: &ThreadId) -> Result<WorkspaceId, Error> {
+    pub(crate) async fn need_thread(
+        &self,
+        op: &str,
+        thread: &ThreadId,
+    ) -> Result<WorkspaceId, Error> {
         let ws = self
             .kernel
             .thread_workspace(thread)
@@ -191,7 +199,7 @@ impl Access {
 }
 
 impl HostState {
-    fn access(&self) -> Access {
+    pub(crate) fn access(&self) -> Access {
         Access {
             kernel: self.kernel.clone(),
             plugin: self.id.plugin.clone(),
@@ -218,46 +226,55 @@ fn thread_record(t: kumikit_protocol::model::Thread) -> client::Thread {
     }
 }
 
+// C3: remove — helper routing legacy `host/client` and `threads@*` calls through `core.request`.
+async fn via_core<T: serde::de::DeserializeOwned>(
+    access: Access,
+    method: &str,
+    params: serde_json::Value,
+) -> Result<T, Error> {
+    let raw = super::core_request::handle(access, None, method, &params.to_string()).await?;
+    serde_json::from_str(&raw).map_err(|e| err(ErrorCode::Internal, e.to_string()))
+}
+
+// C3: remove
 impl client::Host for HostState {
     async fn list_workspaces(&mut self) -> Result<Vec<client::Workspace>, Error> {
-        let a = self.access();
-        a.need("workspaces.list")?;
-        let mut out = Vec::new();
-        for w in a.kernel.workspace_list().await.map_err(kernel_err)? {
-            if a.may_act_in(&w.id).await? {
-                out.push(client::Workspace {
-                    id: w.id.0,
-                    name: w.name,
-                    root: w.root,
-                });
-            }
-        }
-        Ok(out)
+        let r: WorkspaceListResult =
+            via_core(self.access(), "workspace.list", serde_json::json!({})).await?;
+        Ok(r.workspaces
+            .into_iter()
+            .map(|w| client::Workspace {
+                id: w.id.0,
+                name: w.name,
+                root: w.root,
+            })
+            .collect())
     }
 
     async fn list_threads(&mut self, workspace: String) -> Result<Vec<client::Thread>, Error> {
-        let a = self.access();
-        a.need("threads.read")?;
-        let ws = WorkspaceId(workspace);
-        a.need_workspace("threads.read", &ws).await?;
-        let threads = a.kernel.thread_list(&ws, false).await.map_err(kernel_err)?;
-        Ok(threads.into_iter().map(thread_record).collect())
+        let r: ThreadListResult = via_core(
+            self.access(),
+            "thread.list",
+            serde_json::json!({ "workspace": workspace }),
+        )
+        .await?;
+        Ok(r.threads.into_iter().map(thread_record).collect())
     }
 
     async fn get_thread(&mut self, thread: String) -> Result<String, Error> {
-        let a = self.access();
-        a.need("threads.read")?;
-        let thread = ThreadId(thread);
-        a.need_thread("threads.read", &thread).await?;
-        let snapshot = a.kernel.thread_get(&thread).await.map_err(kernel_err)?;
-        serde_json::to_string(&snapshot).map_err(|e| err(ErrorCode::Internal, e.to_string()))
+        super::core_request::handle(
+            self.access(),
+            None,
+            "thread.get",
+            &serde_json::json!({ "thread": thread }).to_string(),
+        )
+        .await
     }
 
     async fn list_providers(&mut self) -> Result<Vec<client::Provider>, Error> {
-        let a = self.access();
-        a.need("threads.create")?;
-        Ok(a.kernel
-            .provider_list()
+        let r: ProviderListResult =
+            via_core(self.access(), "provider.list", serde_json::json!({})).await?;
+        Ok(r.providers
             .into_iter()
             .map(|p| client::Provider {
                 id: p.id,
@@ -273,42 +290,41 @@ impl client::Host for HostState {
         model: Option<String>,
         title: Option<String>,
     ) -> Result<client::Thread, Error> {
-        let a = self.access();
-        a.need("threads.create")?;
-        let ws = WorkspaceId(workspace);
-        a.need_workspace("threads.create", &ws).await?;
-        let t = a
-            .kernel
-            .thread_create(&ws, provider, model, title, None)
-            .await
-            .map_err(kernel_err)?;
-        tracing::info!(plugin = %a.actor.as_str(), thread = %t.id, "plugin created a thread");
-        Ok(thread_record(t))
+        let r: ThreadCreateResult = via_core(
+            self.access(),
+            "thread.create",
+            serde_json::json!({
+                "workspace": workspace,
+                "provider": provider,
+                "model": model,
+                "title": title,
+            }),
+        )
+        .await?;
+        Ok(thread_record(r.thread))
     }
 
     async fn send(&mut self, thread: String, text: String) -> Result<String, Error> {
-        let a = self.access();
-        a.need("threads.send")?;
-        let thread = ThreadId(thread);
-        a.need_thread("threads.send", &thread).await?;
-        let sent = a
-            .kernel
-            .thread_send_from(
-                &thread,
-                UserInput::text(text),
-                Some(a.actor.as_str().to_owned()),
-            )
-            .await
-            .map_err(kernel_err)?;
-        Ok(sent.turn.0)
+        let r: ThreadSendResult = via_core(
+            self.access(),
+            "thread.send",
+            serde_json::json!({
+                "thread": thread,
+                "input": UserInput::text(text),
+            }),
+        )
+        .await?;
+        Ok(r.turn.0)
     }
 
     async fn cancel(&mut self, thread: String) -> Result<(), Error> {
-        let a = self.access();
-        a.need("threads.cancel")?;
-        let thread = ThreadId(thread);
-        a.need_thread("threads.cancel", &thread).await?;
-        a.kernel.thread_cancel(&thread).await.map_err(kernel_err)
+        let _: serde_json::Value = via_core(
+            self.access(),
+            "thread.cancel",
+            serde_json::json!({ "thread": thread }),
+        )
+        .await?;
+        Ok(())
     }
 
     async fn respond_approval(
@@ -316,24 +332,20 @@ impl client::Host for HostState {
         approval: String,
         decision: client::Decision,
     ) -> Result<(), Error> {
-        let a = self.access();
-        a.need("approvals.respond")?;
-        let approval = ApprovalId(approval);
-        let thread = a
-            .kernel
-            .approval_thread(&approval)
-            .await
-            .map_err(kernel_err)?;
-        a.need_thread("approvals.respond", &thread).await?;
         let decision = match decision {
-            client::Decision::Allow => Decision::Allow,
-            client::Decision::Deny => Decision::Deny,
+            client::Decision::Allow => "allow",
+            client::Decision::Deny => "deny",
         };
-        let actor = a.actor.clone();
-        a.kernel
-            .respond_approval_by_plugin(&approval, decision, &actor)
-            .await
-            .map_err(kernel_err)
+        let _: serde_json::Value = via_core(
+            self.access(),
+            "thread.respondApproval",
+            serde_json::json!({
+                "approval": approval,
+                "decision": decision,
+            }),
+        )
+        .await?;
+        Ok(())
     }
 
     async fn subscribe(
@@ -364,8 +376,12 @@ impl client::Host for HostState {
                     format!("topic {name} is reserved"),
                 ));
             }
-            // Usage and plugin topics are for clients; no plugin permission covers them.
-            Topic::Usage | Topic::Plugin { .. } | Topic::Pty(_) => {
+            // Usage, bus and PTY topics are not available through legacy client.subscribe.
+            Topic::Usage
+            | Topic::Plugin { .. }
+            | Topic::Contract { .. }
+            | Topic::Kernel(_)
+            | Topic::Pty(_) => {
                 return Err(err(
                     ErrorCode::InvalidArgument,
                     "this topic is not available to plugins",
@@ -386,25 +402,22 @@ impl client::Host for HostState {
     }
 }
 
+// C3: remove
 impl wit_turn_client::Host for HostState {
     async fn steer(
         &mut self,
         thread: String,
         text: String,
     ) -> Result<wit_turn_client::SteerResult, Error> {
-        let a = self.access();
-        a.need("threads.steer")?;
-        let thread = ThreadId(thread);
-        a.need_thread("threads.steer", &thread).await?;
-        let r = a
-            .kernel
-            .thread_steer_from(
-                &thread,
-                UserInput::text(text),
-                Some(a.actor.as_str().to_owned()),
-            )
-            .await
-            .map_err(kernel_err)?;
+        let r: ThreadSteerResult = via_core(
+            self.access(),
+            "thread.steer",
+            serde_json::json!({
+                "thread": thread,
+                "input": UserInput::text(text),
+            }),
+        )
+        .await?;
         let status = match r.status {
             SteerStatus::Accepted => wit_turn_client::SteerStatus::Accepted,
             SteerStatus::Queued => wit_turn_client::SteerStatus::Queued,
@@ -417,6 +430,7 @@ impl wit_turn_client::Host for HostState {
     }
 }
 
+// C3: remove
 impl wit_threads_client::Host for HostState {
     async fn defer(
         &mut self,
@@ -424,22 +438,23 @@ impl wit_threads_client::Host for HostState {
         text: String,
         trigger_json: String,
     ) -> Result<String, Error> {
-        let a = self.access();
-        a.need("threads.defer")?;
-        let thread = ThreadId(thread);
-        a.need_thread("threads.defer", &thread).await?;
-        let trigger: QueueTrigger = serde_json::from_str(&trigger_json).map_err(|e| {
+        let trigger: serde_json::Value = serde_json::from_str(&trigger_json).map_err(|e| {
             err(
                 ErrorCode::InvalidArgument,
                 format!("invalid trigger JSON: {e}"),
             )
         })?;
-        let entry = a
-            .kernel
-            .thread_defer_from(&thread, UserInput::text(text), trigger, a.actor, a.grants)
-            .await
-            .map_err(kernel_err)?;
-        serde_json::to_string(&entry).map_err(|e| err(ErrorCode::Internal, e.to_string()))
+        let r: QueueEntryResult = via_core(
+            self.access(),
+            "thread.defer",
+            serde_json::json!({
+                "thread": thread,
+                "input": UserInput::text(text),
+                "trigger": trigger,
+            }),
+        )
+        .await?;
+        serde_json::to_string(&r.entry).map_err(|e| err(ErrorCode::Internal, e.to_string()))
     }
 
     async fn list_queue(&mut self, thread: String) -> Result<String, Error> {
@@ -452,14 +467,16 @@ impl wit_threads_client::Host for HostState {
     }
 
     async fn remove_queued(&mut self, thread: String, entry: String) -> Result<(), Error> {
-        let a = self.access();
-        a.need("threads.queue")?;
-        let thread = ThreadId(thread);
-        a.need_thread("threads.queue", &thread).await?;
-        a.kernel
-            .queue_remove(&thread, &QueueEntryId(entry))
-            .await
-            .map_err(kernel_err)
+        let _: serde_json::Value = via_core(
+            self.access(),
+            "thread.queue.remove",
+            serde_json::json!({
+                "thread": thread,
+                "entry": entry,
+            }),
+        )
+        .await?;
+        Ok(())
     }
 
     async fn read_events(
@@ -468,48 +485,36 @@ impl wit_threads_client::Host for HostState {
         after: u64,
         limit: u32,
     ) -> Result<String, Error> {
-        let a = self.access();
-        a.need("threads.read")?;
-        let thread = ThreadId(thread);
-        a.need_thread("threads.read", &thread).await?;
-        let events = a
-            .kernel
-            .thread_read_events(&thread, after, limit as usize)
-            .await
-            .map_err(kernel_err)?;
-        let out: Vec<serde_json::Value> = events
-            .into_iter()
-            .map(|e| {
-                let mut v = serde_json::to_value(&e.event).unwrap_or_default();
-                let kind = v
-                    .get("kind")
-                    .and_then(|k| k.as_str())
-                    .unwrap_or_default()
-                    .to_owned();
-                let data = v
-                    .get_mut("data")
-                    .map(serde_json::Value::take)
-                    .unwrap_or(serde_json::Value::Null);
-                serde_json::json!({
-                    "seq": e.seq,
-                    "time": e.time.0,
-                    "kind": kind,
-                    "data": data,
-                })
-            })
-            .collect();
-        serde_json::to_string(&out).map_err(|e| err(ErrorCode::Internal, e.to_string()))
+        let r: serde_json::Value = via_core(
+            self.access(),
+            "thread.events",
+            serde_json::json!({
+                "thread": thread,
+                "after": after,
+                "limit": limit,
+            }),
+        )
+        .await?;
+        let events = r
+            .get("events")
+            .cloned()
+            .unwrap_or_else(|| serde_json::Value::Array(Vec::new()));
+        serde_json::to_string(&events).map_err(|e| err(ErrorCode::Internal, e.to_string()))
     }
 
     async fn suggest_title(&mut self, thread: String, title: String) -> Result<bool, Error> {
-        let a = self.access();
-        a.need("threads.title.suggest")?;
-        let thread = ThreadId(thread);
-        a.need_thread("threads.title.suggest", &thread).await?;
-        a.kernel
-            .thread_suggest_title(&thread, &title)
-            .await
-            .map_err(kernel_err)
+        let r: serde_json::Value = via_core(
+            self.access(),
+            "thread.suggestTitle",
+            serde_json::json!({
+                "thread": thread,
+                "title": title,
+            }),
+        )
+        .await?;
+        Ok(r.get("updated")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false))
     }
 }
 
@@ -527,7 +532,7 @@ fn strictness(mode: PermissionMode) -> u8 {
 /// always the calling thread, so a plugin can't pick another thread's mode to be bounded
 /// by, or leave the bound out by naming no origin (ADR 0034). Outside a tool call the
 /// origin is what the request names.
-fn resolve_origin(
+pub(crate) fn resolve_origin(
     call_thread: Option<&ThreadId>,
     requested: Option<ThreadId>,
 ) -> Result<Option<ThreadId>, String> {
@@ -550,7 +555,7 @@ fn resolve_origin(
 ///   borrow a `full_access` thread's mode by naming it as origin.
 ///
 /// `Err` carries the reason for `permission-denied`.
-fn bounded_mode(
+pub(crate) fn bounded_mode(
     requested: Option<PermissionMode>,
     origin: Option<PermissionMode>,
     from_call: bool,
@@ -580,6 +585,7 @@ fn bounded_mode(
     }
 }
 
+// C3: remove
 impl wit_threads_client_v2::Host for HostState {
     async fn defer(
         &mut self,
@@ -612,96 +618,40 @@ impl wit_threads_client_v2::Host for HostState {
     }
 
     async fn list_models(&mut self, provider: String) -> Result<String, Error> {
-        let a = self.access();
-        a.need("threads.create")?;
-        let models: Vec<ModelInfo> = a
-            .kernel
-            .provider_models(&provider)
-            .await
-            .map_err(kernel_err)?
-            .into_iter()
-            .map(|m| ModelInfo {
-                id: m.id,
-                label: m.label,
-                capabilities: m.capabilities,
-                options: m.options,
-            })
-            .collect();
-        serde_json::to_string(&models).map_err(|e| err(ErrorCode::Internal, e.to_string()))
+        let r: ProviderModelsResult = via_core(
+            self.access(),
+            "provider.models",
+            serde_json::json!({ "provider": provider }),
+        )
+        .await?;
+        serde_json::to_string(&r.models).map_err(|e| err(ErrorCode::Internal, e.to_string()))
     }
 
     async fn create_thread(
         &mut self,
         request: wit_threads_client_v2::CreateRequest,
     ) -> Result<client::Thread, Error> {
-        let a = self.access();
-        a.need("threads.create")?;
-        let ws = WorkspaceId(request.workspace);
-        a.need_workspace("threads.create", &ws).await?;
-        let requested = request
-            .permission_mode
-            .as_deref()
-            .map(|m| {
-                PermissionMode::parse(m).ok_or_else(|| {
-                    err(
-                        ErrorCode::InvalidArgument,
-                        format!("unknown permission mode {m}"),
-                    )
-                })
-            })
-            .transpose()?;
-        let origin_id = resolve_origin(a.call_thread.as_ref(), request.origin.map(ThreadId))
-            .map_err(|reason| a.deny("client.threads.create", reason))?;
-        let origin = match &origin_id {
-            Some(id) => {
-                let origin_ws = a.need_thread("threads.create", id).await?;
-                if origin_ws != ws {
-                    return Err(a.deny(
-                        "client.threads.create",
-                        format!("origin thread {id} is not in workspace {ws}"),
-                    ));
-                }
-                let snap = a.kernel.thread_get(id).await.map_err(kernel_err)?;
-                Some(snap.thread.permission_mode.unwrap_or_default())
-            }
-            None => None,
-        };
-        // `resolve_origin` makes the origin the calling thread whenever there is a tool call.
-        let from_call = a.call_thread.is_some() && origin.is_some();
-        let mode = bounded_mode(requested, origin, from_call)
-            .map_err(|reason| a.deny("client.threads.create", reason))?;
         let options = (!request.options.is_empty()).then(|| {
             request
                 .options
                 .into_iter()
                 .collect::<std::collections::BTreeMap<_, _>>()
         });
-        // A thread started for an origin is a side thread of it (ADR 0036). The kernel
-        // then inherits what the request leaves out from the origin, so the mode is always
-        // passed: inheriting it could make the thread looser than the mode checked above.
-        let (parent, side) = match &origin_id {
-            Some(id) => (Some(id.clone()), true),
-            None => (None, false),
-        };
-        let permission_mode =
-            (origin_id.is_some() || mode != PermissionMode::Standard).then_some(mode);
-        let t = a
-            .kernel
-            .thread_create_opts(
-                &ws,
-                request.provider,
-                request.model,
-                request.title,
-                permission_mode,
-                options,
-                None,
-                parent,
-                side,
-            )
-            .await
-            .map_err(kernel_err)?;
-        tracing::info!(plugin = %a.actor.as_str(), thread = %t.id, mode = mode.as_str(), "plugin created a thread");
-        Ok(thread_record(t))
+        let r: ThreadCreateResult = via_core(
+            self.access(),
+            "thread.create",
+            serde_json::json!({
+                "workspace": request.workspace,
+                "provider": request.provider,
+                "model": request.model,
+                "title": request.title,
+                "permissionMode": request.permission_mode,
+                "options": options,
+                "origin": request.origin,
+            }),
+        )
+        .await?;
+        Ok(thread_record(r.thread))
     }
 }
 

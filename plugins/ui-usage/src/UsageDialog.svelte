@@ -20,9 +20,9 @@
 
   const tabs = $derived([{ id: 'overview', name: 'Overview', icon: undefined as string | undefined }, ...store.providers.map((p) => ({ id: p.id, name: p.name, icon: p.icon }))]);
   const current = $derived(store.providers.find((p) => p.id === tab));
-  const readers = $derived(store.providers.filter((p) => p.readsLimits));
+  const readers = $derived(store.providers.filter((p) => store.canReadLimits(p)));
   const busy = $derived(Object.keys(store.refreshing).length > 0);
-  const canRefresh = $derived(tab === 'overview' ? readers.length > 0 : current?.readsLimits === true);
+  const canRefresh = $derived(tab === 'overview' ? readers.length > 0 : current !== undefined && store.canReadLimits(current));
 
   onMount(() => {
     const d = dialog;
@@ -48,7 +48,7 @@
   }
 
   async function refresh() {
-    const ids = tab === 'overview' ? readers.map((p) => p.id) : current?.readsLimits ? [current.id] : [];
+    const ids = tab === 'overview' ? readers.map((p) => p.id) : current && store.canReadLimits(current) ? [current.id] : [];
     const results = await Promise.allSettled(ids.map((id) => store.refresh(id)));
     results.forEach((r, i) => {
       if (r.status === 'rejected') {

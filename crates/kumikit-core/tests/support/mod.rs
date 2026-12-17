@@ -483,6 +483,26 @@ pub fn probe_kkp(dirs: &Dirs) -> PathBuf {
     kkp(dirs, "probe", PROBE_MANIFEST, &[("plugin.wasm", &wasm)])
 }
 
+/// The pre-0.6 legacy provider plugin (`test-plugins/legacy`) as a `.kkp`.
+// C3: remove
+pub fn legacy_kkp(dirs: &Dirs) -> PathBuf {
+    let wasm = std::fs::read(kumikit_test_plugins::LEGACY_WASM).unwrap();
+    kkp(
+        dirs,
+        "legacy",
+        kumikit_test_plugins::LEGACY_MANIFEST,
+        &[("plugin.wasm", &wasm)],
+    )
+}
+
+/// The bundled `kumikit.usage` plugin (`plugins/usage`) as a `.kkp`.
+pub fn usage_kkp(dirs: &Dirs) -> PathBuf {
+    let dir = Path::new(kumikit_test_plugins::USAGE_DIR);
+    let manifest = std::fs::read_to_string(dir.join("plugin.toml")).unwrap();
+    let wasm = std::fs::read(kumikit_test_plugins::USAGE_WASM).unwrap();
+    kkp(dirs, "usage", &manifest, &[("plugin.wasm", &wasm)])
+}
+
 /// Installs and enables a package through the protocol, granting what it requests.
 pub async fn install(c: &mut Client, package: &Path) -> Value {
     let installed = c

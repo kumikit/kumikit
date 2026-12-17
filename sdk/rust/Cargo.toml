@@ -2,7 +2,7 @@
 name = "kumikit-plugin"
 description = "Guest-side SDK for Kumikit core plugins (WASM components)"
 # The SDK has its own version, independent of the app (docs/spec/04-plugin-host.md#rust-sdk).
-version = "0.1.1"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -15,7 +15,9 @@ categories = ["wasm", "api-bindings"]
 workspace = true
 
 [dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 wit-bindgen = { version = "0.61.1", default-features = false, features = ["macros", "realloc", "std", "bitflags"] }
 # wasi:http and wasi:io bindings (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT): the
-# `http` module and the pollable `client` subscriptions return.
+# `http` module and file watcher pollables.
 wasip2 = "1.0.4"

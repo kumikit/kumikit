@@ -293,7 +293,10 @@ fn is_gitignored(matchers: &[Gitignore], full_path: &Path, is_dir: bool) -> bool
 #[derive(Debug, Clone)]
 struct ForwardTarget {
     plugin: String,
-    topic: String,
+    /// Legacy `plugin_topics` topic name (when forwarding to `plugin:<self>/<name>`).
+    topic: Option<String>,
+    /// Full bus topic string (`plugin:<self>/<name>` or `contract:<id>/<name>`).
+    bus_topic: String,
     workspace: Option<WorkspaceId>,
 }
 
@@ -451,17 +454,27 @@ fn flush_batch(
             .into_iter()
             .map(|e| json!({ "path": e.path, "kind": watch_kind_str(e.kind) }))
             .collect();
-        let plugin = target.plugin.clone();
-        kernel.publish_plugin_topic(
-            target.plugin,
-            target.topic,
-            target.workspace,
-            PluginTopicEvent::Event(kumikit_protocol::event::PluginEvent {
-                plugin,
-                kind: "files.changed".to_owned(),
-                data: json!({ "events": events }),
-            }),
+        let data = json!({ "events": events });
+        kernel.bus_publish_live(
+            target.bus_topic,
+            target.workspace.clone(),
+            target.plugin.clone(),
+            "files.changed".to_owned(),
+            data.to_string(),
         );
+        if let Some(legacy_topic) = target.topic {
+            let plugin = target.plugin.clone();
+            kernel.publish_plugin_topic(
+                target.plugin,
+                legacy_topic,
+                target.workspace,
+                PluginTopicEvent::Event(kumikit_protocol::event::PluginEvent {
+                    plugin,
+                    kind: "files.changed".to_owned(),
+                    data,
+                }),
+            );
+        }
     }
 }
 
@@ -1289,9 +1302,11 @@ impl files::HostWatcher for HostState {
                 )
             })?),
         };
+        let bus_topic = format!("plugin:{plugin}/{topic}");
         lock(&res.state).forward = Some(ForwardTarget {
             plugin,
-            topic,
+            topic: Some(topic),
+            bus_topic,
             workspace,
         });
         Ok(())
@@ -1299,6 +1314,43 @@ impl files::HostWatcher for HostState {
 
     async fn drop(&mut self, watcher: Resource<WatchRes>) -> wasmtime::Result<()> {
         self.table.delete(watcher)?;
+        Ok(())
+    }
+}
+
+impl HostState {
+    /// Sets a watcher's forward target to a full 0.6 bus topic (`plugin:<self>/<name>` or
+    /// `contract:<id>/<name>`).
+    pub(crate) fn forward_watcher_to_bus(
+        &mut self,
+        watcher: Resource<WatchRes>,
+        bus_topic: String,
+        legacy_topic: Option<String>,
+        scope: Option<Scope>,
+    ) -> Result<(), Error> {
+        let plugin = self.id.plugin.clone();
+        let res = self
+            .table
+            .get(&watcher)
+            .map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
+        let workspace = match scope {
+            Some(Scope::Core) => None,
+            Some(Scope::Workspace) => Some(res.workspace_id.clone().ok_or_else(|| {
+                err(
+                    ErrorCode::InvalidArgument,
+                    format!(
+                        "topic `{bus_topic}` is workspace-scoped, but this watch has no workspace id"
+                    ),
+                )
+            })?),
+            None => res.workspace_id.clone(),
+        };
+        lock(&res.state).forward = Some(ForwardTarget {
+            plugin,
+            topic: legacy_topic,
+            bus_topic,
+            workspace,
+        });
         Ok(())
     }
 }

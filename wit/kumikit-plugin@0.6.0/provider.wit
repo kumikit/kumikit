@@ -1,0 +1,40 @@
+package kumikit:plugin@0.6.0;
+
+/// The provider interface. Each session runs in its own instance of the plugin, so
+/// `send` may block for the whole turn.
+interface provider {
+  use kumikit:host/types@0.6.0.{error};
+  use types.{model, provider-ref, session-config, user-input};
+
+  /// Models the provider offers; the first is the default.
+  list-models: func(provider: provider-ref) -> result<list<model>, error>;
+  /// Starts or resumes a session; returns the provider's session id.
+  start-session: func(provider: provider-ref, config: session-config) -> result<string, error>;
+  /// Runs one turn and returns when it ends. Events go out through `kumikit:host/events`.
+  send: func(session: string, input: user-input) -> result<_, error>;
+  /// Ends the session; the instance is dropped afterwards.
+  end-session: func(session: string);
+}
+
+/// Steering: messages for the running turn (ADR 0028). Inside `send` only.
+interface input {
+  use kumikit:host/types@0.6.0.{error};
+  use kumikit:host/process@0.6.0.{child};
+  use types.{user-input};
+
+  /// What `read-stdout` returned.
+  variant read {
+    /// Bytes from the child's stdout.
+    stdout(list<u8>),
+    /// The child's stdout closed.
+    eof,
+    /// A steering message arrived first and has been recorded as `input.steered`.
+    input(user-input),
+  }
+
+  /// Takes the oldest steering message, if one waits. Never blocks.
+  take: func() -> result<option<user-input>, error>;
+
+  /// Like `child.read-stdout`, but returns early with `input` when a steering message arrives.
+  read-stdout: func(child: borrow<child>, max: u32) -> result<read, error>;
+}

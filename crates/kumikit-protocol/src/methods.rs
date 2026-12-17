@@ -157,6 +157,10 @@ methods! {
         ThreadUpdate = "thread.update" (ThreadUpdateParams) -> ThreadUpdateResult;
         /// `thread.get`: a snapshot folded from the log.
         ThreadGet = "thread.get" (ThreadRef) -> ThreadSnapshot;
+        /// `thread.events`: read events of a thread after a cursor (since 0.25, ADR 0052).
+        ThreadEvents = "thread.events" (ThreadEventsParams) -> ThreadEventsResult;
+        /// `thread.suggestTitle`: suggest a title unless the user renamed the thread (since 0.25, ADR 0052).
+        ThreadSuggestTitle = "thread.suggestTitle" (ThreadSuggestTitleParams) -> ThreadSuggestTitleResult;
         /// `thread.send`: a user message; starts or queues a turn.
         ThreadSend = "thread.send" (ThreadSendParams) -> ThreadSendResult;
         /// `thread.cancel`: cancel the running turn; queued messages are held.
@@ -489,9 +493,36 @@ pub struct Contributions {
     pub methods: Vec<String>,
 }
 
+/// One contract a plugin provides, as `plugin.list` and `core.hello` report it (since 0.25, ADR 0052).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProvidedContract {
+    /// Contract id, for example `acme.metrics@1`.
+    pub id: String,
+    /// Contract topic names this plugin publishes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub topics: Vec<String>,
+    /// Contract method names this plugin serves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub methods: Vec<String>,
+}
+
+/// Contracts a plugin provides and uses (since 0.25, ADR 0052).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginContracts {
+    /// Contracts this plugin provides.
+    #[serde(default)]
+    pub provides: Vec<ProvidedContract>,
+    /// Contract ids this plugin uses.
+    #[serde(default)]
+    pub uses: Vec<String>,
+}
+
 /// A plugin installed on the core.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
 pub struct PluginInfo {
     /// Plugin id.
     pub id: String,
@@ -499,6 +530,9 @@ pub struct PluginInfo {
     pub version: String,
     /// What it contributes.
     pub contributes: Contributions,
+    /// Contracts this plugin provides and uses (since 0.25, ADR 0052).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contracts: Option<PluginContracts>,
 }
 
 /// Result of `core.hello`.
@@ -569,6 +603,21 @@ impl WorkspacesAccess {
     }
 }
 
+/// A bus topic subscription requested or granted by a plugin (ADR 0052).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscribePermission {
+    /// Full topic string (`contract:<id>/<name>`, `plugin:<id>/<name>`, or `kernel:<name>`).
+    pub topic: String,
+    /// When true (the default), a message activates the plugin if it is not loaded.
+    #[serde(default = "default_true")]
+    pub activate: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 /// Permissions a plugin requests or was granted.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -597,7 +646,7 @@ pub struct Permissions {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub client: Vec<String>,
-    /// Where its client operations may act.
+    /// Where its client operations and `kernel:` subscriptions may act.
     #[serde(default, skip_serializing_if = "WorkspacesAccess::is_none")]
     #[ts(as = "Option<WorkspacesAccess>", optional)]
     pub workspaces: WorkspacesAccess,
@@ -605,6 +654,14 @@ pub struct Permissions {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub schedules: bool,
+    /// Contracts whose topics it may read and whose methods it may call (ADR 0052).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub uses: Vec<String>,
+    /// Bus topics delivered to the plugin's subscriber (ADR 0052).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<SubscribePermission>>", optional)]
+    pub subscribe: Vec<SubscribePermission>,
     /// Limits above the defaults; absent when it uses the defaults.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits: Option<Limits>,
@@ -660,6 +717,9 @@ pub struct InstalledPlugin {
     pub granted: Option<Permissions>,
     /// What it contributes and is available now.
     pub contributes: Contributions,
+    /// Contracts this plugin provides and uses (since 0.25, ADR 0052).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contracts: Option<PluginContracts>,
     /// The providers its manifest declares, whether or not they are available now (since
     /// 0.13). A plugin that declares one is an agent to clients.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -965,6 +1025,9 @@ pub struct ProviderInfo {
     pub name: String,
     /// The plugin whose manifest declares it.
     pub plugin: String,
+    /// The plugin that serves a delegated provider, when different from `plugin` (since 0.25, ADR 0052).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
     /// The provider's icon from its manifest, as a `data:` URL of an SVG or PNG image
     /// (since 0.11).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1364,6 +1427,60 @@ pub struct ThreadSnapshot {
     pub seq: u64,
 }
 
+/// Params of `thread.events` (since 0.25, ADR 0052).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct ThreadEventsParams {
+    /// The thread.
+    pub thread: ThreadId,
+    /// Return events with `seq > after`.
+    #[serde(default)]
+    pub after: u64,
+    /// Maximum number of events to return (default and maximum 200).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// One event returned by `thread.events` (since 0.25, ADR 0052).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadEventRecord {
+    /// Sequence number within the thread.
+    pub seq: u64,
+    /// When the kernel appended it.
+    pub time: Timestamp,
+    /// Event kind and data.
+    #[serde(flatten)]
+    pub event: crate::event::ThreadEvent,
+}
+
+/// Result of `thread.events` (since 0.25, ADR 0052).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadEventsResult {
+    /// Events with `seq > after`, oldest first.
+    pub events: Vec<ThreadEventRecord>,
+}
+
+/// Params of `thread.suggestTitle` (since 0.25, ADR 0052).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadSuggestTitleParams {
+    /// The thread.
+    pub thread: ThreadId,
+    /// Suggested title.
+    pub title: String,
+}
+
+/// Result of `thread.suggestTitle` (since 0.25, ADR 0052).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadSuggestTitleResult {
+    /// False when the user has already renamed the thread.
+    pub updated: bool,
+}
+
 /// Params of `thread.send`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -1470,7 +1587,7 @@ pub struct QueueMoveParams {
 }
 
 /// Params of `thread.respondApproval`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct RespondApprovalParams {
@@ -1482,6 +1599,10 @@ pub struct RespondApprovalParams {
     /// questions, refused otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answers: Option<Vec<QuestionAnswer>>,
+    /// Values for the approval's form (ADR 0052): required with `allow` when it has a
+    /// form, refused otherwise and with `allow_always`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub values: Option<serde_json::Value>,
 }
 
 /// Params of `events.subscribe`.
@@ -2074,7 +2195,7 @@ pub struct WorkspaceGitWorktreeRecreateParams {
 
 /// Params of `confirm.requested`: a plugin method or command asks the user to confirm an
 /// action (since 0.15).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ConfirmRequest {
@@ -2087,16 +2208,24 @@ pub struct ConfirmRequest {
     /// Optional longer detail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// Optional JSON Schema form to show in the confirmation dialog (ADR 0052).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<serde_json::Value>,
 }
 
 /// Params of `confirm.respond`: the user's answer to `confirm.requested` (since 0.15).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
 pub struct ConfirmRespondParams {
     /// Request id from `confirm.requested`.
     pub id: String,
     /// True if confirmed, false if declined.
     pub confirmed: bool,
+    /// Values filled into the confirmation's form, required with `confirmed: true` when
+    /// `confirm.requested` carried a `form` (ADR 0052).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub values: Option<serde_json::Value>,
 }
 
 /// Metadata of a kernel-owned PTY session (`pty.list`, since 0.16, ADR 0041).

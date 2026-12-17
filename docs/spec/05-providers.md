@@ -179,7 +179,7 @@ steering messages still in the inbox when `send` finishes are moved to the front
 queue with `queue.added { front: true, reason: "not_steered" }`. Providers that stay on
 `kumikit:provider/plugin@0.2.0` need no changes; `thread.steer` queues their messages at
 the front instead. In plugin API 0.6 the `input` import is part of the provider world
-([planned](#planned-providers-on-plugin-api-06)).
+([Providers on plugin API 0.6](#providers-on-plugin-api-06)).
 
 ## Handoff
 
@@ -221,7 +221,7 @@ published `kumikit:provider@0.2.0` world. The host links the additive import
   `.png` inside the package, at most 32 KiB). The plugin host reads it at registration
   and `provider.list` returns it as a `data:` URL in `ProviderInfo.icon`.
 - In plugin API 0.6 the settings come in `model.options` instead
-  ([planned](#planned-providers-on-plugin-api-06)).
+  ([Providers on plugin API 0.6](#providers-on-plugin-api-06)).
 
 ## Usage and limits
 
@@ -274,7 +274,7 @@ or `kumikit:plugin/plugin@0.2.0`.
 - Rust providers use `kumikit_provider::usage` and `export_limits_reader!`.
 
 Plan limits move to the `kumikit.usage@1` contract
-([planned](#planned-providers-on-plugin-api-06)).
+([Providers on plugin API 0.6](#providers-on-plugin-api-06)).
 
 ## Questions
 
@@ -293,15 +293,15 @@ entry; in Rust, `kumikit_provider::questions`):
   delivering them. Outside a turn it fails with `conflict`.
 
 In plugin API 0.6 questions are a form on `events.ask`
-([planned](#planned-providers-on-plugin-api-06)).
+([Providers on plugin API 0.6](#providers-on-plugin-api-06)).
 
-## Planned: providers on plugin API 0.6
+## Providers on plugin API 0.6
 
-> **Planned ([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md), lands
-> in C2).** Not implemented yet. The sections above describe today's packages, which C3
-> deletes. What users see does not change.
+> **Since plugin API 0.6 ([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)).**
+> The sections above describe the pre-0.6 packages, which remain linked via adapters until
+> C3 deletes them. What users see does not change.
 
-A provider builds for the `provider` world of `kumikit:plugin@0.6.0`, with `api =
+A provider builds for the `provider-plugin` world of `kumikit:plugin@0.6.0`, with `api =
 "^0.6"` and no `runtime.worlds`. The additive packages fold into it:
 
 - **Models.** `list-models` returns each model with its settings in `model.options`

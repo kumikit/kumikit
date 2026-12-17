@@ -3,10 +3,9 @@ id = "test.pty"
 name = "PTY test"
 version = "0.1.0"
 kind = ["integration"]
-api = "^0.2"
+api = "^0.6"
 [runtime]
 wasm = "plugin.wasm"
-worlds = ["kumikit:plugin/plugin@0.2.0"]
 [permissions]
 pty = ["$SHELL", "sh", "cmd.exe"]
 [contributes]

@@ -74,6 +74,15 @@ pub fn grants_of(p: &Permissions) -> Grants {
             }
         },
         schedules: p.schedules,
+        uses: p.uses.iter().cloned().collect(),
+        subscribe: p
+            .subscribe
+            .iter()
+            .map(|s| kumikit_kernel::grants::SubscribeGrant {
+                topic: s.topic.clone(),
+                activate: s.activate,
+            })
+            .collect(),
     }
 }
 
@@ -106,6 +115,43 @@ fn contributions(host: &PluginHost, id: &str, manifest: Option<&Manifest>) -> Co
             })
             .unwrap_or_default(),
     }
+}
+
+fn plugin_contracts(
+    host: &PluginHost,
+    id: &str,
+    manifest: Option<&Manifest>,
+) -> Option<kumikit_protocol::methods::PluginContracts> {
+    let m = manifest?;
+    let mut provides: Vec<kumikit_protocol::methods::ProvidedContract> = m
+        .contributes
+        .contracts
+        .iter()
+        .map(|c| kumikit_protocol::methods::ProvidedContract {
+            id: c.id.clone(),
+            topics: c.topics.clone(),
+            methods: c.methods.clone(),
+        })
+        .collect();
+    // C3: remove — surface pre-0.6 plan-limits readers under the usage contract so UI
+    // plugins discover refresh capability uniformly through `plugin.list`.
+    if let Some(cid) = kumikit_plugin_host::contracts::legacy_usage_contract()
+        && host.legacy_provides_usage(id)
+        && !provides.iter().any(|p| p.id == cid)
+    {
+        provides.push(kumikit_protocol::methods::ProvidedContract {
+            id: cid.to_owned(),
+            topics: vec!["limits".into()],
+            methods: vec!["read-limits".into()],
+        });
+    }
+    if provides.is_empty() && m.permissions.uses.is_empty() {
+        return None;
+    }
+    Some(kumikit_protocol::methods::PluginContracts {
+        provides,
+        uses: m.permissions.uses.clone(),
+    })
 }
 
 /// One installed plugin for `plugin.list` and friends.
@@ -143,6 +189,7 @@ pub async fn installed(host: &PluginHost, view: &PluginView) -> InstalledPlugin 
             .as_ref()
             .map(|g| permissions(g, manifest)),
         contributes: contributions(host, &id, manifest),
+        contracts: plugin_contracts(host, &id, manifest),
         providers,
         signed: view.record.publisher_key.is_some(),
         publisher: view.record.publisher_key.clone().map(|key| PublisherInfo {
@@ -199,6 +246,7 @@ pub fn infos(host: &PluginHost) -> Vec<PluginInfo> {
                     .map(|m| m.name.clone())
                     .collect(),
             },
+            contracts: plugin_contracts(host, &p.record.id, Some(p.manifest.as_ref())),
         })
         .collect()
 }

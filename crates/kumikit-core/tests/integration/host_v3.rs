@@ -421,8 +421,8 @@ async fn plugin_topics_workspace_filtering_and_live_watch() {
     assert!(
         got.iter().any(|e| {
             e["topic"] == format!("plugin:test.files/changes/{ws1}")
-                && e["kind"] == "plugin.topic"
-                && e["data"]["plugin"] == "test.files"
+                && e["kind"] == "bus.message"
+                && e["data"]["publisher"] == "test.files"
                 && e["data"]["kind"] == "custom"
                 && e["data"]["data"]["from"] == "ws1"
         }),
@@ -431,7 +431,7 @@ async fn plugin_topics_workspace_filtering_and_live_watch() {
     assert!(
         got.iter().any(|e| {
             e["topic"] == "plugin:test.files/status"
-                && e["kind"] == "plugin.topic"
+                && e["kind"] == "bus.message"
                 && e["data"]["kind"] == "ready"
                 && e["data"]["data"]["ok"] == true
         }),
@@ -464,7 +464,7 @@ async fn plugin_topics_workspace_filtering_and_live_watch() {
     })
     .await
     .expect("received forwarded file watch event");
-    assert_eq!(change["kind"], "plugin.topic");
+    assert_eq!(change["kind"], "bus.message");
 
     c.call("test.files/unwatch", json!({ "id": wid })).await;
     drop(c);

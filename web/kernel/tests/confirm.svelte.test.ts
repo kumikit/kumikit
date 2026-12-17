@@ -94,4 +94,82 @@ describe('confirm.requested', () => {
 
     expect(responses).toEqual([{ id: 'cfm_2', confirmed: false }]);
   });
+
+  it('renders a form in confirm.requested and sends validated values on confirm', async () => {
+    const core = new FakeCore();
+    const responses: unknown[] = [];
+    core.handle('confirm.respond', (p) => {
+      responses.push(p);
+      return {};
+    });
+    const k = new Kernel({ platform: core.platform() });
+    await k.start();
+    await settle();
+
+    core.notify('confirm.requested', {
+      id: 'cfm_form',
+      plugin: 'acme.deploy',
+      summary: 'Deploy release?',
+      form: {
+        type: 'object',
+        description: 'Pick a target environment.',
+        properties: {
+          env: {
+            type: 'string',
+            title: 'Environment',
+            oneOf: [{ const: 'staging' }, { const: 'prod' }],
+          },
+          dryRun: {
+            type: 'boolean',
+            title: 'Dry run',
+            default: true,
+          },
+        },
+        required: ['env', 'dryRun'],
+      },
+    });
+    flushSync();
+
+    expect(k.dialog?.kind).toBe('confirm');
+    if (k.dialog?.kind !== 'confirm') throw new Error('expected confirm dialog');
+    const target = document.createElement('div');
+    document.body.append(target);
+    const dlg = mount(ConfirmDialog, {
+      target,
+      props: {
+        kernel: k,
+        title: k.dialog.title,
+        message: k.dialog.message,
+        detail: k.dialog.detail,
+        form: k.dialog.form,
+        confirmLabel: k.dialog.confirmLabel,
+        tone: k.dialog.tone ?? 'primary',
+        onConfirm: k.dialog.onConfirm,
+        onCancel: k.dialog.onCancel,
+      },
+    });
+    flushSync();
+
+    const confirmBtn = [...target.querySelectorAll('button')].find(
+      (b) => b.textContent?.trim() === 'Confirm',
+    )!;
+    // Disabled until required choice `env` is picked.
+    expect(confirmBtn.disabled).toBe(true);
+
+    const radios = [...target.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    expect(radios.length).toBe(2);
+    radios[0]!.click();
+    flushSync();
+    expect(confirmBtn.disabled).toBe(false);
+
+    confirmBtn.click();
+    await settle();
+    flushSync();
+
+    expect(responses).toEqual([
+      { id: 'cfm_form', confirmed: true, values: { env: 'staging', dryRun: true } },
+    ]);
+    expect(k.dialog).toBeUndefined();
+    unmount(dlg);
+  });
 });

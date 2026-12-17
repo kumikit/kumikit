@@ -1,0 +1,118 @@
+package kumikit:host@0.6.0;
+
+/// Turn events and user prompts (approvals inside a turn, dialogs outside one; ADR 0052).
+interface events {
+  use types.{error};
+
+  record tool-started {
+    /// Call id, unique within the turn.
+    call: string,
+    /// Tool name.
+    name: string,
+    /// Tool input, JSON.
+    input: string,
+  }
+
+  record tool-output {
+    call: string,
+    chunk: string,
+  }
+
+  record tool-finished {
+    call: string,
+    ok: bool,
+    /// Result, JSON.
+    %result: option<string>,
+  }
+
+  record file-changed {
+    /// Path relative to the workspace root.
+    path: string,
+    /// Unified diff, if known.
+    diff: option<string>,
+  }
+
+  /// Tokens one model used in a turn.
+  record model-usage {
+    /// Model id.
+    model: string,
+    /// Input tokens, including cached input.
+    input-tokens: u64,
+    /// Output tokens.
+    output-tokens: u64,
+    /// The part of `input-tokens` read from a cache.
+    cached-input-tokens: u64,
+    /// Cost in US dollars, if known.
+    cost: option<f64>,
+  }
+
+  /// Running total of token usage (and optional cost and per-model breakdown) for the turn.
+  record usage {
+    input-tokens: u64,
+    output-tokens: u64,
+    cached-input-tokens: u64,
+    /// Cost in US dollars, if known.
+    cost: option<f64>,
+    /// Optional per-model breakdown; when non-empty, totals match their sums.
+    models: list<model-usage>,
+  }
+
+  /// Reported when the provider hits a rate or usage limit.
+  record limit-reached {
+    /// Optional RFC 3339 reset time.
+    reset-at: option<string>,
+    /// Human-readable explanation.
+    message: string,
+  }
+
+  /// A plugin-defined event (`plugin.event`); the host adds the plugin id.
+  record plugin-event {
+    kind: string,
+    /// Data, JSON.
+    data: string,
+  }
+
+  /// An event a provider may emit while running a turn.
+  variant event {
+    text-delta(string),
+    /// The full message.
+    text-done(string),
+    reasoning-delta(string),
+    tool-started(tool-started),
+    tool-output(tool-output),
+    tool-finished(tool-finished),
+    file-changed(file-changed),
+    usage(usage),
+    limit-reached(limit-reached),
+    plugin(plugin-event),
+  }
+
+  /// Appends an event to the running turn. Inside a turn only.
+  emit: func(event: event) -> result<_, error>;
+
+  /// A request to ask the user for approval (inside a turn) or confirmation/input (outside one).
+  record ask-request {
+    /// Category string, for example `"tool"`, `"question"`, or `"confirm"`.
+    kind: string,
+    /// One-line summary shown to the user.
+    summary: string,
+    /// Optional structured detail (JSON text).
+    detail: option<string>,
+    /// Optional form JSON Schema (ADR 0052 §7 subset).
+    form: option<string>,
+  }
+
+  /// Answer returned by `ask`.
+  variant answer {
+    /// Allowed/confirmed, carrying the form's JSON values object when a form was provided.
+    allow(option<string>),
+    /// Allowed from now on (plain approvals inside a turn only).
+    allow-always,
+    /// Denied/declined/cancelled by the user.
+    deny,
+  }
+
+  /// Inside a turn: an approval (`approval.requested`). Outside a turn, during a call that
+  /// originated from a client connection: a dialog on that connection. Elsewhere: `cancelled`.
+  ask: func(request: ask-request) -> result<answer, error>;
+}

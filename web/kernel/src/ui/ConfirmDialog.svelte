@@ -1,14 +1,16 @@
-<!-- Confirmation modal for destructive actions (such as deleting a thread or project). -->
+<!-- Confirmation modal for destructive actions and plugin `events.ask` dialogs (ADR 0040, ADR 0052 §7). -->
 <script lang="ts">
-  import { isComposing } from '@kumikit/ui-sdk';
+  import { isComposing, type FormSchema, type FormValues } from '@kumikit/ui-sdk';
   import type { Kernel } from '../app.svelte';
   import { trapFocus } from './dialog';
+  import Form from './Form.svelte';
 
   let {
     kernel,
     title,
     message,
     detail,
+    form,
     confirmLabel,
     tone = 'danger',
     onConfirm,
@@ -18,13 +20,17 @@
     title: string;
     message: string;
     detail?: string | undefined;
+    form?: FormSchema | undefined;
     confirmLabel: string;
     tone?: 'danger' | 'primary';
-    onConfirm: () => Promise<void> | void;
+    onConfirm: (values?: FormValues) => Promise<void> | void;
     onCancel?: (() => void) | undefined;
   } = $props();
 
   let busy = $state(false);
+  let formValues = $state<FormValues>({});
+  let formValid = $state(false);
+  let errorText = $state<string | undefined>();
 
   function close() {
     if (busy) return;
@@ -34,14 +40,19 @@
     cancel?.();
   }
 
-  async function confirm() {
+  async function confirm(values?: FormValues) {
     if (busy) return;
+    if (form && !formValid) return;
     busy = true;
+    errorText = undefined;
     try {
-      await onConfirm();
+      await onConfirm(form ? (values ?? formValues) : undefined);
+      kernel.dialog = undefined;
+    } catch (e) {
+      // Leave the dialog open if validation fails so the user can fix it (ADR 0052 §7).
+      errorText = e instanceof Error ? e.message : String(e);
     } finally {
       busy = false;
-      kernel.dialog = undefined;
     }
   }
 
@@ -67,6 +78,21 @@
   <h2 id="kk-confirm-title">{title}</h2>
   <p id="kk-confirm-msg" class="msg">{message}</p>
   {#if detail}<p class="detail">{detail}</p>{/if}
+  {#if form}
+    <div class="form-wrap">
+      <Form
+        schema={form}
+        idPrefix="kk-confirm-form"
+        hideActions={true}
+        onChange={(v, ok) => {
+          formValues = v;
+          formValid = ok;
+        }}
+        onSubmit={(v) => void confirm(v)}
+      />
+    </div>
+  {/if}
+  {#if errorText}<p class="error" role="alert">{errorText}</p>{/if}
   <div class="actions">
     <button type="button" class="kk-button" data-autofocus disabled={busy} onclick={close}>
       Cancel
@@ -76,7 +102,7 @@
       class="kk-button"
       class:primary={tone === 'primary'}
       class:danger={tone === 'danger'}
-      disabled={busy}
+      disabled={busy || (Boolean(form) && !formValid)}
       onclick={() => void confirm()}
     >
       {busy ? 'Working…' : confirmLabel}
@@ -98,6 +124,8 @@
     left: 50%;
     z-index: 51;
     width: min(440px, 92vw);
+    max-height: 75vh;
+    overflow: auto;
     transform: translateX(-50%);
     padding: 18px;
     border: 1px solid var(--kk-border-strong, CanvasText);
@@ -128,6 +156,14 @@
     font-size: var(--kk-font-size-small, small);
     overflow-wrap: anywhere;
     user-select: text;
+  }
+  .form-wrap {
+    font-size: var(--kk-font-size-small, small);
+  }
+  .error {
+    margin: 0;
+    font-size: var(--kk-font-size-small, small);
+    color: var(--kk-state-danger, CanvasText);
   }
   .actions {
     display: flex;

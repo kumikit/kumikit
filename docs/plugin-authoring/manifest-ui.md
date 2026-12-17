@@ -20,6 +20,7 @@ automate = false                # inline, with webview: may read and drive its p
 
 [requires]
 core = ["local.my-plugin@^0.1"] # core plugins it needs, enabled at these versions
+uses = ["kumikit.usage@1"]      # contracts whose topics it subscribes to or whose methods it calls
 
 [contributes]
 slots = [
@@ -37,6 +38,8 @@ effect = "read"                 # read | write (default: write, which needs appr
 ```
 
 The slots, and which isolation may use each, are in `kumikit plugin docs ui-sdk`. Its
-contributions show only while the tab's core meets every `requires.core` entry. Beyond the
-schema below, `kumikit plugin check` checks the files it names and the settings schema; the
-app checks slot names when it loads the plugin.
+contributions show only while the tab's core meets every `requires.core` entry. Sandboxed
+panels (`isolation = "iframe"`) may only subscribe to `contract:` topics and call
+`<plugin>/<contract>/<method>` for contracts listed in `[requires] uses`. Beyond the
+schema below, `kumikit plugin check` checks the files it names and the settings schema;
+the app checks slot names when it loads the plugin.

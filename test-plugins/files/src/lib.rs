@@ -1,13 +1,14 @@
-//! Test plugin: exercises `kumikit:host@0.3.0` (`files`, `topics`, `confirm`) through
-//! plugin methods so host, core and end-to-end tests cover every operation and error path.
+//! Test plugin: exercises `files`, `search`, `bus`, and `events.ask` (confirm) on plugin
+//! API 0.6 so host, core and end-to-end tests cover every operation and error path.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use kumikit_plugin::events::{self, Answer, AskRequest};
 use kumikit_plugin::files::{self, Entry, EntryKind, ListOptions, WatchKind, Watcher};
 use kumikit_plugin::search::{self, TextOptions};
-use kumikit_plugin::{CallContext, CommandResult, Error, ErrorCode, Plugin, confirm, poll, topics};
+use kumikit_plugin::{CallContext, CommandResult, Error, ErrorCode, Plugin, bus, poll};
 use serde_json::{Value, json};
 
 struct FilesTest;
@@ -56,6 +57,26 @@ fn entry_json(e: Entry) -> Value {
     })
 }
 
+fn confirm(summary: &str, detail: Option<&str>) -> Result<bool, Error> {
+    match events::ask(&AskRequest {
+        kind: "confirm".into(),
+        summary: summary.to_owned(),
+        detail: detail.map(str::to_owned),
+        form: None,
+    })? {
+        Answer::Allow(_) | Answer::AllowAlways => Ok(true),
+        Answer::Deny => Ok(false),
+    }
+}
+
+fn full_topic(name: &str) -> String {
+    if name.contains(':') {
+        name.to_owned()
+    } else {
+        format!("plugin:test.files/{name}")
+    }
+}
+
 fn dispatch(method: &str, params: &Value, ctx: &CallContext) -> Result<Value, Error> {
     Ok(match method {
         "list" | "list-no-ws" => {
@@ -85,7 +106,13 @@ fn dispatch(method: &str, params: &Value, ctx: &CallContext) -> Result<Value, Er
                     "text": format!("{} files", entries.len()),
                     "tooltip": format!("{} entries in {}", entries.len(), if path.is_empty() { "." } else { path }),
                 });
-                let _ = topics::publish("count", Some(&ws.id), "count", &payload.to_string());
+                let _ = bus::publish(&bus::Message {
+                    topic: "plugin:test.files/count".into(),
+                    scope: Some(ws.id.clone()),
+                    kind: "count".into(),
+                    key: None,
+                    data: payload.to_string(),
+                });
             }
             json!({ "entries": entries.into_iter().map(entry_json).collect::<Vec<_>>() })
         }
@@ -123,7 +150,7 @@ fn dispatch(method: &str, params: &Value, ctx: &CallContext) -> Result<Value, Er
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             if ask {
-                let confirmed = confirm::ask(
+                let confirmed = confirm(
                     &format!("Delete {path}?"),
                     Some("This permanently removes the path from the workspace."),
                 )?;
@@ -151,7 +178,7 @@ fn dispatch(method: &str, params: &Value, ctx: &CallContext) -> Result<Value, Er
                 .unwrap_or(true);
             let watcher = files::watch(path, recursive)?;
             if let Some(topic) = params.get("forward").and_then(Value::as_str) {
-                watcher.forward(topic)?;
+                watcher.forward(&full_topic(topic))?;
             }
             let id = format!("w{}", NEXT_WATCH.fetch_add(1, Ordering::Relaxed));
             with_watchers(|m| {
@@ -183,17 +210,39 @@ fn dispatch(method: &str, params: &Value, ctx: &CallContext) -> Result<Value, Er
         }
         "publish" => {
             let name = str_arg(params, "name")?;
-            let ws = params.get("workspace").and_then(Value::as_str);
+            let ws = params
+                .get("workspace")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             let kind = str_arg(params, "kind")?;
+            let key = params.get("key").and_then(Value::as_str).map(str::to_owned);
             let data = params.get("data").cloned().unwrap_or(Value::Null);
-            topics::publish(name, ws, kind, &data.to_string())?;
+            bus::publish(&bus::Message {
+                topic: full_topic(name),
+                scope: ws,
+                kind: kind.to_owned(),
+                key,
+                data: data.to_string(),
+            })?;
             json!({ "ok": true })
         }
         "confirm" => {
             let summary = str_arg(params, "summary")?;
             let detail = params.get("detail").and_then(Value::as_str);
-            let confirmed = confirm::ask(summary, detail)?;
-            json!({ "confirmed": confirmed })
+            let form = params.get("form").map(ToString::to_string);
+            match events::ask(&AskRequest {
+                kind: "confirm".into(),
+                summary: summary.to_owned(),
+                detail: detail.map(str::to_owned),
+                form,
+            })? {
+                Answer::Allow(Some(values)) => {
+                    let parsed: Value = serde_json::from_str(&values).unwrap_or(Value::Null);
+                    json!({ "confirmed": true, "values": parsed })
+                }
+                Answer::Allow(None) | Answer::AllowAlways => json!({ "confirmed": true }),
+                Answer::Deny => json!({ "confirmed": false }),
+            }
         }
         "root" => {
             let ws = ctx.workspace.as_ref().ok_or_else(|| {
@@ -289,26 +338,22 @@ impl Plugin for FilesTest {
     }
 
     fn handle(method: String, params: String, ctx: CallContext) -> Result<String, Error> {
+        if let Some(cmd) = method.strip_prefix("command/") {
+            return match cmd {
+                "root-cmd" => {
+                    let ws = ctx.workspace.ok_or_else(|| {
+                        Error::new(ErrorCode::InvalidArgument, "no acting workspace in context")
+                    })?;
+                    CommandResult::message(ws.root).to_json()
+                }
+                other => Err(Error::new(
+                    ErrorCode::NotFound,
+                    format!("no command {other}"),
+                )),
+            };
+        }
         let params: Value = serde_json::from_str(&params).unwrap_or(Value::Null);
         Ok(dispatch(&method, &params, &ctx)?.to_string())
-    }
-
-    fn run_command(id: String, _args: String, ctx: CallContext) -> Result<CommandResult, Error> {
-        match id.as_str() {
-            "root-cmd" => {
-                let ws = ctx.workspace.ok_or_else(|| {
-                    Error::new(ErrorCode::InvalidArgument, "no acting workspace in context")
-                })?;
-                Ok(CommandResult {
-                    message: Some(ws.root),
-                    view: None,
-                })
-            }
-            other => Err(Error::new(
-                ErrorCode::NotFound,
-                format!("no command {other}"),
-            )),
-        }
     }
 }
 

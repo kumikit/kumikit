@@ -58,6 +58,7 @@ fn process_err(e: ProcessError) -> Error {
 enum ApprovalOutcome {
     Decision(Decision),
     Answers(Vec<QuestionAnswer>),
+    Form(serde_json::Value),
 }
 
 /// State shared between a session's instance and the host side of its provider: the
@@ -102,6 +103,12 @@ impl SessionShared {
         self.decided.notify_waiters();
     }
 
+    /// Delivers validated form values to a form approval (ADR 0052 §7).
+    pub fn answer_form(&self, approval: ApprovalId, values: serde_json::Value) {
+        lock(&self.outcomes).insert(approval, ApprovalOutcome::Form(values));
+        self.decided.notify_waiters();
+    }
+
     /// Cancels the running turn: the import the guest is blocked in (or its next
     /// blocking import) returns `cancelled`, once.
     pub fn cancel(&self) {
@@ -109,16 +116,29 @@ impl SessionShared {
         self.cancelled.notify_waiters();
     }
 
-    fn take_cancel(&self) -> bool {
+    /// Clears any pending cancellation flag before starting a fresh call on a reused
+    /// control instance.
+    pub(crate) fn clear_cancel(&self) {
+        self.cancel_pending.store(false, Ordering::Release);
+    }
+
+    pub(crate) fn take_cancel(&self) -> bool {
         self.cancel_pending.swap(false, Ordering::AcqRel)
+    }
+
+    pub(crate) async fn decision(&self, id: &ApprovalId) -> Result<Decision, Error> {
+        Ok(match self.wait_outcome(id).await? {
+            ApprovalOutcome::Decision(d) => d,
+            ApprovalOutcome::Answers(_) | ApprovalOutcome::Form(_) => Decision::Allow,
+        })
     }
 
     fn sink(&self) -> Option<EventSink> {
         lock(&self.turn).clone()
     }
 
-    /// Runs `fut` unless the turn is cancelled first.
-    async fn cancellable<T>(&self, fut: impl Future<Output = T>) -> Result<T, Error> {
+    /// Runs `fut` unless the turn or plugin call is cancelled first.
+    pub(crate) async fn cancellable<T>(&self, fut: impl Future<Output = T>) -> Result<T, Error> {
         let notified = self.cancelled.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
@@ -146,31 +166,34 @@ impl SessionShared {
         }
     }
 
-    async fn decision(&self, id: &ApprovalId) -> Result<Decision, Error> {
-        Ok(match self.wait_outcome(id).await? {
-            ApprovalOutcome::Decision(d) => d,
-            ApprovalOutcome::Answers(_) => Decision::Allow,
-        })
-    }
-
     async fn question_response(
         &self,
         id: &ApprovalId,
     ) -> Result<Option<Vec<QuestionAnswer>>, Error> {
         Ok(match self.wait_outcome(id).await? {
             ApprovalOutcome::Answers(a) => Some(a),
-            ApprovalOutcome::Decision(_) => None,
+            ApprovalOutcome::Decision(_) | ApprovalOutcome::Form(_) => None,
+        })
+    }
+
+    pub(crate) async fn form_response(
+        &self,
+        id: &ApprovalId,
+    ) -> Result<Option<serde_json::Value>, Error> {
+        Ok(match self.wait_outcome(id).await? {
+            ApprovalOutcome::Form(v) => Some(v),
+            ApprovalOutcome::Decision(_) | ApprovalOutcome::Answers(_) => None,
         })
     }
 }
 
-fn cancelled() -> Error {
+pub(crate) fn cancelled() -> Error {
     err(ErrorCode::Cancelled, "the turn was cancelled")
 }
 
 /// A confirmation prompt sent by a plugin during a client-initiated method or command
-/// (`kumikit:host/confirm`, ADR 0040).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// (`kumikit:host/confirm`, ADR 0040; optional form in ADR 0052 §7).
+#[derive(Debug, Clone, PartialEq)]
 pub struct ConfirmPrompt {
     /// The plugin asking.
     pub plugin: String,
@@ -178,6 +201,17 @@ pub struct ConfirmPrompt {
     pub summary: String,
     /// Optional longer detail.
     pub detail: Option<String>,
+    /// Optional JSON Schema form to show in the confirmation dialog (ADR 0052 §7).
+    pub form: Option<serde_json::Value>,
+}
+
+/// The user's answer to a [`ConfirmPrompt`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfirmResponse {
+    /// True if confirmed, false if declined.
+    pub confirmed: bool,
+    /// Validated form values when confirmed with a form.
+    pub values: Option<serde_json::Value>,
 }
 
 /// Routes a confirmation prompt to the calling client connection and waits for an answer.
@@ -187,7 +221,7 @@ pub trait Confirmer: Send + Sync + std::fmt::Debug {
     fn confirm(
         &self,
         prompt: ConfirmPrompt,
-    ) -> Pin<Box<dyn Future<Output = Option<bool>> + Send + '_>>;
+    ) -> Pin<Box<dyn Future<Output = Option<ConfirmResponse>> + Send + '_>>;
 }
 
 /// Who an instance is and what it may do.
@@ -203,6 +237,10 @@ pub struct Identity {
     pub workspaces: Vec<PathBuf>,
     /// Topics declared in this plugin's manifest (`name -> scope`).
     pub topics: HashMap<String, crate::manifest::Scope>,
+    /// Contract topics this plugin provides (`(contract_id, topic_name) -> Option<Scope>`).
+    /// `Some(scope)` when the contract schema is known; `None` for external custom contracts
+    /// whose schema is not loaded by the core.
+    pub contract_topics: HashMap<(String, String), Option<crate::manifest::Scope>>,
 }
 
 /// The data in each instance's store.
@@ -228,6 +266,17 @@ pub struct HostState {
     pub(crate) confirmer: Option<Arc<dyn Confirmer>>,
     /// Count of open plugin-owned resources (file watches, etc.) keeping this instance alive.
     pub(crate) owned_resources: Arc<AtomicUsize>,
+    /// Weak reference back to the owning [`crate::lifecycle::PluginHost`], for `plugins.call`,
+    /// `plugins.providers-of`, and `core.request("events.subscribe", ...)`.
+    pub(crate) host: Option<std::sync::Weak<crate::lifecycle::Inner>>,
+    /// Full workspace ref of the current call, passed down `plugins.call` chains.
+    pub(crate) call_workspace_ref: Option<super::WorkspaceRef>,
+    /// Active plugin call chain (plugin ids currently on the stack), for re-entry detection.
+    pub(crate) call_chain: Vec<String>,
+    /// Number of nested `plugins.call` hops in the current chain (max 4, ADR 0052 §5).
+    pub(crate) call_depth: usize,
+    /// Shared wall-clock deadline for the current `plugins.call` chain (60 s default).
+    pub(crate) call_deadline: Option<tokio::time::Instant>,
 }
 
 /// Model settings by model id, as reported through `kumikit:models/options`.
@@ -568,7 +617,7 @@ impl wit_input::Host for HostState {
 
 // ---- events ----
 
-fn json(what: &str, text: &str) -> Result<serde_json::Value, Error> {
+pub(crate) fn json(what: &str, text: &str) -> Result<serde_json::Value, Error> {
     serde_json::from_str(text).map_err(|e| {
         err(
             ErrorCode::InvalidArgument,
@@ -618,7 +667,7 @@ fn to_provider_event(e: events::Event) -> Result<ProviderEvent, Error> {
 }
 
 impl HostState {
-    fn turn_sink(&self) -> Result<EventSink, Error> {
+    pub(crate) fn turn_sink(&self) -> Result<EventSink, Error> {
         self.session
             .sink()
             .ok_or_else(|| err(ErrorCode::Conflict, "no turn is running"))
@@ -658,6 +707,7 @@ impl events::Host for HostState {
     }
 }
 
+// C3: remove
 impl super::bindings::ask::kumikit::ask::questions::Host for HostState {
     async fn ask(
         &mut self,
@@ -714,6 +764,7 @@ impl super::bindings::ask::kumikit::ask::questions::Host for HostState {
 
 impl super::bindings::provider::kumikit::provider::types::Host for HostState {}
 
+// C3: remove
 impl super::bindings::session_events::kumikit::session::events::Host for HostState {
     async fn emit_commands(
         &mut self,
@@ -723,7 +774,7 @@ impl super::bindings::session_events::kumikit::session::events::Host for HostSta
         if self.session.take_cancel() {
             return Err(cancelled());
         }
-        let commands = commands
+        let commands: Vec<kumikit_protocol::model::SlashCommand> = commands
             .into_iter()
             .map(|c| kumikit_protocol::model::SlashCommand {
                 name: c.name,
@@ -731,12 +782,37 @@ impl super::bindings::session_events::kumikit::session::events::Host for HostSta
                 hint: c.hint,
             })
             .collect();
-        sink.emit(ProviderEvent::CommandsAvailable { commands })
-            .await
-            .map(|_| ())
-            .map_err(kernel_err)
+        sink.emit(ProviderEvent::CommandsAvailable {
+            commands: commands.clone(),
+        })
+        .await
+        .map(|_| ())
+        .map_err(kernel_err)?;
+        // C3: remove — mirror pre-0.6 slash commands onto the agent-commands contract topic.
+        if let Some(cid) = crate::contracts::legacy_commands_contract()
+            && let Ok(ws) = self.kernel.thread_workspace(sink.thread()).await
+        {
+            let thread = sink.thread().0.clone();
+            let payload = serde_json::json!({
+                "thread": thread,
+                "commands": commands,
+            });
+            let _ = self
+                .kernel
+                .bus_publish(
+                    format!("contract:{cid}/commands"),
+                    Some(ws),
+                    self.id.plugin.clone(),
+                    "commands".into(),
+                    Some(thread),
+                    payload.to_string(),
+                )
+                .await;
+        }
+        Ok(())
     }
 
+    // C3: remove — routes through the same `limit-reached` event variant as API 0.6.
     async fn emit_limit(&mut self, reset_at: Option<String>, message: String) -> Result<(), Error> {
         let sink = self.turn_sink()?;
         if self.session.take_cancel() {
@@ -953,6 +1029,7 @@ pub(crate) fn limits_from_wit(
     }
 }
 
+// C3: remove
 impl super::bindings::usage_report::kumikit::usage::report::Host for HostState {
     async fn emit_limits(
         &mut self,
@@ -962,9 +1039,27 @@ impl super::bindings::usage_report::kumikit::usage::report::Host for HostState {
         if self.session.take_cancel() {
             return Err(cancelled());
         }
-        sink.report_limits(limits_from_wit(limits))
+        let snapshot = sink
+            .report_limits(limits_from_wit(limits))
             .await
-            .map_err(kernel_err)
+            .map_err(kernel_err)?;
+        // C3: remove — mirror pre-0.6 plan limits onto the usage contract topic.
+        if let Some(cid) = crate::contracts::legacy_usage_contract()
+            && let Ok(data) = serde_json::to_string(&snapshot)
+        {
+            let _ = self
+                .kernel
+                .bus_publish(
+                    format!("contract:{cid}/limits"),
+                    None,
+                    self.id.plugin.clone(),
+                    "limits".into(),
+                    Some(snapshot.provider),
+                    data,
+                )
+                .await;
+        }
+        Ok(())
     }
 
     async fn emit_turn_usage(
@@ -1049,6 +1144,16 @@ impl super::bindings::host_v3::kumikit::host0_3_0::topics::Host for HostState {
                 Some(ws_id)
             }
         };
+        // Publish to the unified bus so clients subscribed to `plugin:` topics receive
+        // `bus.message` events from pre-0.6 plugins as well (ADR 0052).
+        let bus_topic = format!("plugin:{}/{name}", self.id.plugin);
+        self.kernel.bus_publish_live(
+            bus_topic,
+            ws.clone(),
+            self.id.plugin.clone(),
+            kind.clone(),
+            data,
+        );
         self.kernel.publish_plugin_topic(
             self.id.plugin.clone(),
             name,
@@ -1063,6 +1168,7 @@ impl super::bindings::host_v3::kumikit::host0_3_0::topics::Host for HostState {
     }
 }
 
+// C3: remove — shares `ConfirmPrompt` with 0.6 `events.ask` outside a turn.
 impl super::bindings::host_v3::kumikit::host0_3_0::confirm::Host for HostState {
     async fn ask(&mut self, summary: String, detail: Option<String>) -> Result<bool, Error> {
         let Some(confirmer) = self.confirmer.clone() else {
@@ -1075,13 +1181,18 @@ impl super::bindings::host_v3::kumikit::host0_3_0::confirm::Host for HostState {
             plugin: self.id.plugin.clone(),
             summary,
             detail,
+            form: None,
         };
-        confirmer.confirm(prompt).await.ok_or_else(|| {
-            err(
-                ErrorCode::Cancelled,
-                "the client disconnected before confirming",
-            )
-        })
+        confirmer
+            .confirm(prompt)
+            .await
+            .map(|r| r.confirmed)
+            .ok_or_else(|| {
+                err(
+                    ErrorCode::Cancelled,
+                    "the client disconnected before confirming",
+                )
+            })
     }
 }
 

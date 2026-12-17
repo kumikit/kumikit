@@ -10,10 +10,12 @@ import { newer } from '../src/store.svelte';
 
 const CLAUDE = 'acme.provider-claude/claude';
 const PLAIN = 'acme.provider-plain/plain';
+const DELEGATED = 'acme.delegated/agent';
+const LIMITS_TOPIC = 'contract:kumikit.usage@1/limits';
 
-const limits = (pct: number): ProviderLimits => ({
-  provider: CLAUDE,
-  observed: '2026-11-28T12:01:00.000Z',
+const limits = (pct: number, observed = '2026-11-28T12:01:00.000Z', provider = CLAUDE): ProviderLimits => ({
+  provider,
+  observed,
   limits: {
     plan: 'Pro',
     windows: [
@@ -25,8 +27,7 @@ const limits = (pct: number): ProviderLimits => ({
 
 function fake() {
   const calls: { method: string; params: unknown }[] = [];
-  let listener: ((e: EventNotification) => void) | undefined;
-  let stored: ProviderLimits[] = [{ provider: CLAUDE }, { provider: PLAIN }];
+  const listeners = new Map<string, (e: EventNotification) => void>();
   const summary = {
     totals: { inputTokens: 1500, outputTokens: 100, cachedInputTokens: 1200, cost: 12.5, turns: 3 },
     threads: 2,
@@ -42,25 +43,59 @@ function fake() {
         case 'provider.list':
           return {
             providers: [
-              { id: CLAUDE, name: 'Claude Code', plugin: 'acme.provider-claude', readsLimits: true },
+              { id: CLAUDE, name: 'Claude Code', plugin: 'acme.provider-claude' },
               { id: PLAIN, name: 'Plain', plugin: 'acme.provider-plain' },
+              { id: DELEGATED, name: 'Delegated', plugin: 'acme.delegated', backend: 'acme.backend-reader' },
             ],
           };
-        case 'usage.limits':
-          return { providers: stored };
+        case 'plugin.list':
+          return {
+            plugins: [
+              {
+                id: 'kumikit.usage',
+                state: 'enabled',
+                contracts: {
+                  provides: [{ id: 'kumikit.usage@1', topics: ['limits'], methods: ['refresh'] }],
+                  uses: ['kumikit.usage@1'],
+                },
+              },
+              {
+                id: 'acme.provider-claude',
+                state: 'enabled',
+                contracts: {
+                  provides: [{ id: 'kumikit.usage@1', topics: ['limits'], methods: ['read-limits'] }],
+                  uses: [],
+                },
+              },
+              {
+                id: 'acme.backend-reader',
+                state: 'enabled',
+                contracts: {
+                  provides: [{ id: 'kumikit.usage@1', topics: ['limits'], methods: ['read-limits'] }],
+                  uses: [],
+                },
+              },
+              {
+                id: 'acme.provider-plain',
+                state: 'enabled',
+              },
+            ],
+          };
         case 'usage.summary':
           return summary;
-        case 'usage.refresh':
-          stored = [limits(55), { provider: PLAIN }];
-          return limits(55);
+        case 'kumikit.usage/kumikit.usage@1/refresh': {
+          const provider = (params as { provider: string }).provider;
+          return limits(55, '2026-11-28T12:05:00.000Z', provider);
+        }
         default:
           throw new Error(`unexpected ${method}`);
       }
     },
     subscribe(topic: string, _after: number, fn: (e: EventNotification) => void) {
-      expect(topic).toBe('usage');
-      listener = fn;
-      return () => (listener = undefined);
+      listeners.set(topic, fn);
+      return () => {
+        if (listeners.get(topic) === fn) listeners.delete(topic);
+      };
     },
     models: async () => [],
   } as unknown as Connection;
@@ -85,12 +120,29 @@ function fake() {
     },
     notify: (m: string) => notes.push(m),
   } as unknown as PluginContext;
-  // Like the core: a pushed snapshot is also what `usage.limits` returns afterwards.
-  const emit = (e: EventNotification) => {
-    if (e.kind === 'usage.limits') stored = stored.map((p) => (p.provider === e.data.provider ? e.data : p));
-    listener?.(e);
+  const emitLimits = (snap: ProviderLimits, retained = false) => {
+    listeners.get(LIMITS_TOPIC)?.({
+      topic: LIMITS_TOPIC,
+      seq: 1,
+      time: snap.observed ?? '',
+      kind: 'bus.message',
+      data: {
+        publisher: 'acme.provider-claude',
+        kind: 'limits',
+        key: `acme.provider-claude/${snap.provider}`,
+        data: snap,
+        ...(retained ? { retained: true } : {}),
+      },
+    } as EventNotification);
   };
-  return { connection, ctx, calls, notes, emit, subscribed: () => listener !== undefined };
+  return {
+    connection,
+    ctx,
+    calls,
+    notes,
+    emitLimits,
+    subscribed: () => listeners.has(LIMITS_TOPIC) && listeners.has('usage'),
+  };
 }
 
 async function settle() {
@@ -110,7 +162,7 @@ it('keeps a pushed snapshot that is newer than a read', () => {
   expect(newer(old, { provider: CLAUDE })).toBe(old);
 });
 
-it('shows the fullest window of the thread’s provider and opens Agent usage on it', async () => {
+it('shows the fullest window from contract:kumikit.usage@1/limits and refreshes via contract call', async () => {
   const f = fake();
   const target = document.createElement('div');
   document.body.append(target);
@@ -120,7 +172,7 @@ it('shows the fullest window of the thread’s provider and opens Agent usage on
   expect(target.querySelector('.kk-usage-meter')).toBeNull();
   expect(f.subscribed()).toBe(true);
 
-  f.emit({ topic: 'usage', seq: 1, time: '', kind: 'usage.limits', data: limits(86) } as EventNotification);
+  f.emitLimits(limits(86));
   flushSync();
   const meter = target.querySelector<HTMLButtonElement>('.kk-usage-meter')!;
   expect(meter.textContent?.replace(/\s+/g, ' ').trim()).toBe('5h 86%');
@@ -134,7 +186,7 @@ it('shows the fullest window of the thread’s provider and opens Agent usage on
   expect(dialog).not.toBeNull();
   const name = (t: Element) => t.querySelector('span:not([aria-hidden])')?.textContent?.trim();
   const tabs = [...dialog.querySelectorAll('[role=tab]')].map(name);
-  expect(tabs).toEqual(['Overview', 'Claude Code', 'Plain']);
+  expect(tabs).toEqual(['Overview', 'Claude Code', 'Plain', 'Delegated']);
   expect(name(dialog.querySelector('[role=tab][aria-selected=true]')!)).toBe('Claude Code');
   const meters = [...dialog.querySelectorAll('[role=meter]')].map((m) => m.getAttribute('aria-valuenow'));
   expect(meters).toEqual(['86', '19']);
@@ -143,19 +195,26 @@ it('shows the fullest window of the thread’s provider and opens Agent usage on
   expect(dialog.textContent).toContain('claude-opus-5-5');
   expect(f.calls.some((x) => x.method === 'usage.summary' && (x.params as { provider?: string }).provider === CLAUDE)).toBe(true);
 
-  // Refresh asks the provider and shows the new reading.
+  // Refresh calls kumikit.usage/kumikit.usage@1/refresh and updates the meter.
   const refresh = dialog.querySelector<HTMLButtonElement>('button[aria-label^="Refresh Claude"]')!;
   expect(refresh.disabled).toBe(false);
   refresh.click();
   await settle();
-  expect(f.calls.filter((x) => x.method === 'usage.refresh')).toEqual([{ method: 'usage.refresh', params: { provider: CLAUDE } }]);
+  expect(f.calls.filter((x) => x.method === 'kumikit.usage/kumikit.usage@1/refresh')).toEqual([
+    { method: 'kumikit.usage/kumikit.usage@1/refresh', params: { provider: CLAUDE } },
+  ]);
   expect(target.querySelector('.kk-usage-meter')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('5h 55%');
 
-  // A provider without a reader cannot refresh.
+  // A provider without read-limits in plugin.list cannot refresh.
   dialog.querySelector<HTMLButtonElement>('[data-tab="' + PLAIN + '"]')!.click();
   await settle();
   expect(dialog.querySelector<HTMLButtonElement>('button[aria-label^="Refresh Plain"]')!.disabled).toBe(true);
   expect(dialog.textContent).toContain("hasn't reported plan limits");
+
+  // A delegated provider whose backend provides read-limits CAN refresh.
+  dialog.querySelector<HTMLButtonElement>('[data-tab="' + DELEGATED + '"]')!.click();
+  await settle();
+  expect(dialog.querySelector<HTMLButtonElement>('button[aria-label^="Refresh Delegated"]')!.disabled).toBe(false);
 
   unmount(c);
   expect(f.subscribed()).toBe(false);

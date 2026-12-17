@@ -29,3 +29,16 @@ it('says what a UI plugin asks for, page automation and agent tools included', a
   ]);
   expect(describeUiNeeds(['ui'], uiNeedsOf({ ui: { isolation: 'iframe' } }))).toHaveLength(1);
 });
+
+it('describes [requires] uses on UI plugins', async () => {
+  const { describeUiNeeds, uiNeedsOf } = await import('../src/plugins/permissions');
+  const needs = uiNeedsOf({
+    ui: { isolation: 'iframe' },
+    requires: { uses: ['kumikit.usage@1', 'acme.metrics@1'] },
+  });
+  expect(describeUiNeeds(['ui'], needs)).toEqual([
+    'runs in a sandboxed panel: it sees only its own tab’s core, read-only',
+    'can read and use Plan limits (`kumikit.usage@1`)',
+    'can read and use `acme.metrics@1`',
+  ]);
+});

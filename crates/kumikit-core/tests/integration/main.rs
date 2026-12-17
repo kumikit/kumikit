@@ -7,12 +7,14 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod adapters;
 mod authoring;
 mod checkout_and_search;
 mod cli;
 mod client_api;
 mod client_interface;
 mod commands;
+mod contracts_e2e;
 mod defer;
 mod dev_loop;
 mod exit_m4;

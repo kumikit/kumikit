@@ -1,0 +1,29 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 91,
+    "method": "thread.events",
+    "params": {
+      "thread": "01JCTH00000000000000000001",
+      "after": 0,
+      "limit": 50
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 91,
+    "result": {
+      "events": [
+        {
+          "seq": 1,
+          "time": "2026-12-16T10:00:00.000Z",
+          "kind": "text.done",
+          "data": {
+            "turn": "01JCTU00000000000000000001",
+            "text": "Hello"
+          }
+        }
+      ]
+    }
+  }
+]

@@ -1,0 +1,28 @@
+package kumikit:plugin@0.6.0;
+
+/// The base world for plugin API 0.6 components.
+world plugin {
+  import kumikit:host/log@0.6.0;
+  import kumikit:host/kv@0.6.0;
+  import kumikit:host/secrets@0.6.0;
+  import kumikit:host/settings@0.6.0;
+  import kumikit:host/process@0.6.0;
+  import kumikit:host/pty@0.6.0;
+  import kumikit:host/files@0.6.0;
+  import kumikit:host/search@0.6.0;
+  import kumikit:host/timers@0.6.0;
+  import kumikit:host/bus@0.6.0;
+  import kumikit:host/plugins@0.6.0;
+  import kumikit:host/core@0.6.0;
+  import kumikit:host/events@0.6.0;
+  export lifecycle;
+  export rpc;
+  export subscriber;
+}
+
+/// The provider world for plugin API 0.6 components.
+world provider-plugin {
+  include plugin;
+  import input;
+  export provider;
+}

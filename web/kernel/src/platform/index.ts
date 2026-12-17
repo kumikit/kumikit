@@ -114,6 +114,8 @@ export interface UiNeeds {
   automate?: boolean;
   /** The agent tools it serves (ADR 0051). */
   tools?: string[];
+  /** Contracts it reads topics from and calls methods on (`[requires] uses`, ADR 0052). */
+  uses?: string[];
 }
 
 /** A UI plugin or theme a registry offers (the shell's `client_registry_search`). */

@@ -165,11 +165,13 @@ export class CoreConnection {
     if (this.#rpc && this.status === 'ready') this.#rpc.notify(method, params);
   }
 
-  call<M extends keyof Methods>(method: M, params: Methods[M]['params']): Promise<Methods[M]['result']> {
+  call<M extends keyof Methods>(method: M, params: Methods[M]['params']): Promise<Methods[M]['result']>;
+  call<T = unknown>(method: `${string}/${string}`, params: Record<string, unknown>): Promise<T>;
+  call(method: string, params: unknown): Promise<unknown> {
     if (!this.#rpc || this.status !== 'ready') {
       return Promise.reject(new RpcError('disconnected', 'not connected'));
     }
-    return this.#rpc.call(method, params);
+    return this.#rpc.call(method as `${string}/${string}`, params as Record<string, unknown>);
   }
 
   /** The models of a provider; asked once per connection. */

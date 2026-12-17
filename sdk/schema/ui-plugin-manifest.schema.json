@@ -89,6 +89,13 @@
           "items": {
             "type": "string"
           }
+        },
+        "uses": {
+          "description": "Contracts whose topics and methods this UI plugin reads and calls (ADR 0052).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -140,6 +147,31 @@
                     "type": "object",
                     "properties": { "in": { "const": "tab" }, "view": { "type": "string" } },
                     "required": ["in", "view"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "topic": {
+                "description": "For a composer.button or statusbar.button: a plugin or contract bus topic driving live text and tooltip updates.",
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "plugin": { "type": "string" },
+                      "name": { "type": "string" },
+                      "scope": { "enum": ["core", "workspace"] }
+                    },
+                    "required": ["plugin", "name"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "contract": { "type": "string" },
+                      "name": { "type": "string" },
+                      "scope": { "enum": ["core", "workspace"] }
+                    },
+                    "required": ["contract", "name"],
                     "additionalProperties": false
                   }
                 ]

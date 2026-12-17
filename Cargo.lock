@@ -2961,8 +2961,10 @@ dependencies = [
 
 [[package]]
 name = "kumikit-plugin"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "wasip2",
  "wit-bindgen 0.61.1",
 ]
@@ -2972,7 +2974,7 @@ name = "kumikit-plugin-dev"
 version = "0.1.0"
 dependencies = [
  "kumikit-authoring",
- "kumikit-tool",
+ "kumikit-plugin",
  "serde_json",
 ]
 
@@ -3028,7 +3030,7 @@ dependencies = [
 
 [[package]]
 name = "kumikit-provider"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kumikit-plugin",
  "wit-bindgen 0.61.1",
@@ -3176,11 +3178,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kumikit-test-legacy"
+version = "0.1.0"
+dependencies = [
+ "wit-bindgen 0.61.1",
+]
+
+[[package]]
 name = "kumikit-test-limits"
 version = "0.1.0"
 dependencies = [
  "kumikit-plugin",
- "kumikit-provider",
+ "serde_json",
 ]
 
 [[package]]
@@ -3199,6 +3208,7 @@ name = "kumikit-test-probe"
 version = "0.1.0"
 dependencies = [
  "kumikit-provider",
+ "serde_json",
 ]
 
 [[package]]
@@ -3227,7 +3237,7 @@ dependencies = [
 name = "kumikit-test-tool"
 version = "0.1.0"
 dependencies = [
- "kumikit-tool",
+ "kumikit-plugin",
  "serde_json",
 ]
 
@@ -3245,7 +3255,7 @@ dependencies = [
 name = "kumikit-threads"
 version = "0.1.0"
 dependencies = [
- "kumikit-tool",
+ "kumikit-plugin",
  "serde_json",
 ]
 
@@ -3253,8 +3263,15 @@ dependencies = [
 name = "kumikit-tool"
 version = "0.1.1"
 dependencies = [
- "kumikit-plugin",
  "wit-bindgen 0.61.1",
+]
+
+[[package]]
+name = "kumikit-usage"
+version = "0.1.0"
+dependencies = [
+ "kumikit-plugin",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,0 +1,21 @@
+package kumikit:host@0.6.0;
+
+/// Plugin-to-plugin contract discovery and calls (ADR 0052).
+/// Gated by `permissions.uses`.
+interface plugins {
+  use types.{error};
+
+  /// A plugin that provides a contract, with the topics and methods it declares.
+  record provided {
+    plugin: string,
+    topics: list<string>,
+    methods: list<string>,
+  }
+
+  /// Lists enabled plugins that provide `contract`. Requires `contract` in `permissions.uses`.
+  providers-of: func(contract: string) -> result<list<provided>, error>;
+
+  /// Calls `method` of `contract` on `target` (a plugin id or a qualified provider id).
+  /// `params` and the result are JSON text. Requires `contract` in `permissions.uses`.
+  call: func(target: string, contract: string, method: string, params: string) -> result<string, error>;
+}

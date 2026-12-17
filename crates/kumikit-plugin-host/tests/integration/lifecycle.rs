@@ -25,14 +25,14 @@ id = "test.probe"
 name = "Probe"
 version = "0.1.0"
 kind = ["provider"]
-api = "^0.2"
+api = "^0.6"
 [runtime]
 wasm = "plugin.wasm"
-worlds = ["kumikit:provider/plugin@0.2.0"]
 [permissions]
 spawn = ["fake-acp-agent"]
 [contributes]
 providers = [{ id = "probe", name = "Probe" }]
+contracts = [{ id = "kumikit.usage@1", topics = ["limits"], methods = ["read-limits"] }]
 "#;
 
 /// The probe as a provider backend with no permissions of its own.
@@ -41,10 +41,9 @@ id = "test.backend"
 name = "Backend"
 version = "0.1.0"
 kind = ["provider"]
-api = "^0.2"
+api = "^0.6"
 [runtime]
 wasm = "plugin.wasm"
-worlds = ["kumikit:provider/plugin@0.2.0"]
 [contributes]
 provider-backends = [{ key = "probe-backend", schema = "entry.schema.json" }]
 "#;
@@ -757,12 +756,13 @@ async fn invalid_limits_snapshots_are_refused_and_keep_the_stored_snapshot() {
 
     let stored = e
         .kernel
-        .usage_limits(Some("test.probe/probe"))
+        .bus_current("contract:kumikit.usage@1/limits", None)
         .await
         .unwrap();
+    assert_eq!(stored.len(), 1);
+    let snap: serde_json::Value = serde_json::from_str(&stored[0].data).unwrap();
     assert_eq!(
-        stored[0].limits.as_ref().unwrap().windows[0].used_percent,
-        26.0,
+        snap["limits"]["windows"][0]["usedPercent"], 26.0,
         "invalid snapshots must not overwrite valid stored limits"
     );
 }
@@ -788,13 +788,13 @@ id = "test.limits-hang"
 name = "Hanging limits"
 version = "0.1.0"
 kind = ["provider"]
-api = "^0.2"
+api = "^0.6"
 [runtime]
 wasm = "plugin.wasm"
-worlds = ["kumikit:plugin/plugin@0.2.0", "kumikit:usage/reader@0.1.0"]
 [permissions]
 spawn = ["fake-acp-agent"]
 [contributes]
+contracts = [{ id = "kumikit.usage@1", topics = [], methods = ["read-limits"] }]
 providers = [{ id = "hang", name = "Hang", probe-backend = { env = { LIMITS = "hang" } } }]
 "#;
     e.install(
@@ -839,13 +839,13 @@ id = "test.limits-fault"
 name = "Faulting limits"
 version = "0.1.0"
 kind = ["provider"]
-api = "^0.2"
+api = "^0.6"
 [runtime]
 wasm = "plugin.wasm"
-worlds = ["kumikit:plugin/plugin@0.2.0", "kumikit:usage/reader@0.1.0"]
 [permissions]
 spawn = ["fake-acp-agent"]
 [contributes]
+contracts = [{ id = "kumikit.usage@1", topics = [], methods = ["read-limits"] }]
 providers = [
   { id = "invalid", name = "Invalid", probe-backend = { env = { LIMITS = "invalid" } } },
   { id = "trap", name = "Trap", probe-backend = { env = { LIMITS = "trap" } } },

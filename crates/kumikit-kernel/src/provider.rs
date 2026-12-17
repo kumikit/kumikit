@@ -19,8 +19,8 @@ use kumikit_protocol::event::{
 };
 pub use kumikit_protocol::methods::{ModelOption, ModelOptionValue};
 use kumikit_protocol::model::{
-    Approval, ApprovalId, ApprovalStatus, Decision, ModelUsage, Question, QuestionAnswer,
-    SlashCommand, ThreadId, Timestamp, TurnId, UsageLimits, UserInput,
+    Approval, ApprovalId, ApprovalStatus, Decision, ModelUsage, ProviderLimits, Question,
+    QuestionAnswer, SlashCommand, ThreadId, Timestamp, TurnId, UsageLimits, UserInput,
 };
 use serde_json::Value;
 use tokio::sync::Notify;
@@ -164,6 +164,17 @@ pub trait Provider: Send + Sync + fmt::Debug {
         answers: Vec<QuestionAnswer>,
     ) -> BoxFuture<'_, ProviderResult<()>> {
         let _ = answers;
+        self.respond_approval(session, approval, Decision::Allow)
+    }
+    /// Delivers the validated form values to an approval asked with
+    /// [`EventSink::request_form`] (ADR 0052 §7). Defaults to delivering a plain `allow`.
+    fn respond_form(
+        &self,
+        session: String,
+        approval: ApprovalId,
+        values: Value,
+    ) -> BoxFuture<'_, ProviderResult<()>> {
+        let _ = values;
         self.respond_approval(session, approval, Decision::Allow)
     }
     /// Asks the provider to stop the running turn. The kernel also drops the `send`
@@ -403,6 +414,11 @@ impl EventSink {
         self.inbox.ready().await;
     }
 
+    /// The thread this sink belongs to.
+    pub fn thread(&self) -> &ThreadId {
+        &self.thread
+    }
+
     /// The turn this sink belongs to.
     pub fn turn(&self) -> &TurnId {
         &self.turn
@@ -489,7 +505,8 @@ impl EventSink {
 
     /// Reports the account's plan limits, seen during this turn (ADR 0035). They are
     /// stored for the provider that runs the turn, replacing its earlier snapshot.
-    pub async fn report_limits(&self, limits: UsageLimits) -> KernelResult<()> {
+    // C3: remove
+    pub async fn report_limits(&self, limits: UsageLimits) -> KernelResult<ProviderLimits> {
         self.check_open()?;
         let turn = self.turn.clone();
         let thread = self.thread.clone();
@@ -506,8 +523,7 @@ impl EventSink {
                 )?)
             })
             .await?;
-        self.kernel.report_limits(&provider, Some(limits)).await?;
-        Ok(())
+        self.kernel.report_limits(&provider, Some(limits)).await
     }
 
     /// Asks for an approval. The kernel assigns its id and appends
@@ -518,7 +534,7 @@ impl EventSink {
         summary: impl Into<String>,
         detail: Option<Value>,
     ) -> KernelResult<ApprovalId> {
-        self.request(kind.into(), summary.into(), detail, Vec::new())
+        self.request(kind.into(), summary.into(), detail, Vec::new(), None)
             .await
     }
 
@@ -526,6 +542,7 @@ impl EventSink {
     /// must pass [`crate::questions::check_questions`] (`invalid_params` otherwise) and
     /// there must be at least one. Answers arrive through [`Provider::respond_answers`]; a
     /// decline arrives through [`Provider::respond_approval`] as `deny`.
+    // C3: remove
     pub async fn request_questions(
         &self,
         kind: impl Into<String>,
@@ -539,7 +556,24 @@ impl EventSink {
             ));
         }
         crate::questions::check_questions(&questions)?;
-        self.request(kind.into(), summary.into(), detail, questions)
+        let form = crate::forms::questions_to_form(&questions);
+        self.request(kind.into(), summary.into(), detail, questions, form)
+            .await
+    }
+
+    /// Asks the person to fill in a JSON Schema form as an approval (ADR 0052 §7).
+    /// The form must pass [`crate::forms::check_form`] (`invalid_params` otherwise).
+    /// Validated values arrive through [`Provider::respond_form`]; a decline arrives
+    /// through [`Provider::respond_approval`] as `deny`.
+    pub async fn request_form(
+        &self,
+        kind: impl Into<String>,
+        summary: impl Into<String>,
+        detail: Option<Value>,
+        form: Value,
+    ) -> KernelResult<ApprovalId> {
+        crate::forms::check_form(&form)?;
+        self.request(kind.into(), summary.into(), detail, Vec::new(), Some(form))
             .await
     }
 
@@ -549,6 +583,7 @@ impl EventSink {
         summary: String,
         detail: Option<Value>,
         questions: Vec<Question>,
+        form: Option<Value>,
     ) -> KernelResult<ApprovalId> {
         self.check_open()?;
         let id = ApprovalId(self.kernel.new_id());
@@ -560,6 +595,7 @@ impl EventSink {
             summary,
             detail,
             questions,
+            form,
             status: ApprovalStatus::Pending,
         };
         self.kernel

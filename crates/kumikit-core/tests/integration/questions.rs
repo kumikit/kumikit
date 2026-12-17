@@ -56,11 +56,11 @@ async fn questions_round_trip_through_core_and_wasm_provider() {
         let events = c.events_until("approval.requested").await;
         let approval = &events.last().unwrap()["data"]["approval"];
         let id = approval["id"].as_str().unwrap().to_owned();
-        assert_eq!(approval["questions"].as_array().unwrap().len(), 2);
-        assert_eq!(approval["questions"][0]["id"], "auth");
-        assert_eq!(approval["questions"][1]["multiSelect"], true);
+        assert_eq!(approval["form"]["type"], "object");
+        assert!(approval["form"]["properties"]["auth"].is_object());
+        assert_eq!(approval["form"]["properties"]["scopes"]["type"], "array");
 
-        // Answering without answers is refused and leaves the approval open.
+        // Answering without values is refused and leaves the approval open.
         let bad = c
             .request(
                 "thread.respondApproval",
@@ -76,10 +76,10 @@ async fn questions_round_trip_through_core_and_wasm_provider() {
                 json!({
                     "approval": id,
                     "decision": "allow_always",
-                    "answers": [
-                        { "question": "auth", "values": ["OAuth"] },
-                        { "question": "scopes", "values": ["read"] }
-                    ]
+                    "values": {
+                        "auth": "OAuth",
+                        "scopes": ["read"]
+                    }
                 }),
             )
             .await;
@@ -88,14 +88,14 @@ async fn questions_round_trip_through_core_and_wasm_provider() {
             "{always}"
         );
 
-        // Valid answers resolve the approval and reach the WASM guest.
-        let answers = json!([
-            { "question": "auth", "values": ["OAuth"] },
-            { "question": "scopes", "values": ["read", "custom-scope"] }
-        ]);
+        // Valid form values resolve the approval and reach the WASM guest.
+        let values = json!({
+            "auth": "OAuth",
+            "scopes": ["read", "custom-scope"]
+        });
         c.call(
             "thread.respondApproval",
-            json!({ "approval": id, "decision": "allow", "answers": answers }),
+            json!({ "approval": id, "decision": "allow", "values": values }),
         )
         .await;
 
@@ -105,7 +105,7 @@ async fn questions_round_trip_through_core_and_wasm_provider() {
             ["approval.resolved", "text.done", "turn.ended"]
         );
         assert_eq!(rest[0]["data"]["decision"], "allow");
-        assert_eq!(rest[0]["data"]["answers"], answers);
+        assert_eq!(rest[0]["data"]["values"], values);
         assert_eq!(
             rest[1]["data"]["text"],
             "answered: auth=OAuth;scopes=read,custom-scope"

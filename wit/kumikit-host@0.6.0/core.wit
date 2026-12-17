@@ -1,0 +1,11 @@
+package kumikit:host@0.6.0;
+
+/// Calls core protocol methods as the plugin (ADR 0052).
+/// Gated by `permissions.client` and `permissions.workspaces`.
+interface core {
+  use types.{error};
+
+  /// Calls a protocol method as the plugin. `params` and the result are JSON text.
+  /// Methods outside the plugin's granted `permissions.client` fail with `permission-denied`.
+  request: func(method: string, params: string) -> result<string, error>;
+}

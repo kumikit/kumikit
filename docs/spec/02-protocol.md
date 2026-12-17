@@ -236,6 +236,12 @@ and both sides ignore fields they do not know.
 | `usage.limits` | `provider?` | `providers`: `{ provider, limits?, observed? }` for every available provider in `provider.list` order, or the one asked for (`not_found` if unknown). `limits` is the latest snapshot (`{ plan?, account?, accountUrl?, windows }`, each window `{ id, label, group?, usedPercent (0–100), resetsAt?, model? }`); absent when none was reported or the provider said it has none. `observed` is when it was taken. |
 | `usage.refresh` | `provider` | `{ provider, limits?, observed }`. Asks the provider to read its plan limits now ([05](05-providers.md#usage-and-limits)). Within 60 s of the last refresh of that provider it returns the stored snapshot instead. `unsupported` for a provider without a reader (`ProviderInfo.readsLimits` absent), `plugin_failed` when the reader fails, `not_found` for an unknown provider. |
 
+### Additions in 0.25
+
+Contracts, the event bus, JSON Schema forms and contract calls
+([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)): see
+[Bus, forms and contract calls](#bus-forms-and-contract-calls) below.
+
 ### Additions in 0.24
 
 Client tools and port listing ([ADR 0051](../decisions/0051-client-tools-and-webview-automation.md),
@@ -344,7 +350,7 @@ Structured questions on approvals ([ADR 0047](../decisions/0047-structured-quest
 - `Approval` gains optional `questions`: a list of `{ id, header?, question, options: [{ label, description? }], multiSelect, allowOther }`. Omitted on plain approvals.
 - `thread.respondApproval` gains optional `answers`: `[{ question, values }]`. Required with `allow` when the approval has `questions` (one value for single-select; option labels, plus at most one written answer when `allowOther` is true); refused on plain approvals, on `deny`, and with `allow_always`.
 - `approval.resolved` gains optional `answers`, carrying the accepted answers when an approval with `questions` was resolved with `allow`.
-- Forms replace `questions` and `answers` ([planned](#planned-bus-forms-and-contract-calls)).
+- Replaced by forms ([Bus, forms and contract calls](#bus-forms-and-contract-calls)); kept through C2 for pre-0.6 adapters.
 
 ### Additions in 0.19
 
@@ -648,8 +654,8 @@ can follow it without polling:
   counts from 1 within the subscription.
 - A listener that falls behind gets every provider's `usage.limits` again, so it
   converges.
-- Plan limits move to the `contract:kumikit.usage@1/limits` bus topic; `usage.recorded`
-  stays ([planned](#planned-bus-forms-and-contract-calls)).
+- Plan limits moved to the `contract:kumikit.usage@1/limits` bus topic; `usage.recorded`
+  stays ([Bus, forms and contract calls](#bus-forms-and-contract-calls)).
 
 ### Plugin topics
 
@@ -670,8 +676,8 @@ carry live JSON events published by an enabled core plugin (since 0.15;
   subscription. Late subscribers read current state through a plugin method.
 - Workspace-scoped topics deliver only events published for that workspace; an unknown
   workspace gives `not_found`.
-- Plugin topics join the bus, with retained values and contract topics, and their kind
-  becomes `bus.message` ([planned](#planned-bus-forms-and-contract-calls)).
+- Plugin topics are now part of the bus, with retained values and contract topics, and
+  deliver as `bus.message` ([Bus, forms and contract calls](#bus-forms-and-contract-calls)).
 
 The rules below are for thread topics.
 
@@ -688,13 +694,12 @@ Delivery rules:
 
 Event kinds are listed in [03-kernel.md](03-kernel.md#thread-events).
 
-## Planned: bus, forms and contract calls
+## Bus, forms and contract calls
 
-> **Planned ([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md), lands
-> in C2 as one minor version).** Not implemented yet. C3 then removes, in one major
-> change, what this replaces: `usage.limits`, `usage.refresh`, the `usage.limits` kind of
-> the usage topic, `ProviderInfo.readsLimits`, the `plugin.topic` kind and the
-> `questions` and `answers` fields.
+> **Since protocol 0.25 ([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)).**
+> C3 removes, in one major change, what this replaces: `usage.limits`, `usage.refresh`,
+> the `usage.limits` kind of the usage topic, `ProviderInfo.readsLimits`, the
+> `plugin.topic` kind and the `questions` and `answers` fields.
 
 **Bus topics.** Clients subscribe with `events.subscribe { topic, after: 0 }` to:
 

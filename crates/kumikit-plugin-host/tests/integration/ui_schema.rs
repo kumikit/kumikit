@@ -130,3 +130,20 @@ fn automation_and_client_tools_validate() {
         assert!(!v.is_valid(&bad), "{name} should be refused");
     }
 }
+
+#[test]
+fn requires_uses_and_contract_button_topic_validate() {
+    let v = validator();
+    let mut m = manifest("test-plugins/ui-panel/plugin.toml");
+    m["requires"] = serde_json::json!({ "uses": ["kumikit.usage@1"] });
+    m["contributes"]["slots"] = serde_json::json!([
+        {
+            "slot": "statusbar.button",
+            "id": "meter",
+            "title": "Plan limits",
+            "topic": { "contract": "kumikit.usage@1", "name": "limits", "scope": "core" }
+        }
+    ]);
+    let errors: Vec<String> = v.iter_errors(&m).map(|e| e.to_string()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}

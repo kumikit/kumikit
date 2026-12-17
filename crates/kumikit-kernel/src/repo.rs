@@ -187,6 +187,7 @@ pub fn workspace_delete(conn: &Connection, id: &WorkspaceId) -> KernelResult<Vec
     )?;
     conn.execute("DELETE FROM threads WHERE workspace = ?1", [wid])?;
     conn.execute("DELETE FROM plugin_workspaces WHERE workspace = ?1", [wid])?;
+    conn.execute("DELETE FROM bus_retained WHERE scope = ?1", [wid])?;
     conn.execute("DELETE FROM workspaces WHERE id = ?1", [wid])?;
     Ok(rows.into_iter().map(|r| r.public()).collect())
 }
@@ -878,9 +879,10 @@ pub fn append_event(
             } else {
                 Some(serde_json::to_string(&a.questions)?)
             };
+            let form = a.form.as_ref().map(Value::to_string);
             conn.execute(
-                "INSERT INTO approvals (id, thread, turn, kind, summary, detail, status, questions)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7)",
+                "INSERT INTO approvals (id, thread, turn, kind, summary, detail, status, questions, form)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7, ?8)",
                 params![
                     a.id.as_str(),
                     thread.as_str(),
@@ -888,7 +890,8 @@ pub fn append_event(
                     a.kind,
                     a.summary,
                     a.detail.as_ref().map(Value::to_string),
-                    questions
+                    questions,
+                    form
                 ],
             )?;
         }
@@ -1265,7 +1268,7 @@ pub fn pending_approvals_of_turn(
 pub fn approval_get(conn: &Connection, id: &ApprovalId) -> KernelResult<Option<ApprovalRow>> {
     let row = conn
         .query_row(
-            "SELECT thread, turn, status, questions FROM approvals WHERE id = ?1",
+            "SELECT thread, turn, status, questions, form FROM approvals WHERE id = ?1",
             [id.as_str()],
             |r| {
                 Ok((
@@ -1273,22 +1276,28 @@ pub fn approval_get(conn: &Connection, id: &ApprovalId) -> KernelResult<Option<A
                     TurnId(r.get(1)?),
                     r.get::<_, String>(2)?,
                     r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<String>>(4)?,
                 ))
             },
         )
         .optional()?;
-    let Some((thread, turn, status, questions)) = row else {
+    let Some((thread, turn, status, questions, form)) = row else {
         return Ok(None);
     };
     let questions = match questions {
         Some(json) => serde_json::from_str(&json)?,
         None => Vec::new(),
     };
+    let form = match form {
+        Some(json) => Some(serde_json::from_str(&json)?),
+        None => None,
+    };
     Ok(Some(ApprovalRow {
         thread,
         turn,
         status,
         questions,
+        form,
     }))
 }
 
@@ -1303,6 +1312,8 @@ pub struct ApprovalRow {
     pub status: String,
     /// The questions it asks (ADR 0047); empty for a plain approval.
     pub questions: Vec<kumikit_protocol::model::Question>,
+    /// The JSON Schema form it asks (ADR 0052); `None` for a plain approval.
+    pub form: Option<Value>,
 }
 
 /// Reads a core-level configuration value by key.

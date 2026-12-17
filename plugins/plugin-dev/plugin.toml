@@ -6,11 +6,10 @@ description = "Gives agents Kumikit's plugin authoring guides, schemas, WIT and 
 license = "MIT"
 repository = "https://github.com/kumikit/kumikit"
 kind = ["tool"]
-api = "^0.2"
+api = "^0.6"
 
 [runtime]
 wasm = "plugin.wasm"
-worlds = ["kumikit:tool/plugin@0.1.0"]
 
 # No permissions: it only returns text built into it.
 [permissions]

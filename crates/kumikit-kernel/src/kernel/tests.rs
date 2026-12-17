@@ -85,6 +85,7 @@ fn requested(thread: &ThreadId, turn: &str, id: &str) -> ThreadEvent {
             summary: "run it".into(),
             detail: None,
             questions: Vec::new(),
+            form: None,
             status: ApprovalStatus::Pending,
         },
     })
@@ -352,6 +353,7 @@ async fn snapshot_matches_derived_status() {
                 by: None,
                 plugin: None,
                 answers: None,
+                values: None,
             }),
         )
         .await
@@ -386,6 +388,7 @@ async fn log_invariants_are_enforced() {
         by: None,
         plugin: None,
         answers: None,
+        values: None,
     });
     e.kernel.append(&t, resolve.clone()).await.unwrap();
     let err = e.kernel.append(&t, resolve).await.unwrap_err();

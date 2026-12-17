@@ -16,15 +16,14 @@ wasmtime::component::bindgen!({
     inline: "
         package test:hello;
         world hello {
-          import kumikit:host/log@0.2.0;
-          import kumikit:host/kv@0.2.0;
-          export kumikit:plugin/lifecycle@0.2.0;
-          export kumikit:plugin/rpc@0.2.0;
-          export kumikit:plugin/commands@0.2.0;
-          export kumikit:plugin/timers@0.2.0;
+          import kumikit:host/log@0.6.0;
+          import kumikit:host/kv@0.6.0;
+          export kumikit:plugin/lifecycle@0.6.0;
+          export kumikit:plugin/rpc@0.6.0;
+          export kumikit:plugin/subscriber@0.6.0;
         }
     ",
-    path: ["../../wit/kumikit-host@0.2.0", "../../wit/kumikit-plugin@0.2.0"],
+    path: ["../../wit/kumikit-host@0.6.0", "../../wit/kumikit-plugin@0.6.0"],
     world: "test:hello/hello",
     imports: { default: async },
     exports: { default: async },

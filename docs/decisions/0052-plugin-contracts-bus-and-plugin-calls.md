@@ -343,7 +343,7 @@ becomes `0.6`.
   `process`, `pty`, `files`, `search`, `timers`) plus `bus`, `plugins`, `core` and
   `events`.
 - `kumikit:plugin@0.6.0`: the exports `lifecycle`, `rpc`, `subscriber` and `provider`, the
-  provider-only import `input` (steering), and two worlds, `plugin` and `provider`.
+  provider-only import `input` (steering), and two worlds, `plugin` and `provider-plugin`.
 - **`rpc.handle` carries every call into a plugin.** Besides plugin methods it receives:
   - `tool/<name>` for a tool gateway call (params: the tool input; result:
     `{ text, structured?, isError? }`);
@@ -591,7 +591,7 @@ world plugin {
   export subscriber;
 }
 
-world provider {
+world provider-plugin {
   include plugin;
   import input;
   export provider;
@@ -757,9 +757,9 @@ same:
   kernel's plan limits), [ADR 0040](0040-core-capabilities-for-ui-facing-plugins.md)
   (plugin topics and `confirm`) and [ADR 0047](0047-structured-questions-on-approvals.md)
   (the `kumikit:ask` package and `questions` fields). Their behavior for users stays.
-- Spec: [02](../spec/02-protocol.md#planned-bus-forms-and-contract-calls),
-  [03](../spec/03-kernel.md#planned-bus-plugin-calls-and-corerequest),
-  [04](../spec/04-plugin-host.md#planned-plugin-api-06),
-  [05](../spec/05-providers.md#planned-providers-on-plugin-api-06) and
-  [07](../spec/07-ui-plugins.md#planned-contracts-for-ui-plugins) describe the new
-  behavior, marked *planned* until C2 lands.
+- Spec: [02](../spec/02-protocol.md#bus-forms-and-contract-calls),
+  [03](../spec/03-kernel.md#bus-plugin-calls-and-corerequest),
+  [04](../spec/04-plugin-host.md#plugin-api-06),
+  [05](../spec/05-providers.md#providers-on-plugin-api-06) and
+  [07](../spec/07-ui-plugins.md#contracts-for-ui-plugins) describe the new
+  behavior.

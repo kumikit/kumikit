@@ -1,0 +1,26 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "method": "events.event",
+    "params": {
+      "topic": "contract:example.usage@1/limits",
+      "seq": 1,
+      "time": "2026-12-16T10:00:00.000Z",
+      "kind": "bus.message",
+      "data": {
+        "publisher": "example.usage",
+        "kind": "snapshot",
+        "key": "example.usage/example.agent/main",
+        "data": {
+          "provider": "example.agent/main",
+          "limits": {
+            "plan": "Pro",
+            "windows": []
+          },
+          "observed": "2026-12-16T10:00:00.000Z"
+        },
+        "retained": true
+      }
+    }
+  }
+]

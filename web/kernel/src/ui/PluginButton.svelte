@@ -33,10 +33,10 @@
     if (!conn) return;
     const ws = scope?.workspace ?? kernel.activeTab?.workspace;
     if (spec.scope === 'workspace' && !ws) return;
-    const topic =
-      spec.scope === 'workspace' ? `plugin:${spec.plugin}/${spec.name}/${ws}` : `plugin:${spec.plugin}/${spec.name}`;
+    const base = 'contract' in spec ? `contract:${spec.contract}/${spec.name}` : `plugin:${spec.plugin}/${spec.name}`;
+    const topic = spec.scope === 'workspace' ? `${base}/${ws}` : base;
     return conn.subscribe(topic, 0, (e) => {
-      if (e.kind !== 'plugin.topic') return;
+      if (e.kind !== 'bus.message' && e.kind !== 'plugin.topic') return;
       const d = e.data.data as { text?: unknown; tooltip?: unknown } | null | undefined;
       if (typeof d?.text === 'string') liveText = d.text.slice(0, 40);
       if (typeof d?.tooltip === 'string') liveTooltip = d.tooltip.slice(0, 200);

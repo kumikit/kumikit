@@ -16,7 +16,10 @@ use serde::Deserialize;
 use crate::engine::{CALL_TIMEOUT_CAP, MEMORY_CAP};
 
 /// The kernel plugin API version; a manifest's `api` range must include it.
-pub const PLUGIN_API: semver::Version = semver::Version::new(0, 2, 0);
+pub const PLUGIN_API: semver::Version = semver::Version::new(0, 6, 0);
+/// Previous plugin API kept working through adapters during C2.
+// C3: remove
+pub const LEGACY_PLUGIN_API: semver::Version = semver::Version::new(0, 2, 0);
 
 /// The base world.
 pub const WORLD_PLUGIN: &str = "kumikit:plugin/plugin@0.2.0";
@@ -203,6 +206,21 @@ pub enum Files {
     Workspace,
 }
 
+/// A bus topic subscription requested in `[permissions] subscribe` (ADR 0052).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubscribeEntry {
+    /// Full topic string (`contract:<id>/<name>`, `plugin:<id>/<name>`, or `kernel:<name>`).
+    pub topic: String,
+    /// When true (the default), a message activates the plugin if it is not loaded.
+    #[serde(default = "default_true")]
+    pub activate: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 /// `[permissions]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
@@ -225,15 +243,21 @@ pub struct Permissions {
     /// Whether it may hand other plugins' tools to its agent.
     #[serde(default)]
     pub tools: bool,
-    /// Client operations (`kumikit:host/client`).
+    /// Client operations (`kumikit:host/client` / `core.request`).
     #[serde(default)]
     pub client: Vec<String>,
-    /// Where client operations may act.
+    /// Where client operations and `kernel:` subscriptions may act.
     #[serde(default)]
     pub workspaces: WorkspacesAccess,
     /// Whether it may run on a schedule.
     #[serde(default)]
     pub schedules: bool,
+    /// Contracts whose topics it reads (`bus.current`) and whose methods it calls (`plugins.*`).
+    #[serde(default)]
+    pub uses: Vec<String>,
+    /// Bus topics delivered to `subscriber.on-event`.
+    #[serde(default)]
+    pub subscribe: Vec<SubscribeEntry>,
 }
 
 /// `permissions.workspaces`.
@@ -284,6 +308,15 @@ impl Permissions {
                 WorkspacesAccess::All => kumikit_kernel::grants::WorkspacesGrant::All,
             },
             schedules: self.schedules,
+            uses: self.uses.iter().cloned().collect(),
+            subscribe: self
+                .subscribe
+                .iter()
+                .map(|s| kumikit_kernel::grants::SubscribeGrant {
+                    topic: s.topic.clone(),
+                    activate: s.activate,
+                })
+                .collect(),
         }
     }
 }
@@ -325,6 +358,23 @@ pub struct Contributes {
     /// Tools for the tool gateway.
     #[serde(default)]
     pub tools: Vec<ToolEntry>,
+    /// Contracts this plugin provides (topics it publishes and methods it serves; ADR 0052).
+    #[serde(default)]
+    pub contracts: Vec<ContractEntry>,
+}
+
+/// A contract this plugin provides in `[contributes] contracts` (ADR 0052).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContractEntry {
+    /// Contract id (`<publisher>.<name>@<major>`).
+    pub id: String,
+    /// Topic names from this contract that the plugin publishes.
+    #[serde(default)]
+    pub topics: Vec<String>,
+    /// Method names from this contract that the plugin serves.
+    #[serde(default)]
+    pub methods: Vec<String>,
 }
 
 /// Whether a tool only reads.
@@ -536,11 +586,20 @@ impl Manifest {
         semver::Version::parse(&self.version).ok()
     }
 
+    /// Whether this manifest targets plugin API 0.6 (`api` accepts [`PLUGIN_API`]).
+    pub fn is_api_0_6(&self) -> bool {
+        semver::VersionReq::parse(&self.api).is_ok_and(|req| req.matches(&PLUGIN_API))
+    }
+
     /// The world to link the component as: the provider world if it is declared,
-    /// otherwise the base world. `None` for a plugin without a component.
+    /// otherwise the base world. `None` for a plugin without a component or for a 0.6
+    /// component whose world is read from its exports instead of `runtime.worlds`.
     pub fn world(&self) -> Option<&'static str> {
         let rt = self.runtime.as_ref()?;
         rt.wasm.as_ref()?;
+        if rt.worlds.is_empty() && self.is_api_0_6() {
+            return None;
+        }
         Some(if rt.worlds.iter().any(|w| w == WORLD_PROVIDER) {
             WORLD_PROVIDER
         } else if rt.worlds.iter().any(|w| w == WORLD_TOOL) {
@@ -588,6 +647,21 @@ impl Manifest {
                 WorkspacesAccess::All => kumikit_protocol::methods::WorkspacesAccess::All,
             },
             schedules: self.permissions.schedules,
+            uses: sorted(&self.permissions.uses),
+            subscribe: {
+                let mut v: Vec<_> = self
+                    .permissions
+                    .subscribe
+                    .iter()
+                    .map(|s| kumikit_protocol::methods::SubscribePermission {
+                        topic: s.topic.clone(),
+                        activate: s.activate,
+                    })
+                    .collect();
+                v.sort();
+                v.dedup();
+                v
+            },
             limits: (l.memory_mb.is_some() || l.call_timeout_s.is_some()).then_some(PLimits {
                 memory_mb: l.memory_mb,
                 call_timeout_s: l.call_timeout_s,
@@ -636,14 +710,22 @@ impl Manifest {
                 self.version
             ));
         }
-        match semver::VersionReq::parse(&self.api) {
-            Ok(req) if req.matches(&PLUGIN_API) => {}
-            Ok(_) => p.push(format!(
-                "api `{}` does not include this core's plugin API {PLUGIN_API}",
-                self.api
-            )),
-            Err(_) => p.push(format!("api `{}` is not a version range", self.api)),
-        }
+        let api_0_6 = match semver::VersionReq::parse(&self.api) {
+            Ok(req) if req.matches(&PLUGIN_API) => true,
+            // C3: remove
+            Ok(req) if req.matches(&LEGACY_PLUGIN_API) => false,
+            Ok(_) => {
+                p.push(format!(
+                    "api `{}` does not include this core's plugin API {PLUGIN_API}",
+                    self.api
+                ));
+                false
+            }
+            Err(_) => {
+                p.push(format!("api `{}` is not a version range", self.api));
+                false
+            }
+        };
         if self.kind.is_empty() {
             p.push("kind is empty".into());
         }
@@ -676,7 +758,7 @@ impl Manifest {
                         }
                     }
                 }
-                if rt.worlds.is_empty() {
+                if rt.worlds.is_empty() && !api_0_6 {
                     p.push("runtime.worlds is empty".into());
                 }
                 for w in &rt.worlds {
@@ -711,6 +793,12 @@ impl Manifest {
             }
         }
 
+        let implicit_0_6_worlds = api_0_6
+            && self
+                .runtime
+                .as_ref()
+                .is_some_and(|rt| rt.wasm.is_some() && rt.worlds.is_empty());
+
         let mut provider_ids = BTreeSet::new();
         for entry in &self.contributes.providers {
             if !is_word(&entry.id) {
@@ -727,7 +815,7 @@ impl Manifest {
             }
             match entry.backend.len() {
                 0 => {
-                    if !worlds.contains(WORLD_PROVIDER) {
+                    if !implicit_0_6_worlds && !worlds.contains(WORLD_PROVIDER) {
                         p.push(format!(
                             "provider `{}` has no backend key, so the plugin must implement {WORLD_PROVIDER}",
                             entry.id
@@ -764,7 +852,7 @@ impl Manifest {
             if !keys.insert(b.key.as_str()) {
                 p.push(format!("provider backend key `{}` appears twice", b.key));
             }
-            if !worlds.contains(WORLD_PROVIDER) {
+            if !implicit_0_6_worlds && !worlds.contains(WORLD_PROVIDER) {
                 p.push(format!(
                     "a plugin that serves provider backends must implement {WORLD_PROVIDER}"
                 ));
@@ -862,6 +950,7 @@ impl Manifest {
             }
         }
         if !self.contributes.tools.is_empty()
+            && !implicit_0_6_worlds
             && !self
                 .runtime
                 .as_ref()
@@ -870,9 +959,75 @@ impl Manifest {
             p.push(format!("a plugin with tools must implement {WORLD_TOOL}"));
         }
         if self.runtime.is_none()
-            && !(self.contributes.methods.is_empty() && self.contributes.commands.is_empty())
+            && !(self.contributes.methods.is_empty()
+                && self.contributes.commands.is_empty()
+                && self.contributes.contracts.is_empty())
         {
-            p.push("methods and commands need a runtime".into());
+            p.push("methods, commands and contracts need a runtime".into());
+        }
+
+        let pkg_contracts = package
+            .map(|dir| crate::contracts::load_package_contracts(&self.id, dir, &mut p))
+            .unwrap_or_default();
+        let find_contract = |id: &str| {
+            pkg_contracts
+                .get(id)
+                .or_else(|| crate::contracts::builtin_contracts().get(id))
+        };
+
+        let mut seen_contracts = BTreeSet::new();
+        for c in &self.contributes.contracts {
+            if !crate::contracts::is_contract_id(&c.id) {
+                p.push(format!(
+                    "contributes.contracts id `{}` must be `<publisher>.<name>@<major>`",
+                    c.id
+                ));
+                continue;
+            }
+            if !seen_contracts.insert(c.id.as_str()) {
+                p.push(format!("contributes.contracts `{}` appears twice", c.id));
+            }
+            if c.topics.is_empty() && c.methods.is_empty() {
+                p.push(format!(
+                    "contributes.contracts `{}` must list at least one topic or method",
+                    c.id
+                ));
+            }
+            let schema = find_contract(&c.id);
+            let mut seen_t = BTreeSet::new();
+            for t in &c.topics {
+                if !crate::contracts::is_member_name(t) {
+                    p.push(format!(
+                        "contract `{}` topic `{t}` must match `[a-z][a-z0-9-]*`",
+                        c.id
+                    ));
+                }
+                if !seen_t.insert(t.as_str()) {
+                    p.push(format!("contract `{}` topic `{t}` appears twice", c.id));
+                }
+                if let Some(s) = schema
+                    && !s.topics.contains_key(t)
+                {
+                    p.push(format!("contract `{}` has no topic `{t}`", c.id));
+                }
+            }
+            let mut seen_m = BTreeSet::new();
+            for m in &c.methods {
+                if !crate::contracts::is_member_name(m) {
+                    p.push(format!(
+                        "contract `{}` method `{m}` must match `[a-z][a-z0-9-]*`",
+                        c.id
+                    ));
+                }
+                if !seen_m.insert(m.as_str()) {
+                    p.push(format!("contract `{}` method `{m}` appears twice", c.id));
+                }
+                if let Some(s) = schema
+                    && !s.methods.contains_key(m)
+                {
+                    p.push(format!("contract `{}` has no method `{m}`", c.id));
+                }
+            }
         }
 
         for trigger in &self.activation.on {
@@ -940,6 +1095,82 @@ impl Manifest {
         for s in &self.permissions.secrets {
             if !is_secret_name(s) {
                 p.push(format!("secret name `{s}` is not valid"));
+            }
+        }
+        let mut uses_set = BTreeSet::new();
+        for c in &self.permissions.uses {
+            if !crate::contracts::is_contract_id(c) {
+                p.push(format!(
+                    "permissions.uses entry `{c}` must be `<publisher>.<name>@<major>`"
+                ));
+            } else {
+                uses_set.insert(c.as_str());
+            }
+        }
+        if !self.permissions.subscribe.is_empty() && self.runtime.is_none() {
+            p.push("permissions.subscribe needs a runtime".into());
+        }
+        let mut seen_sub = BTreeSet::new();
+        for sub in &self.permissions.subscribe {
+            if !seen_sub.insert(sub.topic.as_str()) {
+                p.push(format!(
+                    "permissions.subscribe topic `{}` appears twice",
+                    sub.topic
+                ));
+            }
+            if let Some(rest) = sub.topic.strip_prefix("contract:") {
+                match rest.split_once('/') {
+                    Some((cid, name))
+                        if crate::contracts::is_contract_id(cid)
+                            && crate::contracts::is_member_name(name) =>
+                    {
+                        if !uses_set.contains(cid) {
+                            p.push(format!(
+                                "permissions.subscribe topic `{}` needs `{cid}` in permissions.uses",
+                                sub.topic
+                            ));
+                        }
+                        if let Some(s) = find_contract(cid)
+                            && !s.topics.contains_key(name)
+                        {
+                            p.push(format!(
+                                "permissions.subscribe topic `{}`: contract `{cid}` has no topic `{name}`",
+                                sub.topic
+                            ));
+                        }
+                    }
+                    _ => p.push(format!(
+                        "permissions.subscribe topic `{}` must be `contract:<contract id>/<name>`",
+                        sub.topic
+                    )),
+                }
+            } else if let Some(rest) = sub.topic.strip_prefix("plugin:") {
+                match rest.split_once('/') {
+                    Some((pid, name)) if is_plugin_id(pid) && is_name(name) => {}
+                    _ => p.push(format!(
+                        "permissions.subscribe topic `{}` must be `plugin:<plugin id>/<name>`",
+                        sub.topic
+                    )),
+                }
+            } else if let Some(name) = sub.topic.strip_prefix("kernel:") {
+                if !crate::contracts::KERNEL_TOPICS.contains(&name) {
+                    p.push(format!(
+                        "permissions.subscribe topic `{}` is not a known kernel topic (known: {})",
+                        sub.topic,
+                        crate::contracts::KERNEL_TOPICS.join(", ")
+                    ));
+                }
+                if self.permissions.workspaces == WorkspacesAccess::None {
+                    p.push(format!(
+                        "permissions.subscribe topic `{}` needs permissions.workspaces = \"linked\" or \"all\"",
+                        sub.topic
+                    ));
+                }
+            } else {
+                p.push(format!(
+                    "permissions.subscribe topic `{}` must start with `contract:`, `plugin:` or `kernel:`",
+                    sub.topic
+                ));
             }
         }
         if let Some(mb) = self.limits.memory_mb {

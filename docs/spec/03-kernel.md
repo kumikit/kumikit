@@ -149,9 +149,10 @@ Decided in [ADR 0035](../decisions/0035-usage-statistics-and-plan-limits.md).
   - an account URL is kept only if it is `https`.
 - **Refresh.** `usage.refresh` calls the provider's reader at most once per 60 s
   (concurrent calls wait for one read). Nothing reads limits on a timer.
-- Plan limits move out of the kernel into the `kumikit.usage@1` contract and the
-  `kumikit.usage` plugin ([planned](#planned-bus-plugin-calls-and-corerequest),
-  [ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)).
+- Plan limits live in the `kumikit.usage@1` contract and the bundled `kumikit.usage`
+  plugin ([Bus, plugin calls and `core.request`](#bus-plugin-calls-and-corerequest),
+  [ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)); the kernel
+  limits methods stay only until C3 removes them.
 
 ## Storage
 
@@ -284,7 +285,8 @@ plugin sends carry `from { plugin }` in `turn.started`; approvals it answers car
 `plugin` in `approval.resolved`; it cannot answer `allow_always`. Subscriptions are
 resources with a `wasi:io` pollable, so a plugin can wait on several things at once.
 `core.request` replaces this interface, with the same grants
-([planned](#planned-bus-plugin-calls-and-corerequest)).
+([Bus, plugin calls and `core.request`](#bus-plugin-calls-and-corerequest)); pre-0.6
+adapters route the legacy imports through it until C3 removes them.
 
 `kumikit:threads@0.2.0` adds to this:
 
@@ -430,16 +432,17 @@ Decided in [ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.
 - When called with no client attached (for example from a schedule) or when the calling
   connection closes before answering, `confirm.ask` fails with `cancelled`.
 - `events.ask` replaces `confirm.ask`, with an optional form
-  ([planned](#planned-bus-plugin-calls-and-corerequest)).
+  ([Bus, plugin calls and `core.request`](#bus-plugin-calls-and-corerequest)); the
+  pre-0.6 `confirm.ask` adapter routes through the same dialog path until C3 removes it.
 
-## Planned: bus, plugin calls and `core.request`
+## Bus, plugin calls and `core.request`
 
-> **Planned ([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md), lands
-> in C2).** Not implemented yet. It replaces the kernel's plan limits, the client
-> interface and confirmations above, which C3 removes.
+> **Since plugin API 0.6 ([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)).**
+> Replaces the kernel's plan limits, the client interface and confirmations above; C3
+> removes the superseded pre-0.6 paths and adapters.
 
 The kernel routes and stores data it does not understand. It names no contract
-([04](04-plugin-host.md#planned-plugin-api-06)).
+([04](04-plugin-host.md#plugin-api-06)).
 
 ### Bus and retained store
 

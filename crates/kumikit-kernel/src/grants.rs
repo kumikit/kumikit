@@ -30,6 +30,21 @@ pub enum WorkspacesGrant {
     All,
 }
 
+/// A bus topic subscription granted to a plugin (ADR 0052).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscribeGrant {
+    /// Full topic string (`contract:<id>/<name>`, `plugin:<id>/<name>`, or `kernel:<name>`).
+    pub topic: String,
+    /// When true (the default), a message activates the plugin if it is not loaded.
+    #[serde(default = "default_true")]
+    pub activate: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 /// The permissions granted to a plugin. The default grants nothing. Stored as JSON in
 /// the `plugins` table.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -47,12 +62,16 @@ pub struct Grants {
     pub secrets: BTreeSet<String>,
     /// Whether it may hand tools contributed by other plugins to its agent.
     pub tools: bool,
-    /// Client operations it may perform (`kumikit:host/client`).
+    /// Client operations it may perform (`kumikit:host/client` / `core.request`).
     pub client: BTreeSet<String>,
-    /// Where those operations may act.
+    /// Where those operations and `kernel:` subscriptions may act.
     pub workspaces: WorkspacesGrant,
     /// Whether it may run on a schedule.
     pub schedules: bool,
+    /// Contracts whose topics it may read (`bus.current`) and whose methods it may call.
+    pub uses: BTreeSet<String>,
+    /// Bus topics delivered to `subscriber.on-event`.
+    pub subscribe: BTreeSet<SubscribeGrant>,
 }
 
 impl Grants {
@@ -74,5 +93,15 @@ impl Grants {
     /// Whether the secret `name` may be read.
     pub fn may_read_secret(&self, name: &str) -> bool {
         self.secrets.contains(name)
+    }
+
+    /// Whether the plugin may read topics of and call methods on `contract`.
+    pub fn may_use(&self, contract: &str) -> bool {
+        self.uses.contains(contract)
+    }
+
+    /// The subscription grant for `topic`, if granted.
+    pub fn subscription(&self, topic: &str) -> Option<&SubscribeGrant> {
+        self.subscribe.iter().find(|s| s.topic == topic)
     }
 }

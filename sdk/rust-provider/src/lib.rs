@@ -1,110 +1,70 @@
 //! Guest-side SDK for Kumikit provider plugins: the world
-//! `kumikit:provider/plugin@0.2.0` (`docs/spec/05-providers.md`), on top of the
-//! `kumikit-plugin` crate, whose types it shares.
+//! `kumikit:plugin/provider-plugin@0.6.0` (`docs/spec/05-providers.md`, ADR 0052), on top
+//! of the `kumikit-plugin` crate, whose types it shares.
 //!
 //! Export a type implementing [`Plugin`] and [`Provider`] with [`export_provider!`].
 //! Like `kumikit-plugin`, it builds natively too; the export macro expands to nothing
 //! off `wasm32`.
 #![deny(missing_docs)]
 
-pub use kumikit_plugin::http;
 pub use kumikit_plugin::{
-    CallContext, Child, CommandResult, Error, ErrorCode, ExitStatus, Plugin, SpawnRequest,
-    WorkspaceRef, kv, log, process, secrets, settings,
+    BusEvent, CallContext, Caller, Child, CommandResult, Error, ErrorCode, ExitStatus, Plugin,
+    ProviderRef, SpawnRequest, TimerParams, ToolResult, WorkspaceRef, bus, contracts, core, events,
+    files, http, kv, log, plugins, poll, process, pty, search, secrets, settings, timers,
 };
 
-/// Generated bindings for the provider world. Interfaces it shares with the base world
-/// are the base world's types.
+/// Generated bindings for `kumikit:plugin/provider-plugin@0.6.0`. Interfaces shared with
+/// `kumikit:plugin/plugin@0.6.0` use `kumikit-plugin`'s types.
 #[allow(missing_docs, clippy::all, unsafe_code)]
 pub mod bindings {
     wit_bindgen::generate!({
-        path: [
-            "wit/kumikit-host@0.2.0",
-            "wit/kumikit-plugin@0.2.0",
-            "wit/kumikit-provider@0.2.0",
-        ],
-        world: "kumikit:provider/plugin",
+        path: ["wit/kumikit-host@0.6.0", "wit/kumikit-plugin@0.6.0"],
+        world: "kumikit:plugin/provider-plugin",
         pub_export_macro: true,
         export_macro_name: "__export_provider_world",
         default_bindings_module: "kumikit_provider::bindings",
         with: {
-            "kumikit:host/types@0.2.0": kumikit_plugin::bindings::kumikit::host::types,
-            "kumikit:host/log@0.2.0": kumikit_plugin::bindings::kumikit::host::log,
-            "kumikit:host/kv@0.2.0": kumikit_plugin::bindings::kumikit::host::kv,
-            "kumikit:host/process@0.2.0": kumikit_plugin::bindings::kumikit::host::process,
-            "kumikit:host/secrets@0.2.0": kumikit_plugin::bindings::kumikit::host::secrets,
-            "kumikit:host/settings@0.2.0": kumikit_plugin::bindings::kumikit::host::settings,
-            "kumikit:plugin/types@0.2.0": kumikit_plugin::bindings::kumikit::plugin::types,
+            "wasi:io/poll@0.2.12": kumikit_plugin::poll,
+            "kumikit:host/types@0.6.0": kumikit_plugin::bindings::kumikit::host::types,
+            "kumikit:host/log@0.6.0": kumikit_plugin::bindings::kumikit::host::log,
+            "kumikit:host/kv@0.6.0": kumikit_plugin::bindings::kumikit::host::kv,
+            "kumikit:host/secrets@0.6.0": kumikit_plugin::bindings::kumikit::host::secrets,
+            "kumikit:host/settings@0.6.0": kumikit_plugin::bindings::kumikit::host::settings,
+            "kumikit:host/process@0.6.0": kumikit_plugin::bindings::kumikit::host::process,
+            "kumikit:host/pty@0.6.0": kumikit_plugin::bindings::kumikit::host::pty,
+            "kumikit:host/files@0.6.0": kumikit_plugin::bindings::kumikit::host::files,
+            "kumikit:host/search@0.6.0": kumikit_plugin::bindings::kumikit::host::search,
+            "kumikit:host/timers@0.6.0": kumikit_plugin::bindings::kumikit::host::timers,
+            "kumikit:host/bus@0.6.0": kumikit_plugin::bindings::kumikit::host::bus,
+            "kumikit:host/plugins@0.6.0": kumikit_plugin::bindings::kumikit::host::plugins,
+            "kumikit:host/core@0.6.0": kumikit_plugin::bindings::kumikit::host::core,
+            "kumikit:host/events@0.6.0": kumikit_plugin::bindings::kumikit::host::events,
+            "kumikit:plugin/types@0.6.0": kumikit_plugin::bindings::kumikit::plugin::types,
         },
         generate_all,
     });
 }
 
-/// Generated bindings for `kumikit:turn/steering@0.1.0`, the steering import (ADR 0028).
-/// A provider that uses [`steering`] must list `kumikit:turn/provider@0.1.0` in its
-/// manifest's `runtime.worlds`, next to `kumikit:provider/plugin@0.2.0`.
-#[allow(missing_docs, clippy::all, unsafe_code)]
-pub mod turn_bindings {
-    wit_bindgen::generate!({
-        path: [
-            "wit/kumikit-host@0.2.0",
-            "wit/kumikit-plugin@0.2.0",
-            "wit/kumikit-provider@0.2.0",
-            "wit/kumikit-turn@0.1.0",
-        ],
-        world: "kumikit:turn/steering",
-        with: {
-            "kumikit:host/types@0.2.0": kumikit_plugin::bindings::kumikit::host::types,
-            "kumikit:host/process@0.2.0": kumikit_plugin::bindings::kumikit::host::process,
-            "kumikit:provider/types@0.2.0": crate::bindings::kumikit::provider::types,
-        },
-        generate_all,
-    });
-}
+#[doc(hidden)]
+pub use bindings::__export_provider_world;
+pub use bindings::exports::kumikit::plugin::provider::Guest as Provider;
+#[doc(hidden)]
+pub use kumikit_plugin::__forward_plugin_exports;
+pub use kumikit_plugin::bindings::kumikit::plugin::types::{
+    McpServer, Model, ModelOption, OptionValue, SessionConfig, UserInput,
+};
+pub use kumikit_plugin::events::{
+    Answer, AskRequest, Event, FileChanged, LimitReached, ModelUsage, PluginEvent, ToolFinished,
+    ToolOutput, ToolStarted, Usage,
+};
 
-/// Generated bindings for `kumikit:session/provider-events@0.1.0` (slash commands and
-/// usage limits, M7 steps 7-8).
-#[allow(missing_docs, clippy::all, unsafe_code)]
-pub mod session_bindings {
-    wit_bindgen::generate!({
-        path: [
-            "wit/kumikit-host@0.2.0",
-            "wit/kumikit-session@0.1.0",
-        ],
-        world: "kumikit:session/provider-events",
-        with: {
-            "kumikit:host/types@0.2.0": kumikit_plugin::bindings::kumikit::host::types,
-        },
-        generate_all,
-    });
-}
-
-/// Generated bindings for `kumikit:models/provider-models@0.1.0` (model settings,
-/// ADR 0033).
-#[allow(missing_docs, clippy::all, unsafe_code)]
-pub mod models_bindings {
-    wit_bindgen::generate!({
-        path: [
-            "wit/kumikit-host@0.2.0",
-            "wit/kumikit-models@0.1.0",
-        ],
-        world: "kumikit:models/provider-models",
-        with: {
-            "kumikit:host/types@0.2.0": kumikit_plugin::bindings::kumikit::host::types,
-        },
-        generate_all,
-    });
-}
-
-/// Model settings such as effort or speed (`docs/spec/05-providers.md#model-settings`).
+/// Model settings helpers (`docs/spec/05-providers.md#model-settings`).
 ///
-/// Call [`set_options`] from [`Provider::list_models`] for each model that has settings.
-/// The values the user picks reach [`Provider::start_session`] as `option.<id>` entries of
-/// [`SessionConfig::options`]; [`chosen`] reads one.
+/// Populate [`Model::options`] in [`Provider::list_models`]. Chosen values reach
+/// [`Provider::start_session`] as `option.<id>` entries in [`SessionConfig::options`];
+/// [`chosen`] reads one.
 pub mod models {
-    pub use crate::models_bindings::kumikit::models::options::{
-        ModelOption, OptionValue, set_options,
-    };
+    pub use crate::{ModelOption, OptionValue};
 
     /// The prefix of a model setting's key in `SessionConfig::options`.
     pub const OPTION_PREFIX: &str = "option.";
@@ -134,135 +94,13 @@ pub mod models {
     }
 }
 
-/// Generated bindings for `kumikit:usage/reporter@0.1.0`: plan limits and usage by model
-/// a provider reports during a turn (ADR 0035).
-#[allow(missing_docs, clippy::all, unsafe_code)]
-pub mod usage_bindings {
-    wit_bindgen::generate!({
-        path: [
-            "wit/kumikit-host@0.2.0",
-            "wit/kumikit-plugin@0.2.0",
-            "wit/kumikit-provider@0.2.0",
-            "wit/kumikit-usage@0.1.0",
-        ],
-        world: "kumikit:usage/reporter",
-        with: {
-            "kumikit:host/types@0.2.0": kumikit_plugin::bindings::kumikit::host::types,
-        },
-        generate_all,
-    });
-}
-
-/// Generated bindings for `kumikit:usage/reader@0.1.0`, the on-demand plan limits reader
-/// (ADR 0035). Export it with [`export_limits_reader!`].
-#[allow(missing_docs, clippy::all, unsafe_code)]
-pub mod usage_reader_bindings {
-    wit_bindgen::generate!({
-        path: [
-            "wit/kumikit-host@0.2.0",
-            "wit/kumikit-plugin@0.2.0",
-            "wit/kumikit-provider@0.2.0",
-            "wit/kumikit-usage@0.1.0",
-        ],
-        world: "kumikit:usage/reader",
-        pub_export_macro: true,
-        export_macro_name: "__export_usage_reader_world",
-        default_bindings_module: "kumikit_provider::usage_reader_bindings",
-        with: {
-            "kumikit:host/types@0.2.0": kumikit_plugin::bindings::kumikit::host::types,
-            "kumikit:provider/types@0.2.0": crate::bindings::kumikit::provider::types,
-            "kumikit:usage/types@0.1.0": crate::usage_bindings::kumikit::usage::types,
-        },
-        generate_all,
-    });
-}
-
-/// Plan limits and token usage by model (`docs/spec/05-providers.md#usage-and-limits`,
-/// ADR 0035).
-///
-/// - During [`Provider::send`], [`emit_limits`] reports a snapshot of the account's plan
-///   limits the agent showed, and [`emit_turn_usage`] reports the turn's usage by model
-///   (use it instead of the plain `usage` event).
-/// - To read limits on demand, implement [`LimitsReader`], export it with
-///   [`export_limits_reader!`](crate::export_limits_reader) and list
-///   `kumikit:usage/reader@0.1.0` in the manifest's `runtime.worlds`.
-pub mod usage {
-    pub use crate::usage_bindings::kumikit::usage::report::{emit_limits, emit_turn_usage};
-    pub use crate::usage_bindings::kumikit::usage::types::{LimitWindow, Limits, ModelUsage};
-    pub use crate::usage_reader_bindings::exports::kumikit::usage::probe::Guest as LimitsReader;
-}
-
-#[doc(hidden)]
-pub use usage_reader_bindings::__export_usage_reader_world;
-
-/// Exports a type implementing [`usage::LimitsReader`] as the plugin's
-/// `kumikit:usage/reader` world, next to its main world. Expands to nothing when not
-/// compiling for `wasm32`.
-#[macro_export]
-macro_rules! export_limits_reader {
-    ($ty:ident) => {
-        #[cfg(target_arch = "wasm32")]
-        const _: () = {
-            struct __KumikitLimitsReader;
-            impl $crate::usage::LimitsReader for __KumikitLimitsReader {
-                fn read_limits(
-                    p: $crate::ProviderRef,
-                ) -> Result<Option<$crate::usage::Limits>, $crate::Error> {
-                    <$ty as $crate::usage::LimitsReader>::read_limits(p)
-                }
-            }
-    $crate::__export_usage_reader_world!(__KumikitLimitsReader with_types_in $crate::usage_reader_bindings);
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        const _: () = {
-            let _ = <$ty as $crate::usage::LimitsReader>::read_limits;
-        };
-    };
-}
-
-/// Additional session events (`commands.available` and `limit.reached`).
-pub mod session {
-    pub use crate::session_bindings::kumikit::session::events::{
-        CommandInfo, emit_commands, emit_limit,
-    };
-}
-
-/// Generated bindings for `kumikit:ask/provider-questions@0.1.0`: structured questions a
-/// provider asks on an approval (ADR 0047).
-#[allow(missing_docs, clippy::all, unsafe_code)]
-pub mod ask_bindings {
-    wit_bindgen::generate!({
-        path: [
-            "wit/kumikit-host@0.2.0",
-            "wit/kumikit-ask@0.1.0",
-        ],
-        world: "kumikit:ask/provider-questions",
-        with: {
-            "kumikit:host/types@0.2.0": kumikit_plugin::bindings::kumikit::host::types,
-        },
-        generate_all,
-    });
-}
-
-/// Structured questions on approvals (`docs/spec/05-providers.md#questions`, ADR 0047).
-///
-/// Only callable during [`Provider::send`]. Calls [`ask`] to show the person a form with
-/// choices and optional free-text answers and waits for [`Response::Answered`] or
-/// [`Response::Declined`].
-pub mod questions {
-    pub use crate::ask_bindings::kumikit::ask::questions::{
-        Answer, Question, QuestionOption, Response, ask,
-    };
-}
-
 /// Steering: messages a user sends while a turn runs (`docs/spec/05-providers.md#steering`).
 ///
-/// Only meaningful inside [`Provider::send`]. Report the `steer` capability on models
-/// whose agent can take input mid-turn, and list `kumikit:turn/provider@0.1.0` in the
-/// manifest. A message is recorded as `input.steered` when it is taken, so pass every
-/// taken message to the agent.
+/// Only meaningful inside [`Provider::send`]. Report the `"steer"` capability on models
+/// whose agent can take input mid-turn. A message is recorded as `input.steered` when it
+/// is taken, so pass every taken message to the agent.
 pub mod steering {
-    pub use crate::turn_bindings::kumikit::turn::input::{Read, read_stdout, take};
+    pub use crate::bindings::kumikit::plugin::input::{Read, read_stdout, take};
     use crate::{Child, Error, ErrorCode, MAX_LINE, UserInput, take_line};
 
     /// What [`SteerableLines::next_item`] returned.
@@ -410,19 +248,9 @@ pub mod handoff {
     }
 }
 
-#[doc(hidden)]
-pub use bindings::__export_provider_world;
-pub use bindings::exports::kumikit::provider::provider::Guest as Provider;
-pub use bindings::kumikit::host::events::{self, Decision, Event};
-pub use bindings::kumikit::provider::types::{
-    McpServer, Model, ProviderRef, SessionConfig, UserInput,
-};
-#[doc(hidden)]
-pub use kumikit_plugin::__forward_plugin_exports;
-
-/// Exports a type implementing [`Plugin`] and [`Provider`] (both from this crate) as the
-/// plugin's `kumikit:provider/plugin` world. Expands to nothing when not compiling for
-/// `wasm32`.
+/// Exports a type implementing [`Plugin`] and [`Provider`] as the plugin's
+/// `kumikit:plugin/provider-plugin@0.6.0` world. Expands to nothing when not compiling
+/// for `wasm32`.
 #[macro_export]
 macro_rules! export_provider {
     ($ty:ident) => {

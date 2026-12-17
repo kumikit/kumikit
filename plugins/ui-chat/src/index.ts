@@ -37,7 +37,7 @@ function renderers(ctx: PluginContext): [string, Mountable<RendererProps>][] {
         return i.diff === undefined ? { path: i.path } : { path: i.path, diff: i.diff };
       }),
     ],
-    ['approval', mountLive(Approval, (p: RendererProps) => ({ item: p.item as Of<'approval'>, run: p.run }))],
+    ['approval', mountLive(Approval, (p: RendererProps) => ({ ctx, item: p.item as Of<'approval'>, run: p.run }))],
     [
       'plugin.event',
       mountLive(PluginEvent, (p: RendererProps) => {

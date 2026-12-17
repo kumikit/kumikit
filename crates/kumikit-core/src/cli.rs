@@ -350,13 +350,58 @@ pub fn describe(p: &Permissions) -> Vec<String> {
             .into(),
         );
     }
-    match p.workspaces {
-        WorkspacesAccess::None => {}
-        WorkspacesAccess::Linked => lines.push("only in the workspaces you link to it".into()),
-        WorkspacesAccess::All => lines.push("in every workspace".into()),
+    if !p.client.is_empty() {
+        match p.workspaces {
+            WorkspacesAccess::None => {}
+            WorkspacesAccess::Linked => lines.push("only in the workspaces you link to it".into()),
+            WorkspacesAccess::All => lines.push("in every workspace".into()),
+        }
     }
     if p.schedules {
         lines.push("can run on a schedule, even when you are not using Kumikit".into());
+    }
+    for contract in &p.uses {
+        match kumikit_plugin_host::contracts::contract_title(contract) {
+            Some(title) => lines.push(format!(
+                "can read and use {title} (`{contract}`) from other plugins"
+            )),
+            None => lines.push(format!("can read and use `{contract}` from other plugins")),
+        }
+    }
+    let scope_words = match p.workspaces {
+        WorkspacesAccess::All => "in all workspaces",
+        WorkspacesAccess::Linked | WorkspacesAccess::None => "in your linked workspaces",
+    };
+    for sub in &p.subscribe {
+        let mut line = if let Some(rest) = sub.topic.strip_prefix("contract:") {
+            if let Some((cid, name)) = rest.split_once('/') {
+                match kumikit_plugin_host::contracts::contract_title(cid) {
+                    Some(title) => format!("is told about {title}: {name} (`{}`)", sub.topic),
+                    None => format!("is told about `{}`", sub.topic),
+                }
+            } else {
+                format!("is told about `{}`", sub.topic)
+            }
+        } else if let Some(rest) = sub.topic.strip_prefix("plugin:") {
+            if let Some((pid, name)) = rest.split_once('/') {
+                format!("is told about `{name}` from `{pid}`")
+            } else {
+                format!("is told about `{}`", sub.topic)
+            }
+        } else if let Some(name) = sub.topic.strip_prefix("kernel:") {
+            match name {
+                "thread.created" => format!("is told when threads are created {scope_words}"),
+                "turn.finished" => format!("is told when agent turns finish {scope_words}"),
+                "usage" => format!("is told how many tokens agent turns use {scope_words}"),
+                _ => format!("is told about `{}`", sub.topic),
+            }
+        } else {
+            format!("is told about `{}`", sub.topic)
+        };
+        if sub.activate {
+            line.push_str(", and may start to handle it");
+        }
+        lines.push(line);
     }
     if let Some(l) = p.limits {
         if let Some(mb) = l.memory_mb {
@@ -495,6 +540,14 @@ pub async fn add(
     }
     if replace && plugin.granted.is_none() && plugin.state != PluginState::Installed {
         out.line("This build asks for more permissions than the one it replaced.");
+    }
+    if !manifest.contributes.contracts.is_empty() {
+        for c in &manifest.contributes.contracts {
+            match kumikit_plugin_host::contracts::contract_title(&c.id) {
+                Some(title) => out.line(&format!("Provides {title} (`{}`).", c.id)),
+                None => out.line(&format!("Provides `{}`.", c.id)),
+            }
+        }
     }
     out.line("It asks for these permissions. It:");
     for line in describe(&plugin.requested) {
@@ -742,6 +795,7 @@ pub fn check(dir: &Path, out: &mut dyn Out) -> Result<()> {
             Ok(m) => {
                 let kind = match m.world() {
                     Some(w) => format!("core plugin, world {w}"),
+                    None if m.wasm().is_some() => "core plugin, plugin API 0.6".to_owned(),
                     None => "core plugin, no component".to_owned(),
                 };
                 what = Some((m.id, m.version, kind));

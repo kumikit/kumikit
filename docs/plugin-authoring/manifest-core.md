@@ -11,21 +11,23 @@ kind = ["integration"]          # provider | tool | integration
 api = "{{plugin_api_range}}"                    # the kernel plugin API it targets
 
 [runtime]                       # omit for a manifest-only ACP provider
-wasm = "plugin.wasm"
-worlds = ["kumikit:plugin/plugin@{{wit.kumikit-plugin}}"]
+wasm = "plugin.wasm"            # `worlds` is optional for plugin API 0.6
 
 [activation]                    # extra triggers; contributions activate it on use
 on = ["startup"]                # or "schedule:<cron>" with schedules = true
 
 [permissions]                   # what the user grants; shown in plain words
 spawn = []                      # bare program names
+pty = []                        # bare program names or "$SHELL"
 network = []                    # https hosts (host or host:port)
 files = "none"                  # none | read-workspace | workspace
 secrets = []                    # secret names
 tools = false                   # its agents may use other plugins' tools
-client = []                     # client operations, e.g. "threads.read"
+client = []                     # client operations for `core.request`, e.g. "threads.read"
 workspaces = "none"             # none | linked | all
 schedules = false
+uses = []                       # contracts this plugin reads or calls (e.g. "kumikit.usage@1")
+subscribe = []                  # bus topics to receive at `subscriber.on-event`
 
 [limits]
 memory-mb = 64
@@ -38,13 +40,15 @@ settings = "settings.schema.json"
 methods = [{ name = "list", scope = "workspace" }]   # called as <id>/list
 topics = [{ name = "changes", scope = "workspace" }] # plugin:<id>/changes/<workspace>
 tools = [{ name = "get", title = "Get", description = "…", input = "tools/get.json", effect = "read" }]
+contracts = [{ id = "kumikit.usage@1", topics = ["limits"], methods = ["read-limits"] }]
 ```
 
 Beyond the schema below, `kumikit plugin check` checks: the id and version formats, that
-`api` includes this core's plugin API ({{plugin_api}}), that every world is supported,
-that the files the manifest names exist (component, icons up to 32 KiB, schemas), unique
-names, bare `spawn` programs, limits within the caps, activation triggers, and that a
-settings field's `x-secret` names a secret in `permissions.secrets`.
+`api` includes this core's plugin API ({{plugin_api}}), that contract ids, topics and
+subscriptions are valid, that the files the manifest names exist (component, icons up to
+32 KiB, schemas, `contracts/*.json`), unique names, bare `spawn`/`pty` programs, limits
+within the caps, activation triggers, and that a settings field's `x-secret` names a
+secret in `permissions.secrets`.
 
 A settings schema is a JSON Schema for an object; `x-widget`, `x-order` and `x-secret`
 (write-only, stored as a secret) are UI hints. A plugin reads its settings with the

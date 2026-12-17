@@ -271,6 +271,9 @@ export function foldEvents(view: ThreadView, events: readonly EventNotification[
                 resolution: e.data.decision,
               };
               if (e.data.answers !== undefined) nextItem.answers = e.data.answers;
+              if (e.data.values !== undefined && typeof e.data.values === 'object' && e.data.values !== null) {
+                nextItem.values = e.data.values as Record<string, unknown>;
+              }
               return nextItem;
             });
             break;

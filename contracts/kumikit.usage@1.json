@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "kumikit.usage@1",
+  "title": "Plan limits",
+  "description": "Account plan limits that agent providers report, and reading them on demand.",
+  "topics": {
+    "limits": {
+      "scope": "core",
+      "data": { "$ref": "#/$defs/snapshot" }
+    }
+  },
+  "methods": {
+    "read-limits": {
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "result": {
+        "oneOf": [
+          { "$ref": "#/$defs/limits" },
+          { "type": "null" }
+        ]
+      }
+    },
+    "refresh": {
+      "params": { "$ref": "#/$defs/refresh" },
+      "result": { "$ref": "#/$defs/snapshot" }
+    }
+  },
+  "$defs": {
+    "limitWindow": {
+      "type": "object",
+      "required": ["id", "label", "usedPercent"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "group": { "type": "string", "maxLength": 200 },
+        "usedPercent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "resetsAt": { "type": "string", "format": "date-time" },
+        "model": { "type": "string", "maxLength": 200 }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "required": ["windows"],
+      "additionalProperties": false,
+      "properties": {
+        "plan": { "type": "string", "maxLength": 200 },
+        "account": { "type": "string", "maxLength": 200 },
+        "accountUrl": { "type": "string", "format": "uri", "maxLength": 200 },
+        "windows": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/limitWindow" }
+        }
+      }
+    },
+    "snapshot": {
+      "type": "object",
+      "required": ["provider"],
+      "additionalProperties": false,
+      "properties": {
+        "provider": { "type": "string", "minLength": 1 },
+        "limits": {
+          "oneOf": [
+            { "$ref": "#/$defs/limits" },
+            { "type": "null" }
+          ]
+        },
+        "observed": { "type": "string", "format": "date-time" }
+      }
+    },
+    "refresh": {
+      "type": "object",
+      "required": ["provider"],
+      "additionalProperties": false,
+      "properties": {
+        "provider": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

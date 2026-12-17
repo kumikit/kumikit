@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use kumikit_kernel::process::{ProcessError, PtySession, PtySessionInfo, PtyStreamEvent};
-use kumikit_kernel::{Kernel, KernelError, PluginTopicMessage, ThreadSubscription};
+use kumikit_kernel::{Kernel, KernelError, ThreadSubscription};
 use kumikit_plugin_host::lifecycle::PluginHost;
 use kumikit_plugin_host::manifest::Scope as ManifestScope;
 use kumikit_plugin_host::runtime::{ConfirmPrompt, Confirmer};
@@ -326,11 +326,9 @@ enum Deferred {
     Thread(ThreadSubscription),
     Workspace(WorkspaceId, broadcast::Receiver<WorkspaceEvent>),
     Usage(broadcast::Receiver<UsageEvent>),
-    Plugin {
-        plugin: String,
-        name: String,
-        workspace: Option<WorkspaceId>,
-        rx: broadcast::Receiver<PluginTopicMessage>,
+    Bus {
+        retained: Vec<kumikit_kernel::bus::RetainedValue>,
+        sub: kumikit_kernel::bus::BusSubscription,
     },
     Pty {
         session: Arc<PtySession>,
@@ -338,13 +336,26 @@ enum Deferred {
     },
 }
 
-/// Routes `kumikit:host/confirm` prompts to this connection and delivers `confirm.respond`
-/// answers back to waiting plugin calls (ADR 0040).
+struct PendingConfirm {
+    form: Option<Value>,
+    tx: tokio::sync::oneshot::Sender<kumikit_plugin_host::runtime::host::ConfirmResponse>,
+}
+
+/// Routes `kumikit:host/confirm` and `events.ask` prompts to this connection and delivers
+/// `confirm.respond` answers back to waiting plugin calls (ADR 0040, ADR 0052 §7).
 #[derive(Debug)]
 struct ConnConfirmer {
     tx: mpsc::Sender<String>,
-    pending: Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>>,
+    pending: Arc<Mutex<HashMap<String, PendingConfirm>>>,
     next_id: AtomicU64,
+}
+
+impl std::fmt::Debug for PendingConfirm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingConfirm")
+            .field("has_form", &self.form.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl ConnConfirmer {
@@ -356,19 +367,27 @@ impl ConnConfirmer {
         }
     }
 
-    fn respond(&self, id: &str, confirmed: bool) -> bool {
-        let sender = self
-            .pending
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(id);
-        match sender {
-            Some(tx) => {
-                let _ = tx.send(confirmed);
-                true
-            }
-            None => false,
+    fn respond(&self, id: &str, confirmed: bool, values: Option<Value>) -> Result<(), RpcError> {
+        let mut map = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(entry) = map.get(id) else {
+            return Err(RpcError::new(
+                ErrorCode::NotFound,
+                format!("no pending confirmation {id}"),
+            ));
+        };
+        // Validate BEFORE removing so invalid values leave the prompt pending (ADR 0052 §7).
+        let checked =
+            kumikit_kernel::forms::check_confirm_values(entry.form.as_ref(), confirmed, values)
+                .map_err(kernel_err)?;
+        if let Some(removed) = map.remove(id) {
+            let _ = removed
+                .tx
+                .send(kumikit_plugin_host::runtime::host::ConfirmResponse {
+                    confirmed,
+                    values: checked,
+                });
         }
+        Ok(())
     }
 
     fn cancel_all(&self) {
@@ -383,16 +402,28 @@ impl Confirmer for ConnConfirmer {
     fn confirm(
         &self,
         prompt: ConfirmPrompt,
-    ) -> Pin<Box<dyn Future<Output = Option<bool>> + Send + '_>> {
+    ) -> Pin<
+        Box<
+            dyn Future<Output = Option<kumikit_plugin_host::runtime::host::ConfirmResponse>>
+                + Send
+                + '_,
+        >,
+    > {
         Box::pin(async move {
             let id = format!("cfm_{}", self.next_id.fetch_add(1, Ordering::Relaxed));
             let (ans_tx, ans_rx) = tokio::sync::oneshot::channel();
             {
                 let mut map = self.pending.lock().unwrap_or_else(|p| p.into_inner());
-                map.insert(id.clone(), ans_tx);
+                map.insert(
+                    id.clone(),
+                    PendingConfirm {
+                        form: prompt.form.clone(),
+                        tx: ans_tx,
+                    },
+                );
             }
             struct Guard {
-                pending: Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>>,
+                pending: Arc<Mutex<HashMap<String, PendingConfirm>>>,
                 id: String,
             }
             impl Drop for Guard {
@@ -412,6 +443,7 @@ impl Confirmer for ConnConfirmer {
                 plugin: prompt.plugin,
                 summary: prompt.summary,
                 detail: prompt.detail,
+                form: prompt.form,
             };
             let params = serde_json::to_value(req).ok()?;
             let line = encode(&Notification::new(m::ConfirmRequested::NAME, params));
@@ -1037,6 +1069,31 @@ impl Conn {
                 let snapshot = k.thread_get(&p.thread).await.map_err(kernel_err)?;
                 reply::<m::ThreadGet>(snapshot)
             }
+            m::ThreadEvents::NAME => {
+                let p = parse::<m::ThreadEvents>(params)?;
+                let limit = p.limit.map(|n| (n as usize).min(200)).unwrap_or(200);
+                let stored = k
+                    .thread_read_events(&p.thread, p.after, limit)
+                    .await
+                    .map_err(kernel_err)?;
+                let events = stored
+                    .into_iter()
+                    .map(|e| m::ThreadEventRecord {
+                        seq: e.seq,
+                        time: e.time,
+                        event: e.event,
+                    })
+                    .collect();
+                reply::<m::ThreadEvents>(m::ThreadEventsResult { events })
+            }
+            m::ThreadSuggestTitle::NAME => {
+                let p = parse::<m::ThreadSuggestTitle>(params)?;
+                let updated = k
+                    .thread_suggest_title(&p.thread, &p.title)
+                    .await
+                    .map_err(kernel_err)?;
+                reply::<m::ThreadSuggestTitle>(m::ThreadSuggestTitleResult { updated })
+            }
             m::ThreadSend::NAME => {
                 let p = parse::<m::ThreadSend>(params)?;
                 let sent = k
@@ -1104,10 +1161,11 @@ impl Conn {
             m::ThreadRespondApproval::NAME => {
                 let p = parse::<m::ThreadRespondApproval>(params)?;
                 // Local connections have no device id.
-                k.respond_approval_with_answers(
+                k.respond_approval_with_values(
                     &p.approval,
                     p.decision,
                     p.answers,
+                    p.values,
                     self.device.clone(),
                 )
                 .await
@@ -1198,20 +1256,67 @@ impl Conn {
                             }
                             _ => {}
                         }
-                        // Listen before checking the workspace, so nothing after the result is missed.
-                        let rx = k.plugin_topic_changes();
                         if let Some(ws) = workspace {
                             k.workspace_require(ws).await.map_err(kernel_err)?;
                         }
-                        (
-                            Deferred::Plugin {
-                                plugin: plugin.clone(),
-                                name: name.clone(),
-                                workspace: workspace.clone(),
-                                rx,
-                            },
-                            0,
-                        )
+                        let base_topic = format!("plugin:{plugin}/{name}");
+                        let label = self.device.clone().unwrap_or_else(|| "local".to_owned());
+                        let (retained, sub) = k
+                            .bus_subscribe(&base_topic, workspace.as_ref(), label)
+                            .await
+                            .map_err(kernel_err)?;
+                        (Deferred::Bus { retained, sub }, 0)
+                    }
+                    Topic::Contract {
+                        contract,
+                        name,
+                        workspace,
+                    } => {
+                        if p.after != 0 {
+                            return Err(RpcError::new(
+                                ErrorCode::InvalidParams,
+                                "contract topics have no log; subscribe with after: 0",
+                            ));
+                        }
+                        let scope = self
+                            .host
+                            .contract_topic_scope(contract, name)
+                            .map_err(crate::plugins::host_err)?;
+                        match (scope, workspace) {
+                            (Some(ManifestScope::Core), Some(_)) => {
+                                return Err(RpcError::new(
+                                    ErrorCode::InvalidParams,
+                                    format!(
+                                        "topic contract:{contract}/{name} is core-scoped; omit the workspace"
+                                    ),
+                                ));
+                            }
+                            (Some(ManifestScope::Workspace), None) => {
+                                return Err(RpcError::new(
+                                    ErrorCode::InvalidParams,
+                                    format!(
+                                        "topic contract:{contract}/{name} is workspace-scoped; include the workspace id"
+                                    ),
+                                ));
+                            }
+                            _ => {}
+                        }
+                        if let Some(ws) = workspace {
+                            k.workspace_require(ws).await.map_err(kernel_err)?;
+                        }
+                        let base_topic = format!("contract:{contract}/{name}");
+                        let label = self.device.clone().unwrap_or_else(|| "local".to_owned());
+                        let (retained, sub) = k
+                            .bus_subscribe(&base_topic, workspace.as_ref(), label)
+                            .await
+                            .map_err(kernel_err)?;
+                        (Deferred::Bus { retained, sub }, 0)
+                    }
+                    Topic::Kernel(_) => {
+                        return Err(RpcError::new(
+                            ErrorCode::PermissionDenied,
+                            "kernel topics are for plugins only",
+                        ));
                     }
                     Topic::Pty(id) => {
                         self.require_pty_access().await?;
@@ -1565,12 +1670,7 @@ impl Conn {
             m::CommandRun::NAME => run_command_call(&self.kernel, &self.host, params, None).await,
             m::ConfirmRespond::NAME => {
                 let p = parse::<m::ConfirmRespond>(params)?;
-                if !self.confirmer.respond(&p.id, p.confirmed) {
-                    return Err(RpcError::new(
-                        ErrorCode::NotFound,
-                        format!("no pending confirmation {}", p.id),
-                    ));
-                }
+                self.confirmer.respond(&p.id, p.confirmed, p.values)?;
                 reply::<m::ConfirmRespond>(Empty {})
             }
             m::PtyList::NAME => {
@@ -1757,19 +1857,9 @@ impl Conn {
                 topic.clone(),
                 self.tx.clone(),
             )),
-            Deferred::Plugin {
-                plugin,
-                name,
-                workspace,
-                rx,
-            } => tokio::spawn(pump_plugin_topic(
-                plugin,
-                name,
-                workspace,
-                rx,
-                topic.clone(),
-                self.tx.clone(),
-            )),
+            Deferred::Bus { retained, sub } => {
+                tokio::spawn(pump_bus(retained, sub, topic.clone(), self.tx.clone()))
+            }
             Deferred::Pty { session, after } => tokio::spawn(pump_pty(
                 self.kernel.clone(),
                 session,
@@ -1941,13 +2031,43 @@ async fn run_plugin_method(
     params: Option<Value>,
     confirmer: Option<Arc<dyn Confirmer>>,
 ) -> Result<Value, RpcError> {
+    let params = params.unwrap_or_else(|| Value::Object(Default::default()));
+    // Contract method call: `<plugin id>/<contract id>/<method>` (ADR 0052 §5).
+    if let Some((contract, contract_method)) = name.split_once('/')
+        && contract.contains('@')
+    {
+        let workspace = match params.get("workspace") {
+            Some(Value::String(w)) if !w.is_empty() => Some(WorkspaceId(w.clone())),
+            _ => None,
+        };
+        let thread = match params.get("thread") {
+            Some(Value::String(t)) if !t.is_empty() => {
+                Some(kumikit_protocol::model::ThreadId(t.clone()))
+            }
+            _ => None,
+        };
+        let ws_ref = if workspace.is_some() || thread.is_some() {
+            acting_workspace(kernel, false, workspace.as_ref(), thread.as_ref()).await?
+        } else {
+            None
+        };
+        let ctx = kumikit_plugin_host::runtime::RpcContext {
+            caller: kumikit_plugin_host::runtime::Caller::Client,
+            workspace: ws_ref,
+            thread: thread.map(|t| t.0),
+            provider: None,
+        };
+        return host
+            .call_contract_method(plugin, contract, contract_method, &params, ctx, confirmer)
+            .await
+            .map_err(crate::plugins::host_err);
+    }
     let Some(scoped) = host.method_scope(plugin, name) else {
         return Err(RpcError::new(
             ErrorCode::MethodNotFound,
             format!("no method {plugin}/{name}"),
         ));
     };
-    let params = params.unwrap_or_else(|| Value::Object(Default::default()));
     let workspace = match params.get("workspace") {
         Some(Value::String(w)) => Some(WorkspaceId(w.clone())),
         _ => None,
@@ -2112,38 +2232,66 @@ async fn pump_usage(
     }
 }
 
-/// Forwards live events on one `plugin:<id>/<name>[/<workspace>]` topic. Nothing is
-/// logged: `seq` counts within this subscription (ADR 0040).
-async fn pump_plugin_topic(
-    plugin: String,
-    name: String,
-    workspace: Option<WorkspaceId>,
-    mut rx: broadcast::Receiver<PluginTopicMessage>,
+/// Forwards retained values (marked `retained: true`) followed by live messages on one
+/// `plugin:` or `contract:` bus topic as `bus.message` events (ADR 0052 §4).
+async fn pump_bus(
+    retained: Vec<kumikit_kernel::bus::RetainedValue>,
+    sub: kumikit_kernel::bus::BusSubscription,
     topic: String,
     tx: mpsc::Sender<String>,
 ) {
     let mut seq = 0u64;
-    loop {
-        let msg = match rx.recv().await {
-            Ok(m) if m.plugin == plugin && m.name == name && m.workspace == workspace => m,
-            Ok(_) => continue,
-            Err(broadcast::error::RecvError::Lagged(missed)) => {
-                tracing::debug!(%topic, missed, "plugin topic listener lagged");
-                continue;
-            }
-            Err(broadcast::error::RecvError::Closed) => return,
-        };
+    for r in retained {
         seq += 1;
+        let data = serde_json::from_str(&r.data).unwrap_or(Value::Null);
         let params = EventNotification {
             topic: topic.clone(),
             seq,
-            time: msg.time,
-            event: msg.event.into(),
+            time: r.time,
+            event: kumikit_protocol::BusEvent::Message(kumikit_protocol::BusMessageEvent {
+                publisher: r.publisher,
+                kind: r.kind,
+                key: Some(r.key),
+                data,
+                retained: Some(true),
+            })
+            .into(),
         };
         let params = match serde_json::to_value(params) {
             Ok(v) => v,
             Err(err) => {
-                tracing::error!(%topic, error = %err, "failed to encode a plugin topic event");
+                tracing::error!(%topic, error = %err, "failed to encode a retained bus event");
+                return;
+            }
+        };
+        if tx
+            .send(encode(&Notification::new(m::EventsEvent::NAME, params)))
+            .await
+            .is_err()
+        {
+            return;
+        }
+    }
+    while let Some(msg) = sub.recv().await {
+        seq += 1;
+        let data = serde_json::from_str(&msg.data).unwrap_or(Value::Null);
+        let params = EventNotification {
+            topic: topic.clone(),
+            seq,
+            time: msg.time,
+            event: kumikit_protocol::BusEvent::Message(kumikit_protocol::BusMessageEvent {
+                publisher: msg.publisher,
+                kind: msg.kind,
+                key: msg.key,
+                data,
+                retained: None,
+            })
+            .into(),
+        };
+        let params = match serde_json::to_value(params) {
+            Ok(v) => v,
+            Err(err) => {
+                tracing::error!(%topic, error = %err, "failed to encode a bus event");
                 return;
             }
         };

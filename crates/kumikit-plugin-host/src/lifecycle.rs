@@ -29,9 +29,15 @@ use crate::manager::{HostError, Manager, PluginView};
 use crate::manifest::{Manifest, check_backend_entry};
 use crate::runtime::bindings::provider::kumikit::provider::types as wit;
 use crate::runtime::{
-    CallContext, CallError, CommandResult, Confirmer, Identity, Instance, InstanceConfig,
-    SessionShared, WorkspaceRef,
+    CallContext, CallError, CallFrame, Caller, CommandResult, Confirmer, Identity, Instance,
+    InstanceConfig, RpcContext, SessionShared, WorkspaceRef,
 };
+
+/// Maximum nested `plugins.call` hops in a single call chain (ADR 0052 §5).
+pub const MAX_PLUGIN_CALL_DEPTH: usize = 4;
+
+/// Maximum active `core.request("events.subscribe", ...)` subscriptions per plugin (ADR 0052 §6).
+pub const MAX_CORE_SUBSCRIPTIONS_PER_PLUGIN: usize = 64;
 
 /// Lifecycle settings.
 #[derive(Clone)]
@@ -55,6 +61,8 @@ pub struct HostConfig {
     pub models_probe_timeout: Duration,
     /// Maximum time a `read-limits` call may run before it is cancelled (ADR 0035).
     pub limits_probe_timeout: Duration,
+    /// Shared wall-clock deadline for a `plugins.call` chain, including queueing (ADR 0052 §5).
+    pub plugin_call_deadline: Duration,
     /// Monotonic time; tests replace it.
     pub now: Arc<dyn Fn() -> Instant + Send + Sync>,
 }
@@ -71,6 +79,7 @@ impl Default for HostConfig {
             models_ttl: Duration::from_secs(300),
             models_probe_timeout: Duration::from_secs(10),
             limits_probe_timeout: Duration::from_secs(30),
+            plugin_call_deadline: Duration::from_secs(60),
             now: Arc::new(Instant::now),
         }
     }
@@ -270,15 +279,40 @@ pub struct Failure {
 
 type ModelsSlot = Arc<tokio::sync::Mutex<Option<(Instant, Vec<Model>)>>>;
 
-struct Inner {
+pub(crate) struct Inner {
     manager: Manager,
     config: HostConfig,
     runs: Mutex<HashMap<String, PluginRun>>,
     registered: Mutex<BTreeMap<String, ProviderSpec>>,
     models_cache: Mutex<HashMap<String, ModelsSlot>>,
+    bus_router: Arc<crate::bus_router::HostBusRouter>,
+    core_subs: Mutex<HashMap<String, HashMap<String, tokio::task::JoinHandle<()>>>>,
     reaper: AtomicBool,
     /// Bumped after the available providers were recomputed.
     changed: tokio::sync::watch::Sender<u64>,
+}
+
+/// Internal request passed from `kumikit:host/plugins@0.6.0` into [`PluginHost`].
+pub(crate) struct PluginCallRequest {
+    pub(crate) caller: String,
+    pub(crate) target: String,
+    pub(crate) contract: String,
+    pub(crate) method: String,
+    pub(crate) params: String,
+    pub(crate) workspace: Option<WorkspaceRef>,
+    pub(crate) thread: Option<String>,
+    pub(crate) confirmer: Option<Arc<dyn Confirmer>>,
+    pub(crate) call_chain: Vec<String>,
+    pub(crate) call_depth: usize,
+    pub(crate) call_deadline: Option<tokio::time::Instant>,
+}
+
+fn manifest_provides_method(manifest: &Manifest, contract: &str, method: &str) -> bool {
+    manifest
+        .contributes
+        .contracts
+        .iter()
+        .any(|c| c.id == contract && c.methods.iter().any(|m| m == method))
 }
 
 /// The plugin host. Cheap to clone.
@@ -303,20 +337,58 @@ fn perr(e: impl std::fmt::Display) -> ProviderError {
 }
 
 impl PluginHost {
+    pub(crate) fn from_inner(inner: Arc<Inner>) -> Self {
+        PluginHost { inner }
+    }
+
+    pub(crate) fn bus_router(&self) -> &Arc<crate::bus_router::HostBusRouter> {
+        &self.inner.bus_router
+    }
+
+    pub(crate) fn has_loaded_control(&self, plugin: &str) -> bool {
+        lock(&self.inner.runs)
+            .get(plugin)
+            .is_some_and(|r| r.control.is_some())
+    }
+
+    pub(crate) fn loaded_control(&self, plugin: &str) -> Option<Instance> {
+        let mut runs = lock(&self.inner.runs);
+        let run = runs.get_mut(plugin)?;
+        if let Some((inst, last_used)) = run.control.as_mut() {
+            *last_used = self.now();
+            return Some(inst.clone());
+        }
+        None
+    }
+
+    pub(crate) async fn control_for_bus(&self, plugin: &str) -> Result<Instance, ProviderError> {
+        self.control(plugin).await
+    }
+
+    pub(crate) async fn record_bus_failure(&self, plugin: &str, err: &CallError) {
+        if let CallError::Trap { message, .. } = err {
+            self.failed(plugin, message).await;
+        }
+    }
+
     /// Registers the enabled plugins' providers and starts plugins that ask for
     /// `startup` activation (in the background). Instantiates nothing else.
     pub async fn open(manager: Manager, config: HostConfig) -> PluginHost {
-        let host = PluginHost {
-            inner: Arc::new(Inner {
-                manager,
-                config,
-                runs: Mutex::new(HashMap::new()),
-                registered: Mutex::new(BTreeMap::new()),
-                models_cache: Mutex::new(HashMap::new()),
-                reaper: AtomicBool::new(false),
-                changed: tokio::sync::watch::Sender::new(0),
-            }),
-        };
+        let bus_router = crate::bus_router::HostBusRouter::new();
+        let inner = Arc::new(Inner {
+            manager,
+            config,
+            runs: Mutex::new(HashMap::new()),
+            registered: Mutex::new(BTreeMap::new()),
+            models_cache: Mutex::new(HashMap::new()),
+            bus_router: Arc::clone(&bus_router),
+            core_subs: Mutex::new(HashMap::new()),
+            reaper: AtomicBool::new(false),
+            changed: tokio::sync::watch::Sender::new(0),
+        });
+        bus_router.attach(&inner);
+        inner.manager.kernel().set_bus_router(bus_router);
+        let host = PluginHost { inner };
         host.reconcile().await;
         for (record, manifest) in host.inner.manager.enabled() {
             if manifest.activation.on.iter().any(|t| t == "startup") && manifest.wasm().is_some() {
@@ -700,6 +772,63 @@ impl PluginHost {
             .ok_or_else(|| HostError::NotFound(format!("{plugin} has no topic {topic}")))
     }
 
+    /// Returns the known scope of a contract topic (`contract:<contract>/<name>`) if at
+    /// least one enabled plugin provides it, or `NotFound` otherwise (ADR 0052 §4).
+    pub fn contract_topic_scope(
+        &self,
+        contract: &str,
+        topic: &str,
+    ) -> Result<Option<crate::manifest::Scope>, HostError> {
+        let mut provided = false;
+        let mut scope = crate::contracts::builtin_contracts()
+            .get(contract)
+            .and_then(|s| s.topics.get(topic))
+            .map(|t| t.scope);
+        for (record, manifest) in self.inner.manager.enabled() {
+            if manifest
+                .contributes
+                .contracts
+                .iter()
+                .any(|c| c.id == contract && c.topics.iter().any(|t| t == topic))
+            {
+                provided = true;
+                if scope.is_none() {
+                    let pkg_dir = self
+                        .inner
+                        .manager
+                        .dirs()
+                        .package(&record.id, &record.version);
+                    let mut dummy = Vec::new();
+                    let pkg =
+                        crate::contracts::load_package_contracts(&record.id, &pkg_dir, &mut dummy);
+                    if let Some(s) = pkg.get(contract).and_then(|d| d.topics.get(topic)) {
+                        scope = Some(s.scope);
+                    }
+                }
+            }
+        }
+        // C3: remove — allow subscribing to plan-limits and agent-commands contract topics
+        // when pre-0.6 providers are enabled (they emit via legacy adapters rather than
+        // declaring `contributes.contracts`).
+        if !provided && !lock(&self.inner.registered).is_empty() {
+            if Some(contract) == crate::contracts::legacy_usage_contract() && topic == "limits" {
+                provided = true;
+                scope = Some(crate::manifest::Scope::Core);
+            } else if Some(contract) == crate::contracts::legacy_commands_contract()
+                && topic == "commands"
+            {
+                provided = true;
+                scope = Some(crate::manifest::Scope::Workspace);
+            }
+        }
+        if !provided {
+            return Err(HostError::NotFound(format!(
+                "no enabled plugin provides contract:{contract}/{topic}"
+            )));
+        }
+        Ok(scope)
+    }
+
     /// Calls a plugin method in its control instance (`<plugin>/<method>`), acting for
     /// `workspace`. `params` and the result are JSON.
     pub async fn call_method(
@@ -738,6 +867,562 @@ impl PluginHost {
                 "{plugin}/{method} answered something that is not JSON: {e}"
             ))
         })
+    }
+
+    /// Whether `plugin` exports a pre-0.6 plan-limits reader (used by adapters so clients
+    /// and `providers_of` see `read-limits` on legacy providers).
+    // C3: remove
+    pub fn legacy_provides_usage(&self, plugin: &str) -> bool {
+        lock(&self.inner.registered)
+            .values()
+            .any(|s| s.reader.as_deref() == Some(plugin))
+    }
+
+    /// Lists enabled plugins that provide `contract`, each as `(plugin_id, topics, methods)`.
+    pub fn providers_of(&self, contract: &str) -> Vec<(String, Vec<String>, Vec<String>)> {
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for (record, manifest) in self.inner.manager.enabled() {
+            if let Some(entry) = manifest
+                .contributes
+                .contracts
+                .iter()
+                .find(|c| c.id == contract)
+            {
+                seen.insert(record.id.clone());
+                out.push((record.id, entry.topics.clone(), entry.methods.clone()));
+            }
+        }
+        // C3: remove — expose pre-0.6 limits readers under the usage contract.
+        if Some(contract) == crate::contracts::legacy_usage_contract() {
+            for (record, _) in self.inner.manager.enabled() {
+                if !seen.contains(&record.id) && self.legacy_provides_usage(&record.id) {
+                    seen.insert(record.id.clone());
+                    out.push((record.id, vec!["limits".into()], vec!["read-limits".into()]));
+                }
+            }
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// Calls a contract method on behalf of a client (`<plugin>/<contract>/<method>`, ADR 0052 §5).
+    pub async fn call_contract_method(
+        &self,
+        plugin: &str,
+        contract: &str,
+        method: &str,
+        params: &serde_json::Value,
+        ctx: RpcContext,
+        confirmer: Option<Arc<dyn Confirmer>>,
+    ) -> Result<serde_json::Value, HostError> {
+        let manifest = self.enabled_manifest(plugin)?;
+        if !manifest_provides_method(&manifest, contract, method) {
+            return Err(HostError::NotFound(format!(
+                "plugin `{plugin}` does not provide `{contract}/{method}`"
+            )));
+        }
+        let wire_method = format!("{contract}/{method}");
+        let deadline = tokio::time::Instant::now() + self.inner.config.plugin_call_deadline;
+        let started = Arc::new(AtomicBool::new(false));
+        let aborted = Arc::new(AtomicBool::new(false));
+        let session_slot: Arc<Mutex<Option<Arc<SessionShared>>>> = Arc::new(Mutex::new(None));
+        let frame = CallFrame {
+            confirmer,
+            call_chain: vec![plugin.to_owned()],
+            call_depth: 0,
+            call_deadline: Some(deadline),
+            started: Some(Arc::clone(&started)),
+            aborted: Some(Arc::clone(&aborted)),
+        };
+        let fut = async {
+            let control = self
+                .control(plugin)
+                .await
+                .map_err(|e| HostError::PluginFailed(e.to_string()))?;
+            *lock(&session_slot) = Some(Arc::clone(control.session()));
+            let r = control
+                .handle_rpc_frame(wire_method, params.to_string(), ctx, frame)
+                .await;
+            self.guest_result(plugin, r).await
+        };
+        let text = match tokio::time::timeout_at(deadline, fut).await {
+            Ok(res) => res?,
+            Err(_) => {
+                aborted.store(true, Ordering::Release);
+                if started.load(Ordering::Acquire)
+                    && let Some(sess) = lock(&session_slot).clone()
+                {
+                    sess.cancel();
+                }
+                return Err(HostError::Invalid(format!(
+                    "{plugin}/{contract}/{method} exceeded the wall-clock deadline"
+                )));
+            }
+        };
+        serde_json::from_str(&text).map_err(|e| {
+            HostError::PluginFailed(format!(
+                "{plugin}/{contract}/{method} answered something that is not JSON: {e}"
+            ))
+        })
+    }
+
+    /// Calls a contract method from another plugin (`kumikit:host/plugins.call`, ADR 0052 §5).
+    /// Supports both plugin ids and qualified provider ids (routed like plan-limit readers).
+    pub(crate) async fn call_plugin_contract(
+        &self,
+        req: PluginCallRequest,
+    ) -> Result<String, crate::runtime::bindings::base::kumikit::host::types::Error> {
+        use crate::runtime::bindings::base::kumikit::host::types::ErrorCode;
+        use crate::runtime::host::err;
+
+        if req.call_depth >= MAX_PLUGIN_CALL_DEPTH {
+            return Err(err(
+                ErrorCode::Limit,
+                format!("plugin call chain exceeded maximum depth of {MAX_PLUGIN_CALL_DEPTH}"),
+            ));
+        }
+
+        let deadline = req.call_deadline.unwrap_or_else(|| {
+            tokio::time::Instant::now() + self.inner.config.plugin_call_deadline
+        });
+        let wire_method = format!("{}/{}", req.contract, req.method);
+
+        if req.target.contains('/') {
+            // Qualified provider id: route to declaring plugin if it provides the method,
+            // otherwise to its backend with the declaring plugin's grants, in a short-lived
+            // probe instance (ADR 0052 §5).
+            let Some(spec) = lock(&self.inner.registered).get(&req.target).cloned() else {
+                return Err(err(
+                    ErrorCode::NotFound,
+                    format!("provider `{}` is not registered", req.target),
+                ));
+            };
+            let runner = if self
+                .enabled_manifest(&spec.contributor)
+                .is_ok_and(|m| manifest_provides_method(&m, &req.contract, &req.method))
+            {
+                spec.contributor.clone()
+            } else if self
+                .enabled_manifest(&spec.backend)
+                .is_ok_and(|m| manifest_provides_method(&m, &req.contract, &req.method))
+            {
+                spec.backend.clone()
+            } else if Some(req.contract.as_str()) == crate::contracts::legacy_usage_contract()
+                && req.method == "read-limits"
+                && let Some(reader) = spec.reader.clone()
+            {
+                // C3: remove — route the plan-limits contract's `read-limits` to a pre-0.6 `usage/reader` world.
+                if req.call_chain.iter().any(|p| p == &reader) {
+                    return Err(err(
+                        ErrorCode::Conflict,
+                        format!("re-entrant plugin call into `{reader}`"),
+                    ));
+                }
+                let pref = wit::ProviderRef {
+                    id: spec.local.clone(),
+                    plugin: spec.contributor.clone(),
+                    config: spec.config.clone(),
+                };
+                let shared = Arc::new(SessionShared::default());
+                let instance_slot: Arc<Mutex<Option<Instance>>> = Arc::new(Mutex::new(None));
+                let fut = async {
+                    let probe_dir = self
+                        .probe_dir(&spec.contributor)
+                        .await
+                        .map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
+                    let ic = self
+                        .instance_config(
+                            &reader,
+                            &spec.contributor,
+                            vec![probe_dir.clone()],
+                            Arc::clone(&shared),
+                            Some(probe_dir),
+                        )
+                        .map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
+                    let instance = self
+                        .start_reader(ic)
+                        .await
+                        .map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
+                    *lock(&instance_slot) = Some(instance.clone());
+                    let r = instance.read_limits(pref).await;
+                    self.drop_instance(&instance).await;
+                    *lock(&instance_slot) = None;
+                    let limits = match r {
+                        Ok(Ok(l)) => l.map(crate::runtime::host::limits_from_wit),
+                        Ok(Err(e)) => return Err(e),
+                        Err(e) => {
+                            if matches!(e, CallError::Trap { .. }) {
+                                self.failed(&reader, &e.to_string()).await;
+                            }
+                            return Err(err(ErrorCode::Internal, e.to_string()));
+                        }
+                    };
+                    serde_json::to_string(&limits)
+                        .map_err(|e| err(ErrorCode::Internal, e.to_string()))
+                };
+                return match tokio::time::timeout_at(deadline, fut).await {
+                    Ok(res) => res,
+                    Err(_) => {
+                        shared.cancel();
+                        let inst = lock(&instance_slot).take();
+                        if let Some(inst) = inst {
+                            self.kernel().supervisor().kill_owner(inst.owner()).await;
+                            let host = self.clone();
+                            tokio::spawn(async move {
+                                host.drop_instance(&inst).await;
+                            });
+                        }
+                        Err(err(
+                            ErrorCode::Limit,
+                            format!(
+                                "plugin call to `{}` exceeded the wall-clock deadline",
+                                req.target
+                            ),
+                        ))
+                    }
+                };
+            } else {
+                return Err(err(
+                    ErrorCode::NotFound,
+                    format!(
+                        "provider `{}` does not provide `{}/{}`",
+                        req.target, req.contract, req.method
+                    ),
+                ));
+            };
+
+            if req.call_chain.iter().any(|p| p == &runner) {
+                return Err(err(
+                    ErrorCode::Conflict,
+                    format!("re-entrant plugin call into `{runner}`"),
+                ));
+            }
+
+            let mut next_chain = req.call_chain;
+            next_chain.push(runner.clone());
+            let pref = wit::ProviderRef {
+                id: spec.local.clone(),
+                plugin: spec.contributor.clone(),
+                config: spec.config.clone(),
+            };
+            let ctx = RpcContext {
+                caller: Caller::Plugin(req.caller),
+                workspace: req.workspace,
+                thread: req.thread,
+                provider: Some(pref),
+            };
+            let shared = Arc::new(SessionShared::default());
+            let started = Arc::new(AtomicBool::new(false));
+            let aborted = Arc::new(AtomicBool::new(false));
+            let instance_slot: Arc<Mutex<Option<Instance>>> = Arc::new(Mutex::new(None));
+            let frame = CallFrame {
+                confirmer: req.confirmer,
+                call_chain: next_chain,
+                call_depth: req.call_depth + 1,
+                call_deadline: Some(deadline),
+                started: Some(Arc::clone(&started)),
+                aborted: Some(Arc::clone(&aborted)),
+            };
+            let fut = async {
+                let probe_dir = self
+                    .probe_dir(&spec.contributor)
+                    .await
+                    .map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
+                let ic = self
+                    .instance_config(
+                        &runner,
+                        &spec.contributor,
+                        vec![probe_dir.clone()],
+                        Arc::clone(&shared),
+                        Some(probe_dir),
+                    )
+                    .map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
+                let instance = self
+                    .start_instance(ic)
+                    .await
+                    .map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
+                *lock(&instance_slot) = Some(instance.clone());
+                let r = instance
+                    .handle_rpc_frame(wire_method, req.params, ctx, frame)
+                    .await;
+                self.drop_instance(&instance).await;
+                *lock(&instance_slot) = None;
+                match r {
+                    Ok(Ok(out)) => Ok(out),
+                    Ok(Err(e)) => Err(e),
+                    Err(e) => {
+                        if matches!(e, CallError::Trap { .. }) {
+                            self.failed(&runner, &e.to_string()).await;
+                        }
+                        Err(err(ErrorCode::Internal, e.to_string()))
+                    }
+                }
+            };
+            return match tokio::time::timeout_at(deadline, fut).await {
+                Ok(res) => res,
+                Err(_) => {
+                    aborted.store(true, Ordering::Release);
+                    shared.cancel();
+                    let inst = lock(&instance_slot).take();
+                    if let Some(inst) = inst {
+                        self.kernel().supervisor().kill_owner(inst.owner()).await;
+                        let host = self.clone();
+                        tokio::spawn(async move {
+                            host.drop_instance(&inst).await;
+                        });
+                    }
+                    Err(err(
+                        ErrorCode::Limit,
+                        format!(
+                            "plugin call to `{}` exceeded the wall-clock deadline",
+                            req.target
+                        ),
+                    ))
+                }
+            };
+        }
+
+        // Direct plugin id target.
+        let manifest = self.enabled_manifest(&req.target).map_err(|_| {
+            err(
+                ErrorCode::NotFound,
+                format!("plugin `{}` is not enabled", req.target),
+            )
+        })?;
+        if !manifest_provides_method(&manifest, &req.contract, &req.method) {
+            return Err(err(
+                ErrorCode::NotFound,
+                format!(
+                    "plugin `{}` does not provide `{}/{}`",
+                    req.target, req.contract, req.method
+                ),
+            ));
+        }
+        if req.call_chain.iter().any(|p| p == &req.target) {
+            return Err(err(
+                ErrorCode::Conflict,
+                format!("re-entrant plugin call into `{}`", req.target),
+            ));
+        }
+        let mut next_chain = req.call_chain;
+        next_chain.push(req.target.clone());
+        let ctx = RpcContext {
+            caller: Caller::Plugin(req.caller),
+            workspace: req.workspace,
+            thread: req.thread,
+            provider: None,
+        };
+        let started = Arc::new(AtomicBool::new(false));
+        let aborted = Arc::new(AtomicBool::new(false));
+        let session_slot: Arc<Mutex<Option<Arc<SessionShared>>>> = Arc::new(Mutex::new(None));
+        let frame = CallFrame {
+            confirmer: req.confirmer,
+            call_chain: next_chain,
+            call_depth: req.call_depth + 1,
+            call_deadline: Some(deadline),
+            started: Some(Arc::clone(&started)),
+            aborted: Some(Arc::clone(&aborted)),
+        };
+        let fut = async {
+            let control = self
+                .control(&req.target)
+                .await
+                .map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
+            *lock(&session_slot) = Some(Arc::clone(control.session()));
+            let r = control
+                .handle_rpc_frame(wire_method, req.params, ctx, frame)
+                .await;
+            match r {
+                Ok(Ok(out)) => Ok(out),
+                Ok(Err(e)) => Err(e),
+                Err(e) => {
+                    if matches!(e, CallError::Trap { .. }) {
+                        self.failed(&req.target, &e.to_string()).await;
+                    }
+                    Err(err(ErrorCode::Internal, e.to_string()))
+                }
+            }
+        };
+        match tokio::time::timeout_at(deadline, fut).await {
+            Ok(res) => res,
+            Err(_) => {
+                aborted.store(true, Ordering::Release);
+                if started.load(Ordering::Acquire)
+                    && let Some(sess) = lock(&session_slot).clone()
+                {
+                    sess.cancel();
+                }
+                Err(err(
+                    ErrorCode::Limit,
+                    format!(
+                        "plugin call to `{}` exceeded the wall-clock deadline",
+                        req.target
+                    ),
+                ))
+            }
+        }
+    }
+
+    /// Registers an in-memory `thread:` or `workspace:` subscription for `plugin`
+    /// (`core.request("events.subscribe", ...)`, ADR 0052 §6). Enforces the 64-subscription cap.
+    pub(crate) async fn core_subscribe(
+        &self,
+        plugin: &str,
+        topic: kumikit_protocol::Topic,
+        after: u64,
+    ) -> Result<u64, crate::runtime::bindings::base::kumikit::host::types::Error> {
+        use crate::runtime::bindings::base::kumikit::host::types::ErrorCode;
+        use crate::runtime::host::{err, kernel_err};
+        use kumikit_kernel::bus::BusMessage;
+        use kumikit_protocol::{Topic, WorkspaceEvent};
+
+        let key = topic.to_string();
+        {
+            let subs = lock(&self.inner.core_subs);
+            if let Some(by_topic) = subs.get(plugin)
+                && !by_topic.contains_key(&key)
+                && by_topic.len() >= MAX_CORE_SUBSCRIPTIONS_PER_PLUGIN
+            {
+                return Err(err(
+                    ErrorCode::Limit,
+                    format!(
+                        "plugin `{plugin}` already has {MAX_CORE_SUBSCRIPTIONS_PER_PLUGIN} active subscriptions"
+                    ),
+                ));
+            }
+        }
+
+        let router = Arc::clone(&self.inner.bus_router);
+        let plugin_owned = plugin.to_owned();
+        let topic_str = key.clone();
+        let (head, handle) = match topic {
+            Topic::Thread(t) => {
+                let mut sub = self
+                    .kernel()
+                    .subscribe(&t, after)
+                    .await
+                    .map_err(kernel_err)?;
+                let head = sub.head();
+                let ws = self.kernel().thread_workspace(&t).await.ok();
+                let h = tokio::spawn(async move {
+                    while let Ok(Some(batch)) = sub.next_batch().await {
+                        for e in batch {
+                            let mut v = serde_json::to_value(&e.event).unwrap_or_default();
+                            let kind = v
+                                .get("kind")
+                                .and_then(|k| k.as_str())
+                                .unwrap_or_default()
+                                .to_owned();
+                            let data = v
+                                .get_mut("data")
+                                .map(serde_json::Value::take)
+                                .unwrap_or(serde_json::Value::Null)
+                                .to_string();
+                            router.deliver_direct(
+                                &plugin_owned,
+                                BusMessage {
+                                    topic: topic_str.clone(),
+                                    scope: ws.clone(),
+                                    publisher: "kernel".into(),
+                                    kind,
+                                    key: None,
+                                    data,
+                                    time: e.time,
+                                },
+                            );
+                        }
+                    }
+                });
+                (head, h)
+            }
+            Topic::Workspace(w) => {
+                let mut rx = self.kernel().workspace_changes();
+                let h = tokio::spawn(async move {
+                    loop {
+                        match rx.recv().await {
+                            Ok(change) => {
+                                let thread = match &change {
+                                    WorkspaceEvent::ThreadCreated(c)
+                                    | WorkspaceEvent::ThreadUpdated(c)
+                                    | WorkspaceEvent::ThreadArchived(c)
+                                    | WorkspaceEvent::ThreadDeleted(c) => &c.thread,
+                                };
+                                if thread.workspace != w {
+                                    continue;
+                                }
+                                let time = thread.updated.0.clone();
+                                let mut v = serde_json::to_value(&change).unwrap_or_default();
+                                let kind = v
+                                    .get("kind")
+                                    .and_then(|k| k.as_str())
+                                    .unwrap_or_default()
+                                    .to_owned();
+                                let data = v
+                                    .get_mut("data")
+                                    .map(serde_json::Value::take)
+                                    .unwrap_or(serde_json::Value::Null)
+                                    .to_string();
+                                router.deliver_direct(
+                                    &plugin_owned,
+                                    BusMessage {
+                                        topic: topic_str.clone(),
+                                        scope: Some(w.clone()),
+                                        publisher: "kernel".into(),
+                                        kind,
+                                        key: None,
+                                        data,
+                                        time: kumikit_protocol::model::Timestamp(time),
+                                    },
+                                );
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        }
+                    }
+                });
+                (0, h)
+            }
+            _ => {
+                return Err(err(
+                    ErrorCode::PermissionDenied,
+                    format!("topic `{key}` is not available through core.request"),
+                ));
+            }
+        };
+
+        let mut subs = lock(&self.inner.core_subs);
+        let by_topic = subs.entry(plugin.to_owned()).or_default();
+        if !by_topic.contains_key(&key) && by_topic.len() >= MAX_CORE_SUBSCRIPTIONS_PER_PLUGIN {
+            handle.abort();
+            return Err(err(
+                ErrorCode::Limit,
+                format!(
+                    "plugin `{plugin}` already has {MAX_CORE_SUBSCRIPTIONS_PER_PLUGIN} active subscriptions"
+                ),
+            ));
+        }
+        if let Some(old) = by_topic.insert(key, handle) {
+            old.abort();
+        }
+        Ok(head)
+    }
+
+    /// Cancels an in-memory `core.request` subscription for `plugin`.
+    pub(crate) fn core_unsubscribe(&self, plugin: &str, topic: &str) {
+        if let Some(by_topic) = lock(&self.inner.core_subs).get_mut(plugin)
+            && let Some(h) = by_topic.remove(topic)
+        {
+            h.abort();
+        }
+    }
+
+    /// Number of active `core.request` subscriptions for `plugin` (for tests).
+    #[cfg(test)]
+    pub(crate) fn core_subscription_count(&self, plugin: &str) -> usize {
+        lock(&self.inner.core_subs)
+            .get(plugin)
+            .map_or(0, HashMap::len)
     }
 
     /// Runs a plugin command in its control instance, acting for `workspace`. Returns the
@@ -817,6 +1502,7 @@ impl PluginHost {
     /// unregisters the difference with the kernel.
     async fn reconcile(&self) {
         let enabled = self.inner.manager.enabled();
+        self.inner.bus_router.rebuild(&enabled);
         self.sync_schedules(&enabled).await;
         // key -> (backend plugin, its version, its schema file)
         let mut backends: HashMap<String, (String, String, Option<PathBuf>)> = HashMap::new();
@@ -1017,6 +1703,23 @@ impl PluginHost {
             .iter()
             .map(|t| (t.name.clone(), t.scope))
             .collect();
+        let pkg_dir = self
+            .inner
+            .manager
+            .dirs()
+            .package(backend, &code.record.version);
+        let mut dummy = Vec::new();
+        let pkg_contracts = crate::contracts::load_package_contracts(backend, &pkg_dir, &mut dummy);
+        let mut contract_topics = HashMap::new();
+        for c in &manifest.contributes.contracts {
+            let schema = pkg_contracts
+                .get(&c.id)
+                .or_else(|| crate::contracts::builtin_contracts().get(&c.id));
+            for t in &c.topics {
+                let scope = schema.and_then(|s| s.topics.get(t)).map(|def| def.scope);
+                contract_topics.insert((c.id.clone(), t.clone()), scope);
+            }
+        }
         Ok(InstanceConfig {
             identity: Identity {
                 plugin: backend.to_owned(),
@@ -1024,6 +1727,7 @@ impl PluginHost {
                 grants,
                 workspaces,
                 topics,
+                contract_topics,
             },
             data_dir: self.inner.manager.dirs().plugin_data(backend),
             memory: manifest.memory_limit(),
@@ -1037,6 +1741,7 @@ impl PluginHost {
                     .join(f)
             }),
             probe_dir,
+            host: Some(crate::runtime::HostRef(Arc::downgrade(&self.inner))),
         })
     }
 
@@ -1201,6 +1906,11 @@ impl PluginHost {
     /// Stops every instance of a plugin (disable, uninstall) and closes any PTY sessions
     /// it owns.
     async fn unload(&self, plugin: &str, why: &str) {
+        if let Some(by_topic) = lock(&self.inner.core_subs).remove(plugin) {
+            for (_, handle) in by_topic {
+                handle.abort();
+            }
+        }
         self.clear_models_cache_for_plugin(plugin);
         self.kernel().supervisor().kill_plugin_ptys(plugin).await;
         let (control, sessions) = {
@@ -1383,7 +2093,21 @@ impl Provider for WasmProvider {
     }
 
     fn reads_limits(&self) -> bool {
-        self.spec.reader.is_some()
+        if self.spec.reader.is_some() {
+            return true;
+        }
+        // C3: remove — 0.6 providers implement `read-limits` as a contract method.
+        let Ok(host) = self.host() else {
+            return false;
+        };
+        let Some(cid) = crate::contracts::legacy_usage_contract() else {
+            return false;
+        };
+        host.enabled_manifest(&self.spec.contributor)
+            .is_ok_and(|m| manifest_provides_method(&m, cid, "read-limits"))
+            || host
+                .enabled_manifest(&self.spec.backend)
+                .is_ok_and(|m| manifest_provides_method(&m, cid, "read-limits"))
     }
 
     fn read_limits(
@@ -1391,6 +2115,34 @@ impl Provider for WasmProvider {
     ) -> BoxFuture<'_, ProviderResult<Option<kumikit_protocol::model::UsageLimits>>> {
         Box::pin(async move {
             let host = self.host()?;
+            if self.spec.reader.is_none()
+                && let Some(cid) = crate::contracts::legacy_usage_contract()
+            {
+                // C3: remove — bridge legacy `usage.refresh` onto a 0.6 provider's
+                // `read-limits` contract method until C3 removes `usage.refresh`.
+                let req = PluginCallRequest {
+                    caller: self.spec.contributor.clone(),
+                    target: self.spec.id.clone(),
+                    contract: cid.to_owned(),
+                    method: "read-limits".to_owned(),
+                    params: "{}".to_owned(),
+                    workspace: None,
+                    thread: None,
+                    confirmer: None,
+                    call_chain: Vec::new(),
+                    call_depth: 0,
+                    call_deadline: Some(
+                        tokio::time::Instant::now() + host.inner.config.limits_probe_timeout,
+                    ),
+                };
+                let raw = host
+                    .call_plugin_contract(req)
+                    .await
+                    .map_err(|e| ProviderError::new(guest_message(e)))?;
+                return serde_json::from_str(&raw).map_err(|e| {
+                    ProviderError::new(format!("read-limits returned invalid JSON: {e}"))
+                });
+            }
             let Some(reader) = self.spec.reader.clone() else {
                 return Err(ProviderError::new(format!(
                     "provider {} cannot read its plan limits",
@@ -1632,6 +2384,21 @@ impl Provider for WasmProvider {
         })
     }
 
+    fn respond_form(
+        &self,
+        session: String,
+        approval: ApprovalId,
+        values: serde_json::Value,
+    ) -> BoxFuture<'_, ProviderResult<()>> {
+        Box::pin(async move {
+            let host = self.host()?;
+            if let Some(s) = host.session(&self.spec.backend, &session) {
+                s.shared.answer_form(approval, values);
+            }
+            Ok(())
+        })
+    }
+
     fn cancel(&self, session: String) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             let Ok(host) = self.host() else { return };
@@ -1826,5 +2593,94 @@ impl kumikit_kernel::schedule::Runner for ScheduleRunner {
                 .await
                 .map_err(|e| e.to_string())
         })
+    }
+}
+
+#[cfg(test)]
+mod plugin_call_tests {
+    use super::*;
+    use crate::runtime::bindings::base::kumikit::host::types::ErrorCode;
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn call_plugin_contract_enforces_depth_not_found_and_reentry() {
+        let dir = TempDir::new().unwrap();
+        let kernel = Kernel::open(kumikit_kernel::KernelConfig::new(
+            dir.path().join("core.db"),
+        ))
+        .await
+        .unwrap();
+        let dirs = crate::manager::Dirs::new(dir.path());
+        let runtime = Arc::new(crate::runtime::Runtime::new(
+            crate::engine::EngineConfig::default(),
+            dirs.cache.clone(),
+        ));
+        let mgr = Manager::open(kernel.clone(), dirs, runtime).await.unwrap();
+        let host = PluginHost::open(mgr, HostConfig::default()).await;
+
+        // Depth >= 4 fails immediately with Limit.
+        let err = host
+            .call_plugin_contract(PluginCallRequest {
+                caller: "acme.a".into(),
+                target: "acme.b".into(),
+                contract: "acme.demo@1".into(),
+                method: "ping".into(),
+                params: "{}".into(),
+                workspace: None,
+                thread: None,
+                confirmer: None,
+                call_chain: vec![
+                    "acme.0".into(),
+                    "acme.1".into(),
+                    "acme.2".into(),
+                    "acme.3".into(),
+                    "acme.a".into(),
+                ],
+                call_depth: MAX_PLUGIN_CALL_DEPTH,
+                call_deadline: None,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Limit);
+
+        // Unknown plugin target fails with NotFound.
+        let err = host
+            .call_plugin_contract(PluginCallRequest {
+                caller: "acme.a".into(),
+                target: "acme.missing".into(),
+                contract: "acme.demo@1".into(),
+                method: "ping".into(),
+                params: "{}".into(),
+                workspace: None,
+                thread: None,
+                confirmer: None,
+                call_chain: vec!["acme.a".into()],
+                call_depth: 0,
+                call_deadline: None,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::NotFound);
+
+        // Unknown qualified provider target fails with NotFound.
+        let err = host
+            .call_plugin_contract(PluginCallRequest {
+                caller: "acme.a".into(),
+                target: "acme.missing/main".into(),
+                contract: "acme.demo@1".into(),
+                method: "ping".into(),
+                params: "{}".into(),
+                workspace: None,
+                thread: None,
+                confirmer: None,
+                call_chain: vec!["acme.a".into()],
+                call_depth: 0,
+                call_deadline: None,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::NotFound);
+
+        assert!(host.providers_of("acme.demo@1").is_empty());
     }
 }

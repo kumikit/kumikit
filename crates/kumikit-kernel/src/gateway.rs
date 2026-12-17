@@ -230,6 +230,7 @@ impl Kernel {
             summary,
             detail: Some(detail),
             questions: Vec::new(),
+            form: None,
             status: ApprovalStatus::Pending,
         };
         if let Err(e) = self

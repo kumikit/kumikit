@@ -2,6 +2,7 @@
 import type { ApprovalId } from "./ApprovalId";
 import type { Decision } from "./Decision";
 import type { QuestionAnswer } from "./QuestionAnswer";
+import type { JsonValue } from "./serde_json/JsonValue";
 
 /**
  * Params of `thread.respondApproval`.
@@ -19,4 +20,9 @@ decision: Decision,
  * Answers to the approval's questions (ADR 0047): required with `allow` when it has
  * questions, refused otherwise.
  */
-answers?: Array<QuestionAnswer>, };
+answers?: Array<QuestionAnswer>, 
+/**
+ * Values for the approval's form (ADR 0052): required with `allow` when it has a
+ * form, refused otherwise and with `allow_always`.
+ */
+values?: JsonValue, };

@@ -11,8 +11,15 @@
     ctx,
     provider,
     snapshot,
+    canRead = false,
     refreshing,
-  }: { ctx: PluginContext; provider: ProviderInfo; snapshot: ProviderLimits | undefined; refreshing: boolean } = $props();
+  }: {
+    ctx: PluginContext;
+    provider: ProviderInfo;
+    snapshot: ProviderLimits | undefined;
+    canRead?: boolean;
+    refreshing: boolean;
+  } = $props();
 
   const limits = $derived(snapshot?.limits);
   const groups = $derived.by(() => {
@@ -73,7 +80,7 @@
     {/each}
   {:else if snapshot?.observed}
     <p class="empty">This account has no plan limits to show.</p>
-  {:else if provider.readsLimits}
+  {:else if canRead}
     <p class="empty">No plan limits yet. Press Refresh to read them, or run a turn.</p>
   {:else}
     <p class="empty">This provider hasn't reported plan limits. Some agents report them while they run.</p>

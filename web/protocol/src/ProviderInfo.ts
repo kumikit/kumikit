@@ -17,6 +17,10 @@ name: string,
  */
 plugin: string, 
 /**
+ * The plugin that serves a delegated provider, when different from `plugin` (since 0.25, ADR 0052).
+ */
+backend?: string, 
+/**
  * The provider's icon from its manifest, as a `data:` URL of an SVG or PNG image
  * (since 0.11).
  */

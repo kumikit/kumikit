@@ -26,10 +26,12 @@ fn probe(out: &Path, version: &str, extra: &[&str]) {
         format!(
             "id = \"acme.probe\"\nname = \"Acme Probe\"\nversion = \"{version}\"\n\
              description = \"A third-party provider for tests.\"\nlicense = \"MIT\"\n\
-             repository = \"https://example.com/acme/probe\"\nkind = [\"provider\"]\napi = \"^0.2\"\n\
-             [runtime]\nwasm = \"plugin.wasm\"\nworlds = [\"kumikit:provider/plugin@0.2.0\", \"kumikit:usage/reader@0.1.0\"]\n\
+             repository = \"https://example.com/acme/probe\"\nkind = [\"provider\"]\napi = \"^0.6\"\n\
+             [runtime]\nwasm = \"plugin.wasm\"\n\
              [permissions]\nspawn = [\"fake-acp-agent\"]\n{}\n\
-             [contributes]\nproviders = [{{ id = \"probe\", name = \"Acme Probe\" }}]\n",
+             [contributes]\n\
+             contracts = [{{ id = \"kumikit.usage@1\", topics = [\"limits\"], methods = [\"read-limits\"] }}]\n\
+             providers = [{{ id = \"probe\", name = \"Acme Probe\" }}]\n",
             extra.join("\n")
         ),
     )
@@ -45,8 +47,8 @@ fn tool(out: &Path, version: &str) {
         format!(
             "id = \"acme.tool\"\nname = \"Acme Tool\"\nversion = \"{version}\"\n\
              description = \"A third-party tool plugin for tests.\"\nlicense = \"MIT\"\n\
-             repository = \"https://example.com/acme/tool\"\nkind = [\"tool\"]\napi = \"^0.2\"\n\
-             [runtime]\nwasm = \"plugin.wasm\"\nworlds = [\"kumikit:tool/plugin@0.1.0\"]\n\
+             repository = \"https://example.com/acme/tool\"\nkind = [\"tool\"]\napi = \"^0.6\"\n\
+             [runtime]\nwasm = \"plugin.wasm\"\n\
              [[contributes.tools]]\nname = \"echo\"\ntitle = \"Echo\"\ndescription = \"Echoes text.\"\n\
              input = \"tools/echo.json\"\neffect = \"read\"\n\
              [[contributes.tools]]\nname = \"touch\"\ntitle = \"Touch\"\ndescription = \"Write tool.\"\n\
@@ -66,7 +68,7 @@ fn agent(out: &Path, version: &str, transcript: &str) {
         format!(
             "id = \"acme.agent\"\nname = \"Acme Agent\"\nversion = \"{version}\"\n\
              description = \"A declarative ACP agent for tests.\"\nlicense = \"MIT\"\n\
-             repository = \"https://example.com/acme/agent\"\nkind = [\"provider\"]\napi = \"^0.2\"\n\
+             repository = \"https://example.com/acme/agent\"\nkind = [\"provider\"]\napi = \"^0.6\"\n\
              [permissions]\nspawn = [\"fake-acp-agent\"]\ntools = true\n\
              [contributes]\nproviders = [{{ id = \"agent\", name = \"Acme Agent\", \
              acp = {{ command = \"fake-acp-agent\", args = [\"replay\", \"{escaped}\"] }} }}]\n"

@@ -174,6 +174,10 @@ pub struct ApprovalResolved {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub answers: Option<Vec<QuestionAnswer>>,
+    /// The values filled into the approval's form, when it had one and was allowed (ADR 0052).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub values: Option<Value>,
 }
 
 /// `usage`: tokens (and optionally cost) used by a turn so far.
@@ -753,6 +757,46 @@ impl UsageEvent {
     }
 }
 
+/// Payload of `bus.message` on `plugin:` and `contract:` topics (since 0.25, ADR 0052).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct BusMessageEvent {
+    /// Plugin id stamped by the core.
+    pub publisher: String,
+    /// Short event kind chosen by the publisher.
+    pub kind: String,
+    /// Retained key (`<publisher>/<key>`), when the message was retained.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// JSON payload (`null` deletes a retained value).
+    pub data: Value,
+    /// Present and `true` for retained values replayed at the start of a subscription.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retained: Option<bool>,
+}
+
+/// An event delivered on a `plugin:` or `contract:` bus topic (since 0.25, ADR 0052).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", content = "data")]
+pub enum BusEvent {
+    /// `bus.message`: one retained or live message on the bus.
+    #[serde(rename = "bus.message")]
+    Message(BusMessageEvent),
+}
+
+impl BusEvent {
+    /// Every kind string, in spec table order.
+    pub const KINDS: [&'static str; 1] = ["bus.message"];
+
+    /// This event's kind string.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            BusEvent::Message(_) => "bus.message",
+        }
+    }
+}
+
 /// An event published by a plugin on a `plugin:<id>/<name>[/<workspace>]` topic
 /// (`docs/spec/02-protocol.md#plugin-topics`, since 0.15). Uses the literal kind
 /// `"plugin.topic"` so it never collides with thread, workspace or usage event kinds.
@@ -823,8 +867,16 @@ pub enum TopicEvent {
     Usage(UsageEvent),
     /// An event published by a plugin on one of its topics (since 0.15).
     Plugin(PluginTopicEvent),
+    /// A message delivered on a `plugin:` or `contract:` bus topic (since 0.25, ADR 0052).
+    Bus(BusEvent),
     /// Output or exit of a kernel-owned PTY session (since 0.16).
     Pty(PtyEvent),
+}
+
+impl From<BusEvent> for TopicEvent {
+    fn from(e: BusEvent) -> Self {
+        TopicEvent::Bus(e)
+    }
 }
 
 impl From<PtyEvent> for TopicEvent {

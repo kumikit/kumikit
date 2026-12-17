@@ -5,6 +5,7 @@ import type { ComposerProps, PluginContext, RendererProps, TranscriptItem, Unmou
 import type { Kernel } from '../app.svelte';
 import { renderMarkdown } from '../declarative/markdown';
 import { variantKey } from '../theme/engine.svelte';
+import { mountForm } from '../ui/form-host';
 import { openModelPicker } from '../ui/open-model-picker';
 import { openOverlay } from '../ui/overlay';
 import PluginButton from '../ui/PluginButton.svelte';
@@ -120,6 +121,7 @@ export function createContext(k: Kernel, id: string, dispose: (() => void)[]): P
     },
     ui: {
       markdown: (el, text) => renderMarkdown(el, text),
+      renderForm: (el, options) => mountForm(el, options),
       renderItem(el: HTMLElement, props: RendererProps): Unmount {
         const kind = itemKind(props.item);
         // Renderers whose plugin's requires.core this thread's core does not meet are skipped.

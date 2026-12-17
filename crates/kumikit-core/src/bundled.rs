@@ -40,6 +40,9 @@ fn auto_enable_eligible(grants: &Grants) -> bool {
         client,
         workspaces: _,
         schedules,
+        // Contracts (`uses`) and bus subscriptions (`subscribe`) stay strictly inside Kumikit.
+        uses: _,
+        subscribe: _,
     } = grants;
     spawn.is_empty()
         && pty.is_empty()

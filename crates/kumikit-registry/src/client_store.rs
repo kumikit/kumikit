@@ -115,14 +115,17 @@ pub fn ui_needs(manifest: &serde_json::Value) -> UiNeeds {
             names.sort();
             names
         },
+        uses: strings(&manifest["requires"]["uses"]),
     }
 }
 
 /// Whether `new` needs more than `old` (10-distribution, Updates): a new network host,
-/// inline code where there was none, or web pages, core ports or page automation where
-/// there were none. New agent tools are shown but do not widen: they are contributions.
+/// new contract uses, inline code where there was none, or web pages, core ports or page
+/// automation where there were none. New agent tools are shown but do not widen: they are
+/// contributions.
 pub fn widens(old: &UiNeeds, new: &UiNeeds) -> bool {
     new.network.iter().any(|h| !old.network.contains(h))
+        || new.uses.iter().any(|c| !old.uses.contains(c))
         || (new.webview && !old.webview)
         || (new.ports && !old.ports)
         || (new.automate && !old.automate)

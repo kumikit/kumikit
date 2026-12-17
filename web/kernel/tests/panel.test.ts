@@ -112,4 +112,31 @@ describe('plugin method calls from panels', () => {
     expect(panelMethodParams({ workspace: 'other', thread: 'spoof' }, undefined, 't1')).toEqual({});
     expect(panelMethodParams([1], 'w1', 't1')).toEqual({ workspace: 'w1', thread: 't1' });
   });
+
+  it('gates contract topics and contract method calls by requires.uses', () => {
+    const withUses = {
+      workspace: 'w1',
+      threadWorkspace: (t: string) => (t === 't1' ? 'w1' : undefined),
+      requires: [],
+      uses: ['acme.metrics@1'],
+    };
+    const withoutUses = { ...withUses, uses: [] };
+    const noTab = { ...withUses, workspace: undefined };
+
+    expect(panelRefusal('acme.other/acme.metrics@1/refresh', {}, withUses)).toBeNull();
+    expect(panelRefusal('acme.other/acme.metrics@1/refresh', {}, withoutUses)).not.toBeNull();
+    expect(panelRefusal('acme.other/acme.secret@1/read', {}, withUses)).not.toBeNull();
+    expect(panelRefusal('acme.other/no-version/read', {}, withUses)).not.toBeNull();
+
+    expect(topicRefusal('contract:acme.metrics@1/limits', withUses)).toBeNull();
+    expect(topicRefusal('contract:acme.metrics@1/limits', noTab)).toBeNull();
+    expect(topicRefusal('contract:acme.metrics@1/events/w1', withUses)).toBeNull();
+    expect(topicRefusal('contract:acme.metrics@1/events/w1', noTab)).not.toBeNull();
+    expect(topicRefusal('contract:acme.metrics@1/limits', withoutUses)).not.toBeNull();
+    expect(topicRefusal('contract:acme.secret@1/limits', withUses)).not.toBeNull();
+    expect(topicRefusal('kernel:turn.finished', withUses)).not.toBeNull();
+
+    expect(panelTopic('contract:acme.metrics@1/events/spoof', 'w1')).toBe('contract:acme.metrics@1/events/w1');
+    expect(panelTopic('contract:acme.metrics@1/limits', 'w1')).toBe('contract:acme.metrics@1/limits');
+  });
 });

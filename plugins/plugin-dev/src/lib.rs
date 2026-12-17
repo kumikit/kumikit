@@ -3,10 +3,10 @@
 //! `kumikit-authoring`, the same embedded guides, schemas, UI SDK reference, WIT and
 //! templates `kumikit plugin docs` prints, so it matches the core that serves it.
 //!
-//! Built on the public `kumikit-tool` SDK (`kumikit:tool/plugin@0.1.0`); it asks for no
+//! Built on the public `kumikit-plugin` SDK (plugin API 0.6); it asks for no
 //! permissions and calls no host import.
 
-use kumikit_tool::{Error, ErrorCode, Plugin, Tool, ToolCall, ToolResult};
+use kumikit_plugin::{CallContext, Error, ErrorCode, Plugin, ToolResult};
 use serde_json::Value;
 
 struct PluginDev;
@@ -50,25 +50,27 @@ impl Plugin for PluginDev {
     }
 
     fn deactivate() {}
-}
 
-impl Tool for PluginDev {
-    fn call(call: ToolCall) -> Result<ToolResult, Error> {
-        match call.name.as_str() {
-            "plugin_guide" => {
-                let (text, is_error) = answer(&call.input);
-                Ok(ToolResult {
+    fn handle(method: String, params: String, _ctx: CallContext) -> Result<String, Error> {
+        match method.as_str() {
+            "tool/plugin_guide" => {
+                let (text, is_error) = answer(&params);
+                ToolResult {
                     text,
                     structured: None,
                     is_error,
-                })
+                }
+                .to_json()
             }
-            other => Err(Error::new(ErrorCode::NotFound, format!("no tool {other}"))),
+            other => Err(Error::new(
+                ErrorCode::NotFound,
+                format!("no method {other}"),
+            )),
         }
     }
 }
 
-kumikit_tool::export_tool!(PluginDev);
+kumikit_plugin::export_plugin!(PluginDev);
 
 #[cfg(test)]
 mod tests {

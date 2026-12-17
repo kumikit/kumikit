@@ -26,15 +26,26 @@ function parseOpens(v: unknown): PanelButtonOpens | undefined {
   return undefined;
 }
 
-/** A button's live text topic, if it names a core plugin the UI plugin requires. */
-function parseButtonTopic(v: unknown, requires: readonly string[]): PanelButtonTopic | undefined {
+/** A button's live text topic, if it names a core plugin in `requires.core` or a
+ * contract in `requires.uses` (ADR 0040, ADR 0052). */
+function parseButtonTopic(
+  v: unknown,
+  requires: readonly string[],
+  uses: readonly string[],
+): PanelButtonTopic | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
   const o = v as Record<string, unknown>;
-  if (typeof o.plugin !== 'string' || typeof o.name !== 'string' || !o.plugin || !o.name) return undefined;
-  if (!requires.includes(o.plugin)) return undefined;
   const scope = o.scope === 'workspace' ? 'workspace' : o.scope === undefined || o.scope === 'core' ? 'core' : undefined;
-  if (!scope) return undefined;
-  return { plugin: o.plugin, name: o.name, scope };
+  if (!scope || typeof o.name !== 'string' || !o.name) return undefined;
+  if (typeof o.contract === 'string' && o.contract) {
+    if (!uses.includes(o.contract)) return undefined;
+    return { contract: o.contract, name: o.name, scope };
+  }
+  if (typeof o.plugin === 'string' && o.plugin) {
+    if (!requires.includes(o.plugin)) return undefined;
+    return { plugin: o.plugin, name: o.name, scope };
+  }
+  return undefined;
 }
 
 /** A relative path to an SVG inside the package: no `..`, no scheme, nothing CSS could
@@ -49,10 +60,13 @@ export function iconPath(v: unknown): string | undefined {
  * sandboxed panel. The shell's store decides the same for registry updates. */
 export function uiWidens(prev: ClientManifest, next: ClientManifest): boolean {
   const hosts = (m: ClientManifest) => (Array.isArray(m.ui?.network) ? m.ui.network : []);
+  const uses = (m: ClientManifest) => (Array.isArray(m.requires?.uses) ? m.requires.uses : []);
   const inline = (m: ClientManifest) => m.ui !== undefined && (m.ui.isolation ?? 'inline') === 'inline';
-  const old = hosts(prev);
+  const oldHosts = hosts(prev);
+  const oldUses = uses(prev);
   return (
-    hosts(next).some((h) => !old.includes(h)) ||
+    hosts(next).some((h) => !oldHosts.includes(h)) ||
+    uses(next).some((c) => !oldUses.includes(c)) ||
     (next.ui?.webview === true && prev.ui?.webview !== true) ||
     (next.ui?.ports === true && prev.ui?.ports !== true) ||
     (next.ui?.automate === true && prev.ui?.automate !== true) ||
@@ -88,8 +102,8 @@ export interface ClientManifest {
       opens?: unknown;
     }[];
   };
-  /** Core plugins this UI plugin needs, `<id>@<range>` (07-ui-plugins). */
-  requires?: { core?: string[] };
+  /** Core plugins (`core`) and contracts (`uses`) this UI plugin relies on (07-ui-plugins, ADR 0052). */
+  requires?: { core?: string[]; uses?: string[] };
 }
 
 export interface ClientPlugin {
@@ -214,7 +228,15 @@ export class ClientPlugins {
   #activatePanels(p: ClientPlugin, entry: string, dispose: (() => void)[]): void {
     const k = this.kernel;
     const id = p.entry.id;
-    const plugin: PanelPlugin = { id, entry, requires: (this.requiresOf(id) ?? []).map((r) => r.split('@')[0]!) };
+    const uses = Array.isArray(p.manifest.requires?.uses)
+      ? p.manifest.requires.uses.filter((x): x is string => typeof x === 'string')
+      : [];
+    const plugin: PanelPlugin = {
+      id,
+      entry,
+      requires: (this.requiresOf(id) ?? []).map((r) => r.split('@')[0]!),
+      uses,
+    };
     if (p.entry.sha256) plugin.hash = p.entry.sha256;
     this.#panels.set(id, plugin);
     dispose.push(() => this.#panels.delete(id));
@@ -231,7 +253,7 @@ export class ClientPlugins {
         if (icon) button.icon = icon;
         if (typeof c.text === 'string') button.text = c.text.slice(0, 40);
         if (typeof c.tooltip === 'string') button.tooltip = c.tooltip.slice(0, 200);
-        const topic = parseButtonTopic(c.topic, plugin.requires);
+        const topic = parseButtonTopic(c.topic, plugin.requires, plugin.uses ?? []);
         if (topic) button.topic = topic;
         dispose.push(k.slots.register(id, slot as 'statusbar.button', button));
         continue;

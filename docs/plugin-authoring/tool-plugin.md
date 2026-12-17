@@ -12,7 +12,6 @@ kind = ["tool"]
 api = "{{plugin_api_range}}"
 [runtime]
 wasm = "plugin.wasm"
-worlds = ["kumikit:tool/plugin@{{wit.kumikit-tool}}"]
 [permissions]
 network = ["tickets.example.com"]
 [contributes]
@@ -26,30 +25,29 @@ input against it before the call. `effect` is `read` or `write` (the default). A
 sees the tool as `<plugin id with "." and "-" as "_">__<name>`, at most 64 characters.
 
 ```rust
-// Cargo.toml: kumikit-tool = "{{tool_sdk_req}}", serde_json = "1"
-use kumikit_tool::{Error, ErrorCode, Plugin, Tool, ToolCall, ToolResult};
+// Cargo.toml: kumikit-plugin = "{{plugin_sdk_req}}", serde_json = "1"
+use kumikit_plugin::{CallContext, Error, ErrorCode, Plugin, ToolResult};
 
 struct Tickets;
 
 impl Plugin for Tickets {
     fn activate() -> Result<(), Error> { Ok(()) }
     fn deactivate() {}
-}
 
-impl Tool for Tickets {
-    fn call(call: ToolCall) -> Result<ToolResult, Error> {
-        // call.input is JSON; call.thread and call.workspace_root say who asks.
-        match call.name.as_str() {
-            "get" => Ok(ToolResult::text("ticket 1: open")),
-            other => Err(Error::new(ErrorCode::NotFound, format!("no tool {other}"))),
+    fn handle(method: String, params: String, ctx: CallContext) -> Result<String, Error> {
+        // Tool calls arrive as `tool/<name>`; `params` is JSON, and `ctx.thread` /
+        // `ctx.workspace` say who asks.
+        let _ = (params, ctx);
+        match method.as_str() {
+            "tool/get" => ToolResult::text("ticket 1: open").to_json(),
+            other => Err(Error::new(ErrorCode::NotFound, format!("no method {other}"))),
         }
     }
 }
 
-kumikit_tool::export_tool!(Tickets);
+kumikit_plugin::export_plugin!(Tickets);
 ```
 
 `ToolResult { text, structured, is_error }`: `structured` is optional JSON, and `is_error`
 reports a tool that ran but failed. Input and result are at most 1 MiB, and a call at most
-5 minutes. Build and pack as in `core-rust` (for example, start from
-`kumikit plugin init core-rust` and change the crate, world and manifest).
+5 minutes. Build and pack as in `core-rust`.

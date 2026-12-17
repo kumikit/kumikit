@@ -8,6 +8,7 @@ import type {
   Decision,
   EventNotification,
   HandoffMode,
+  JsonValue,
   PermissionMode,
   QuestionAnswer,
   QueueTrigger,
@@ -257,14 +258,21 @@ export class ThreadStore {
     approval: string,
     decision: Decision,
     answers?: QuestionAnswer[],
+    values?: Record<string, unknown>,
   ): Promise<unknown> {
     const c = this.connections(connection);
     if (!c) return Promise.reject(new Error(`no core named ${connection}`));
-    const params: { approval: string; decision: Decision; answers?: QuestionAnswer[] } = {
+    const params: {
+      approval: string;
+      decision: Decision;
+      answers?: QuestionAnswer[];
+      values?: JsonValue;
+    } = {
       approval,
       decision,
     };
     if (answers !== undefined) params.answers = answers;
+    if (values !== undefined) params.values = values as JsonValue;
     return c.call('thread.respondApproval', params);
   }
 }

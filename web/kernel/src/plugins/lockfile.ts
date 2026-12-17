@@ -66,13 +66,13 @@ function parseString(text: string, line: number): { value: string; rest: string 
   throw new Error(`line ${line}: an unterminated string`);
 }
 
-const PERMISSION_KEYS = new Set(['spawn', 'network', 'files', 'secrets', 'tools', 'client', 'workspaces', 'schedules']);
+const PERMISSION_KEYS = new Set(['spawn', 'pty', 'network', 'files', 'secrets', 'tools', 'client', 'workspaces', 'schedules', 'uses']);
 
 /** Reads a Kumikit lockfile (format 1). Throws with a line number on anything else. */
 export function parseLock(text: string): Lock {
   let format: number | undefined;
-  const plugins: Record<string, Value | Record<string, Value>>[] = [];
-  let section: 'top' | 'plugin' | 'granted' = 'top';
+  const plugins: Record<string, Value | Record<string, Value | Record<string, Value>[]>>[] = [];
+  let section: 'top' | 'plugin' | 'granted' | 'subscribe' = 'top';
   text.split('\n').forEach((rawLine, i) => {
     const line = i + 1;
     const l = rawLine.trim();
@@ -88,6 +88,14 @@ export function parseLock(text: string): Lock {
       section = 'granted';
       return;
     }
+    if (l === '[[plugin.granted.subscribe]]') {
+      if (plugins.length === 0) throw new Error(`line ${line}: [[plugin.granted.subscribe]] before any [[plugin]]`);
+      const g = (plugins.at(-1)!.granted ??= {}) as Record<string, Value | Record<string, Value>[]>;
+      const subs = (g.subscribe ??= []) as Record<string, Value>[];
+      subs.push({});
+      section = 'subscribe';
+      return;
+    }
     if (l.startsWith('[')) throw new Error(`line ${line}: unknown section ${l}`);
     const eq = l.indexOf('=');
     if (eq < 0) throw new Error(`line ${line}: expected key = value`);
@@ -98,6 +106,10 @@ export function parseLock(text: string): Lock {
       format = value;
     } else if (section === 'plugin') {
       plugins.at(-1)![key] = value;
+    } else if (section === 'subscribe') {
+      if (key !== 'topic' && key !== 'activate') throw new Error(`line ${line}: unknown subscribe key ${key}`);
+      const subs = (plugins.at(-1)!.granted as Record<string, Record<string, Value>[]>).subscribe!;
+      subs.at(-1)![key] = value;
     } else {
       if (!PERMISSION_KEYS.has(key)) throw new Error(`line ${line}: unknown permission ${key}`);
       (plugins.at(-1)!.granted as Record<string, Value>)[key] = value;
@@ -126,9 +138,17 @@ export function parseLock(text: string): Lock {
           secrets: list('secrets'),
           tools: g.tools === true,
         };
+        if (list('pty').length) entry.granted.pty = list('pty');
         if (list('client').length) entry.granted.client = list('client');
         if (g.workspaces === 'linked' || g.workspaces === 'all') entry.granted.workspaces = g.workspaces;
         if (g.schedules === true) entry.granted.schedules = true;
+        if (list('uses').length) entry.granted.uses = list('uses');
+        const subs = (g as Record<string, unknown>).subscribe;
+        if (Array.isArray(subs) && subs.length) {
+          entry.granted.subscribe = subs
+            .filter((s): s is Record<string, unknown> => typeof s === 'object' && s !== null && typeof (s as Record<string, unknown>).topic === 'string')
+            .map((s) => ({ topic: s.topic as string, activate: s.activate !== false }));
+        }
       }
       return entry;
     }),

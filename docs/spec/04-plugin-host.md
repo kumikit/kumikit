@@ -124,10 +124,10 @@ formed, files they name exist, a `schedule:` trigger comes with `schedules = tru
 settings field's `x-secret` names a secret in `permissions.secrets`.
 
 `[runtime]` is optional: a plugin without one contributes only delegated providers
-(below). The kernel plugin API version is `0.2` ([ADR 0022](../decisions/0022-wit-0-2-and-dropping-0-1.md)).
-Plugin API 0.6 adds `contributes.contracts`, `permissions.uses` and
-`permissions.subscribe`, and drops `runtime.worlds` ([planned](#planned-plugin-api-06),
-[ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)).
+(below). Plugin API 0.6 adds `contributes.contracts`, `permissions.uses` and
+`permissions.subscribe`, and drops `runtime.worlds` ([Plugin API 0.6](#plugin-api-06),
+[ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)); pre-0.6
+manifests (`api = "^0.2"`) remain accepted through adapters until C3 removes them.
 
 ## Interfaces (WIT)
 
@@ -141,8 +141,9 @@ each published directory, and a test fails if one changes. The packages stay `0.
 through M5 and freeze at 1.0.0 after it, before the official registry opens to third
 parties ([ADR 0020](../decisions/0020-interface-freeze-after-m5.md)).
 Every package in the table below is replaced by `kumikit:host@0.6.0` and
-`kumikit:plugin@0.6.0` and then deleted ([planned](#planned-plugin-api-06),
-[ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)).
+`kumikit:plugin@0.6.0` ([Plugin API 0.6](#plugin-api-06),
+[ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)) and kept through
+adapters until C3 deletes them.
 
 Rust guests use one SDK crate per world: `kumikit-plugin` (`sdk/rust`, the base world)
 and `kumikit-provider` (`sdk/rust-provider`, the provider world, sharing the base crate's
@@ -361,7 +362,7 @@ The core keeps each plugin's recent log lines in memory, for `plugin.logs`
   `approvals.respond`. `workspaces` limits where:
   `none`, `linked` (the workspaces the user linked to it) or `all`. In plugin API 0.6 the
   same operations gate protocol methods called through `core.request`
-  ([planned](#planned-plugin-api-06)).
+  ([Plugin API 0.6](#plugin-api-06)).
 - `schedules` lets a plugin run on a schedule (manifest triggers and `timers`).
 - `files` (`read-workspace` or `workspace`) gates `kumikit:host/files@0.3.0`
   ([ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md)) and
@@ -391,7 +392,7 @@ A plugin publishes live JSON events on topics declared under `[contributes] topi
 resource from `files.watch` can also call `forward(topic)` so debounced batches publish
 directly as kind `"files.changed"` without blocking guest execution. The bus replaces
 these topics, with retained values and subscriptions between plugins
-([planned](#planned-plugin-api-06)).
+([Plugin API 0.6](#plugin-api-06)).
 
 ### Files
 
@@ -435,11 +436,11 @@ provider-backends = [{ key = "acp", schema = "acp.schema.json" }]
 - If no enabled plugin serves the key, or the entry's table fails the backend's schema
   (logged as a warning), the provider is unavailable and not listed.
 
-## Planned: plugin API 0.6
+## Plugin API 0.6
 
-> **Planned ([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md), lands
-> in C2).** Not implemented yet. Until C3 removes it, the text above describes what runs
-> today; where the two disagree, this section is the target.
+> **Landed next to pre-0.6 adapters ([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)).**
+> C3 removes the pre-0.6 packages and adapters above and records `kumikit:host@0.6.0` and
+> `kumikit:plugin@0.6.0` in `wit/PUBLISHED`.
 
 Plugin API 0.6 replaces every WIT package above with two, `kumikit:host@0.6.0` and
 `kumikit:plugin@0.6.0`, and adds generic ways for plugins to share data the kernel does
@@ -494,7 +495,7 @@ workspaces = "linked"
 | Package | What it is |
 |---|---|
 | `kumikit:host@0.6.0` | `types`, `log`, `kv`, `secrets`, `settings`, `process`, `pty`, `files`, `search` and `timers` as before; `bus` (`publish`, `current`); `plugins` (`providers-of`, `call`); `core` (`request`); `events` (`emit` inside a turn, `ask` with an optional form) |
-| `kumikit:plugin@0.6.0` | Exports `lifecycle`, `rpc` (`handle`), `subscriber` (`on-event`) and `provider`; the provider-only import `input` (steering); worlds `plugin` and `provider` |
+| `kumikit:plugin@0.6.0` | Exports `lifecycle`, `rpc` (`handle`), `subscriber` (`on-event`) and `provider`; the provider-only import `input` (steering); worlds `plugin` and `provider-plugin` |
 
 - **`rpc.handle` carries every call into a plugin:** its own methods (`status`),
   `tool/<name>` (a tool gateway call), `command/<id>`, `timer/<key>` and
@@ -523,7 +524,7 @@ workspaces = "linked"
   of 256 messages per subscriber that drops the oldest (and logs it). Order is kept per
   publisher and topic. Workspace-scoped messages reach only plugins whose
   `permissions.workspaces` allows the workspace. The kernel's topics are in
-  [03](03-kernel.md#planned-bus-plugin-calls-and-corerequest).
+  [03](03-kernel.md#bus-plugin-calls-and-corerequest).
 - `files` watchers `forward` to a bus topic the plugin may publish to.
 
 ### Plugin calls and `core.request`
@@ -535,9 +536,9 @@ workspaces = "linked"
   of wall time, shared with the calls it makes.
 - `core.request(method, params)` calls a protocol method as the plugin, gated by
   `permissions.client` and `permissions.workspaces`
-  ([03](03-kernel.md#planned-bus-plugin-calls-and-corerequest)).
+  ([03](03-kernel.md#bus-plugin-calls-and-corerequest)).
 - `events.ask(kind, summary, detail, form?)` is an approval inside a turn and a dialog on
-  the calling connection outside one ([03](03-kernel.md#planned-bus-plugin-calls-and-corerequest)).
+  the calling connection outside one ([03](03-kernel.md#bus-plugin-calls-and-corerequest)).
 - Each grant (`uses`, `subscribe`, each `core.request` method) has a test that its
   denied path returns `permission-denied`.
 

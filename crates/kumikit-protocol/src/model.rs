@@ -507,6 +507,10 @@ pub struct Approval {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<Question>>", optional)]
     pub questions: Vec<Question>,
+    /// JSON Schema form the agent asks the person to fill in (ADR 0052). When present the
+    /// approval is answered with `allow` and `values`, or declined with `deny`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<Value>,
     /// Current status.
     pub status: ApprovalStatus,
 }
