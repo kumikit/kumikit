@@ -72,11 +72,11 @@ fn topics_carry_their_machine_readable_sources() {
     );
     assert!(topic("ui-sdk").unwrap().contains("statusbar.button"));
     assert!(topic("tokens").unwrap().contains("surface.panel"));
-    assert!(topic("wit").unwrap().contains("`kumikit-host@0.3.0`: "));
+    assert!(topic("wit").unwrap().contains("`kumikit-host@0.6.0`: "));
     assert!(
         topic("wit/kumikit-host")
             .unwrap()
-            .contains("package kumikit:host@0.2.0;")
+            .contains("package kumikit:host@0.6.0;")
     );
     assert!(
         topic("ui-sdk/panel")
@@ -109,10 +109,8 @@ fn overview_says_when_a_core_change_is_needed() {
 fn the_current_wit_packages_are_the_sdks() {
     let packages = wit_packages();
     for d in [
-        "kumikit-host@0.2.0",
-        "kumikit-host@0.3.0",
-        "kumikit-plugin@0.2.0",
-        "kumikit-provider@0.2.0",
+        "kumikit-host@0.6.0",
+        "kumikit-plugin@0.6.0",
         "kumikit-tool@0.1.0",
     ] {
         assert!(packages.contains(&d), "{d} in {packages:?}");
@@ -121,7 +119,7 @@ fn the_current_wit_packages_are_the_sdks() {
         !packages.contains(&"kumikit-plugin@0.1.0"),
         "0.1.0 is not current"
     );
-    assert_eq!(wit_version("kumikit-plugin").as_deref(), Some("0.2.0"));
+    assert_eq!(wit_version("kumikit-plugin").as_deref(), Some("0.6.0"));
     assert_eq!(wit_version("kumikit-nope"), None);
 }
 
@@ -390,7 +388,7 @@ fn render_fills_versions_wit_and_vars() {
             "{{who}} {{wit.kumikit-plugin}} {{nope}} {{",
             &[("who", "me")]
         ),
-        "me 0.2.0 {{nope}} {{"
+        "me 0.6.0 {{nope}} {{"
     );
 }
 

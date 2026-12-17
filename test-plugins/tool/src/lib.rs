@@ -2,7 +2,7 @@
 //! `cwd` (read) runs `fake-acp-agent cwd` in the calling thread's workspace and answers
 //! with its output; `touch` (write) answers `touched <text>`. Built only with the public SDK.
 
-use kumikit_tool::{Error, ErrorCode, Plugin, SpawnRequest, Tool, ToolCall, ToolResult, process};
+use kumikit_plugin::{CallContext, Error, ErrorCode, Plugin, SpawnRequest, ToolResult, process};
 use serde_json::Value;
 
 struct Tools;
@@ -13,24 +13,27 @@ impl Plugin for Tools {
     }
 
     fn deactivate() {}
-}
 
-impl Tool for Tools {
-    fn call(call: ToolCall) -> Result<ToolResult, Error> {
-        let input: Value = serde_json::from_str(&call.input).unwrap_or(Value::Null);
+    fn handle(method: String, params: String, ctx: CallContext) -> Result<String, Error> {
+        let Some(name) = method.strip_prefix("tool/") else {
+            return Err(Error::new(
+                ErrorCode::NotFound,
+                format!("no method {method}"),
+            ));
+        };
+        let input: Value = serde_json::from_str(&params).unwrap_or(Value::Null);
         let text = input
             .get("text")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        match call.name.as_str() {
-            "echo" => Ok(ToolResult {
+        let thread = ctx.thread.unwrap_or_default();
+        let result = match name {
+            "echo" => ToolResult {
                 text: text.to_owned(),
-                structured: Some(
-                    serde_json::json!({ "echo": text, "thread": call.thread }).to_string(),
-                ),
+                structured: Some(serde_json::json!({ "echo": text, "thread": thread }).to_string()),
                 is_error: false,
-            }),
-            "touch" => Ok(ToolResult::text(format!("touched {text}"))),
+            },
+            "touch" => ToolResult::text(format!("touched {text}")),
             "cwd" => {
                 let child = process::spawn(&SpawnRequest {
                     program: "fake-acp-agent".into(),
@@ -45,13 +48,12 @@ impl Tool for Tools {
                     out.extend(chunk);
                 }
                 child.wait()?;
-                Ok(ToolResult::text(
-                    String::from_utf8_lossy(&out).trim().to_owned(),
-                ))
+                ToolResult::text(String::from_utf8_lossy(&out).trim().to_owned())
             }
-            other => Err(Error::new(ErrorCode::NotFound, format!("no tool {other}"))),
-        }
+            other => return Err(Error::new(ErrorCode::NotFound, format!("no tool {other}"))),
+        };
+        result.to_json()
     }
 }
 
-kumikit_tool::export_tool!(Tools);
+kumikit_plugin::export_plugin!(Tools);

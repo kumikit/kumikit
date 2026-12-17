@@ -4,7 +4,7 @@ The Rust SDK for [Kumikit](https://github.com/kumikit/kumikit) provider plugins:
 that connect an agent (Claude Code, Codex, your own) to Kumikit's threads. A provider is a
 WASM component built for `wasm32-wasip2`.
 
-This crate targets the world `kumikit:provider/plugin@0.2.0` and builds on
+This crate targets `kumikit:plugin/provider-plugin@0.6.0` (plugin API 0.6) and builds on
 [`kumikit-plugin`](https://crates.io/crates/kumikit-plugin), whose types it re-exports:
 implement `Plugin` and `Provider`, and export the type with `export_provider!`.
 
@@ -13,7 +13,7 @@ implement `Plugin` and `Provider`, and export the type with `export_provider!`.
 crate-type = ["cdylib"]
 
 [dependencies]
-kumikit-provider = "0.1"
+kumikit-provider = "0.2"
 ```
 
 Start from the

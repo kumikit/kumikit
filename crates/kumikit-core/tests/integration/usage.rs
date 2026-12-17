@@ -69,16 +69,22 @@ async fn a_providers_limits_and_usage_reach_clients() {
             .call("events.subscribe", json!({ "topic": "usage", "after": 0 }))
             .await;
         assert_eq!(sub["head"], 0);
+        c.call(
+            "events.subscribe",
+            json!({ "topic": "contract:kumikit.usage@1/limits", "after": 0 }),
+        )
+        .await;
 
-        // Limits seen during a turn.
+        // Limits seen during a turn (published on the 0.6 contract bus topic).
         send(&mut c, &thread, "limits 26").await;
-        let e = next_on(&mut c, "usage").await;
-        assert_eq!(e["kind"], "usage.limits");
-        assert_eq!(e["data"]["provider"], PROBE);
-        assert_eq!(e["data"]["limits"]["plan"], "Probe plan");
-        assert_eq!(e["data"]["limits"]["windows"][0]["usedPercent"], 26.0);
-        let stored = c.call("usage.limits", json!({ "provider": PROBE })).await;
-        assert_eq!(stored["providers"][0], e["data"]);
+        let e = next_on(&mut c, "contract:kumikit.usage@1/limits").await;
+        assert_eq!(e["kind"], "bus.message");
+        assert_eq!(e["data"]["data"]["provider"], PROBE);
+        assert_eq!(e["data"]["data"]["limits"]["plan"], "Probe plan");
+        assert_eq!(
+            e["data"]["data"]["limits"]["windows"][0]["usedPercent"],
+            26.0
+        );
 
         // Usage by model.
         send(&mut c, &thread, "usage-models").await;

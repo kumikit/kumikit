@@ -1,0 +1,12 @@
+# Pre-0.6 provider test plugin exercising the C2 adapters (removed in C3).
+id = "test.legacy"
+name = "Legacy"
+version = "0.1.0"
+kind = ["provider"]
+api = "^0.2"
+[runtime]
+wasm = "plugin.wasm"
+worlds = ["kumikit:provider/plugin@0.2.0", "kumikit:usage/reader@0.1.0"]
+[permissions]
+[contributes]
+providers = [{ id = "legacy", name = "Legacy" }]

@@ -1,11 +1,12 @@
-//! Core plugin template: lists and watches workspace files (`kumikit:host@0.3.0`),
-//! publishes live changes on plugin topics and confirms before deleting a file.
+//! Core plugin template: lists and watches workspace files (plugin API 0.6),
+//! publishes live changes on the bus and confirms before deleting a file.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use kumikit_plugin::events::{self, Answer, AskRequest};
 use kumikit_plugin::files::{self, EntryKind, ListOptions, Watcher};
-use kumikit_plugin::{CallContext, Error, ErrorCode, Plugin, confirm, topics};
+use kumikit_plugin::{CallContext, Error, ErrorCode, Plugin, bus};
 use serde_json::{Value, json};
 
 struct MyFiles;
@@ -52,7 +53,13 @@ impl Plugin for MyFiles {
                         "text": format!("{} files", entries.len()),
                         "tooltip": format!("{} files in workspace", entries.len()),
                     });
-                    let _ = topics::publish("count", Some(&ws.id), "count", &badge.to_string());
+                    let _ = bus::publish(&bus::Message {
+                        topic: "plugin:yourname.files/count".into(),
+                        scope: Some(ws.id.clone()),
+                        kind: "count".into(),
+                        key: None,
+                        data: badge.to_string(),
+                    });
                 }
                 let list: Vec<Value> = entries
                     .into_iter()
@@ -73,7 +80,7 @@ impl Plugin for MyFiles {
                     .as_ref()
                     .ok_or_else(|| Error::new(ErrorCode::InvalidArgument, "workspace required"))?;
                 let watcher = files::watch("", true)?;
-                watcher.forward("changes")?;
+                watcher.forward("plugin:yourname.files/changes")?;
                 with_watchers(|m| {
                     m.insert(ws.id.clone(), watcher);
                 });
@@ -84,7 +91,16 @@ impl Plugin for MyFiles {
                     .get("path")
                     .and_then(Value::as_str)
                     .ok_or_else(|| Error::new(ErrorCode::InvalidArgument, "missing path"))?;
-                if !confirm::ask(&format!("Delete {path}?"), None)? {
+                let confirmed = matches!(
+                    events::ask(&AskRequest {
+                        kind: "confirm".into(),
+                        summary: format!("Delete {path}?"),
+                        detail: None,
+                        form: None,
+                    })?,
+                    Answer::Allow(_) | Answer::AllowAlways
+                );
+                if !confirmed {
                     return Ok(json!({ "removed": false }).to_string());
                 }
                 files::remove(path, false)?;

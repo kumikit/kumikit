@@ -1,0 +1,121 @@
+package kumikit:plugin@0.6.0;
+
+/// Types shared by plugin and provider interfaces (ADR 0052).
+interface types {
+  /// A workspace a call acts for.
+  record workspace-ref {
+    /// The workspace id.
+    id: string,
+    /// Its effective absolute root (`thread.worktreePath` if set, else `workspace.root`).
+    root: string,
+  }
+
+  /// Which provider a call is for. A plugin can serve several: its own, and (as a
+  /// provider backend) entries declared by other plugins.
+  record provider-ref {
+    /// The local id from the manifest that declares the provider.
+    id: string,
+    /// The plugin whose manifest declares it.
+    plugin: string,
+    /// For a delegated provider, the entry's backend table as JSON.
+    config: option<string>,
+  }
+
+  /// Identity of the caller, stamped by the host.
+  variant caller {
+    kernel,
+    client,
+    plugin(string),
+  }
+
+  /// Context for an `rpc.handle` call.
+  record call-context {
+    /// Who made this call, stamped by the host.
+    caller: caller,
+    /// Set for workspace-scoped calls.
+    workspace: option<workspace-ref>,
+    /// Set when the call carries a thread context.
+    thread: option<string>,
+    /// Set for calls routed to a qualified provider id.
+    provider: option<provider-ref>,
+  }
+
+  /// A bus message or `core.request` subscription event delivered to `subscriber.on-event`.
+  record bus-event {
+    /// Full topic string (`plugin:…`, `contract:…`, `kernel:…`, `thread:…`, `workspace:…`).
+    topic: string,
+    /// Workspace id for workspace-scoped topics.
+    scope: option<string>,
+    /// Publisher plugin id, or `"kernel"` for kernel/thread/workspace events.
+    publisher: string,
+    /// Event kind.
+    kind: string,
+    /// Full retained key (`<publisher>/<key>`), when retained.
+    key: option<string>,
+    /// JSON payload.
+    data: string,
+    /// RFC 3339 UTC timestamp stamped by the host.
+    time: string,
+  }
+
+  /// One value a model setting can take.
+  record option-value {
+    /// The value passed back to the provider.
+    value: string,
+    /// Display label.
+    label: string,
+    /// Optional longer description.
+    description: option<string>,
+  }
+
+  /// A setting of a model (such as effort or speed).
+  record model-option {
+    /// Id; the chosen value reaches `start-session` as `option.<id>` in `session-config.options`.
+    id: string,
+    /// Display label ("Effort").
+    label: string,
+    /// Optional kind hint (`effort`, `speed`, …).
+    kind: option<string>,
+    /// Allowed values in display order.
+    values: list<option-value>,
+    /// Default value when the user chooses none.
+    default: option<string>,
+  }
+
+  /// A model a provider offers.
+  record model {
+    id: string,
+    label: string,
+    /// Capability strings (`images`, `reasoning`, `tools`, `approvals`, `resume`, `steer`, …).
+    capabilities: list<string>,
+    /// Model settings offered for this model.
+    options: list<model-option>,
+  }
+
+  /// A stdio MCP server for the tool gateway.
+  record mcp-server {
+    name: string,
+    command: string,
+    args: list<string>,
+    /// Environment variables to set (they hold a session token: never log them).
+    env: list<tuple<string, string>>,
+  }
+
+  /// What a provider session needs.
+  record session-config {
+    thread: string,
+    /// Absolute path of the effective checkout root.
+    workspace-root: string,
+    model: string,
+    /// The provider's own session id from an earlier run, if resuming.
+    resume: option<string>,
+    /// The tool gateway for this session, when the provider's plugin was granted `tools`.
+    mcp-server: option<mcp-server>,
+    options: list<tuple<string, string>>,
+  }
+
+  /// A user message.
+  record user-input {
+    text: string,
+  }
+}

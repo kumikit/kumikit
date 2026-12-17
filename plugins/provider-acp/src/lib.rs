@@ -15,10 +15,11 @@ pub mod config;
 
 use std::cell::RefCell;
 
+use kumikit_provider::contracts::agent_commands;
 use kumikit_provider::{
-    Child, Decision, Error, ErrorCode, Event, Model, Plugin, Provider, ProviderRef, SessionConfig,
-    SpawnRequest, UserInput, events, models, process, session as provider_session, steering,
-    take_line,
+    Answer, AskRequest, Child, Error, ErrorCode, Event, Model, ModelOption, OptionValue, Plugin,
+    Provider, ProviderRef, SessionConfig, SpawnRequest, UserInput, bus, events, models, process,
+    steering, take_line,
 };
 
 use crate::acp::{Action, Attachment, Options, PermissionMode, Session};
@@ -64,6 +65,7 @@ fn split_attachments(raw: &str) -> (String, Vec<Attachment>) {
 struct Acp;
 
 struct State {
+    thread: String,
     session: Session,
     child: Child,
     buf: Vec<u8>,
@@ -108,18 +110,21 @@ fn wit_event(e: acp::Event) -> Event {
         } => Event::Usage(events::Usage {
             input_tokens,
             output_tokens,
+            cached_input_tokens: 0,
             cost,
+            models: Vec::new(),
         }),
+        A::LimitReached { reset_at, message } => {
+            Event::LimitReached(events::LimitReached { reset_at, message })
+        }
         A::Plugin { kind, data } => Event::Plugin(events::PluginEvent {
             kind,
             data: json(&data),
         }),
-        A::CommandsAvailable { .. } | A::LimitReached { .. } => {
-            Event::Plugin(events::PluginEvent {
-                kind: "acp.session".into(),
-                data: "null".into(),
-            })
-        }
+        A::CommandsAvailable { .. } => Event::Plugin(events::PluginEvent {
+            kind: "acp.session".into(),
+            data: "null".into(),
+        }),
     }
 }
 
@@ -197,33 +202,35 @@ impl State {
                     self.child.write_stdin(line.as_bytes())?;
                 }
                 Action::Emit(acp::Event::CommandsAvailable { commands }) => {
-                    let list: Vec<provider_session::CommandInfo> = commands
-                        .into_iter()
-                        .map(|c| provider_session::CommandInfo {
-                            name: c.name,
-                            description: c.description,
-                            hint: c.hint,
-                        })
-                        .collect();
-                    match provider_session::emit_commands(&list) {
-                        Ok(()) => {}
-                        Err(_) if cancelled => {}
-                        Err(e) if is_cancelled(&e) => {
-                            cancelled = true;
-                            queue.extend(self.session.cancel().into_iter().rev());
+                    if !self.thread.is_empty() {
+                        let msg = agent_commands::CommandsMessage {
+                            thread: self.thread.clone(),
+                            commands: commands
+                                .into_iter()
+                                .map(|c| agent_commands::CommandInfo {
+                                    name: c.name,
+                                    description: c.description,
+                                    hint: c.hint,
+                                })
+                                .collect(),
+                        };
+                        if let Ok(data) = serde_json::to_string(&msg) {
+                            match bus::publish(&bus::Message {
+                                topic: agent_commands::COMMANDS_TOPIC.into(),
+                                scope: None,
+                                kind: "commands".into(),
+                                key: Some(self.thread.clone()),
+                                data,
+                            }) {
+                                Ok(()) => {}
+                                Err(_) if cancelled => {}
+                                Err(e) if is_cancelled(&e) => {
+                                    cancelled = true;
+                                    queue.extend(self.session.cancel().into_iter().rev());
+                                }
+                                Err(e) => return Err(e),
+                            }
                         }
-                        Err(e) => return Err(e),
-                    }
-                }
-                Action::Emit(acp::Event::LimitReached { reset_at, message }) => {
-                    match provider_session::emit_limit(reset_at.as_deref(), &message) {
-                        Ok(()) => {}
-                        Err(_) if cancelled => {}
-                        Err(e) if is_cancelled(&e) => {
-                            cancelled = true;
-                            queue.extend(self.session.cancel().into_iter().rev());
-                        }
-                        Err(e) => return Err(e),
                     }
                 }
                 Action::Emit(e) => match events::emit(&wit_event(e)) {
@@ -246,10 +253,15 @@ impl State {
                     let decision = if cancelled {
                         acp::Decision::Cancelled
                     } else {
-                        match events::request_approval(&kind, &summary, Some(&detail.to_string())) {
-                            Ok(Decision::Allow) => acp::Decision::Allow,
-                            Ok(Decision::AllowAlways) => acp::Decision::AllowAlways,
-                            Ok(Decision::Deny) => acp::Decision::Deny,
+                        match events::ask(&AskRequest {
+                            kind,
+                            summary,
+                            detail: Some(detail.to_string()),
+                            form: None,
+                        }) {
+                            Ok(Answer::Allow(_)) => acp::Decision::Allow,
+                            Ok(Answer::AllowAlways) => acp::Decision::AllowAlways,
+                            Ok(Answer::Deny) => acp::Decision::Deny,
                             Err(e) if is_cancelled(&e) => {
                                 cancelled = true;
                                 queue.extend(self.session.cancel().into_iter().rev());
@@ -300,7 +312,7 @@ impl Plugin for Acp {
 /// Probes an ACP agent with `initialize` (+ optional `authenticate`) + `session/new` to
 /// discover the models it reports. Returns `None` on any spawn, protocol, or empty-list
 /// failure so `list_models` can fall back cleanly to the static manifest default.
-fn probe_models(config: &Config) -> Option<(Vec<Model>, Vec<acp::DiscoveredOption>)> {
+fn probe_models(config: &Config) -> Option<Vec<Model>> {
     let child = process::spawn(&SpawnRequest {
         program: config.command.clone(),
         args: config.args.clone(),
@@ -311,6 +323,7 @@ fn probe_models(config: &Config) -> Option<(Vec<Model>, Vec<acp::DiscoveredOptio
     .ok()?;
     let cwd = std::env::var("KUMIKIT_PROBE_DIR").unwrap_or_else(|_| "/".to_owned());
     let mut state = State {
+        thread: String::new(),
         session: Session::new(Options {
             cwd,
             auth_method: config.auth_method.clone(),
@@ -332,29 +345,35 @@ fn probe_models(config: &Config) -> Option<(Vec<Model>, Vec<acp::DiscoveredOptio
     if discovered.is_empty() {
         return None;
     }
-    Some((
+    let options: Vec<ModelOption> = state
+        .session
+        .discovered_options()
+        .iter()
+        .map(model_option)
+        .collect();
+    Some(
         discovered
             .iter()
             .map(|m| Model {
                 id: m.id.clone(),
                 label: m.label.clone(),
                 capabilities: Vec::new(),
+                options: options.clone(),
             })
             .collect(),
-        state.session.discovered_options().to_vec(),
-    ))
+    )
 }
 
 /// A discovered ACP setting as a model setting (ADR 0033).
-fn model_option(o: &acp::DiscoveredOption) -> models::ModelOption {
-    models::ModelOption {
+fn model_option(o: &acp::DiscoveredOption) -> ModelOption {
+    ModelOption {
         id: o.id.clone(),
         label: o.label.clone(),
         kind: o.kind.clone(),
         values: o
             .values
             .iter()
-            .map(|(value, label, description)| models::OptionValue {
+            .map(|(value, label, description)| OptionValue {
                 value: value.clone(),
                 label: label.clone(),
                 description: description.clone(),
@@ -385,16 +404,10 @@ impl Provider for Acp {
                     id: m.id,
                     label: m.label,
                     capabilities: m.capabilities,
+                    options: Vec::new(),
                 })
                 .collect()
-        } else if let Some((found, options)) = probe_models(&cfg) {
-            // ACP settings belong to the session, so every model offers them.
-            if !options.is_empty() {
-                let options: Vec<models::ModelOption> = options.iter().map(model_option).collect();
-                for m in &found {
-                    models::set_options(&m.id, &options)?;
-                }
-            }
+        } else if let Some(found) = probe_models(&cfg) {
             found
         } else {
             cfg.models()
@@ -403,6 +416,7 @@ impl Provider for Acp {
                     id: m.id,
                     label: m.label,
                     capabilities: m.capabilities,
+                    options: Vec::new(),
                 })
                 .collect()
         };
@@ -430,6 +444,7 @@ impl Provider for Acp {
             .map(|(_, v)| PermissionMode::parse(v))
             .unwrap_or_default();
         let mut state = State {
+            thread: cfg.thread,
             session: Session::new(Options {
                 cwd: cfg.workspace_root,
                 resume: cfg.resume,

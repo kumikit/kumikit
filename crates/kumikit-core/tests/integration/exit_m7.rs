@@ -385,20 +385,38 @@ providers = [
             json!({ "topic": format!("thread:{thread}"), "after": 0 }),
         )
         .await;
+        let cmd_topic = format!(
+            "contract:kumikit.agent-commands@1/commands/{}",
+            ws.as_str().unwrap()
+        );
+        c.call(
+            "events.subscribe",
+            json!({ "topic": cmd_topic, "after": 0 }),
+        )
+        .await;
 
-        // 2. Turn 1 receives buffered available_commands_update as commands.available.
+        // 2. Turn 1 receives buffered available_commands_update via contract:kumikit.agent-commands@1/commands.
         c.call(
             "thread.send",
             json!({ "thread": thread, "input": { "text": "hello" } }),
         )
         .await;
         let t1 = c.events_until("turn.ended").await;
-        let cmds_ev = t1
+        let cmds_ev = match t1
             .iter()
-            .find(|e| e["kind"] == "commands.available")
-            .unwrap_or_else(|| panic!("expected commands.available in {t1:?}"));
-        assert_eq!(cmds_ev["data"]["commands"][0]["name"], "review");
-        assert_eq!(cmds_ev["data"]["commands"][0]["hint"], "[branch]");
+            .find(|e| e["topic"] == cmd_topic && e["kind"] == "bus.message")
+        {
+            Some(ev) => ev.clone(),
+            None => loop {
+                let ev = c.event().await;
+                if ev["topic"] == cmd_topic && ev["kind"] == "bus.message" {
+                    break ev;
+                }
+            },
+        };
+        assert_eq!(cmds_ev["data"]["data"]["thread"], thread);
+        assert_eq!(cmds_ev["data"]["data"]["commands"][0]["name"], "review");
+        assert_eq!(cmds_ev["data"]["data"]["commands"][0]["hint"], "[branch]");
 
         // 3. Deferred after_command with onlyOnFailure=true is silently dropped on exit 0.
         let ok_argv = if cfg!(windows) {

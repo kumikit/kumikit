@@ -1,21 +1,12 @@
-//! Guest-side SDK for Kumikit tool plugins: the world `kumikit:tool/plugin@0.1.0`
-//! (`docs/spec/03-kernel.md#tool-gateway`), on top of the `kumikit-plugin` crate, whose
-//! types it shares.
+//! Legacy guest-side SDK for Kumikit tool plugins (`kumikit:tool/plugin@0.1.0`).
 //!
-//! List the tools in the manifest (`[[contributes.tools]]`), implement [`Plugin`] and
-//! [`Tool`], and export the type with [`export_tool!`]. Like `kumikit-plugin`, it builds
-//! natively too; the export macro expands to nothing off `wasm32`.
+//! Superseded by `kumikit-plugin` 0.2 (plugin API 0.6, ADR 0052), where tools arrive at
+//! `Plugin::handle` as `tool/<name>` and `kumikit-plugin` provides `ToolResult`. Kept
+//! compiling during the C2 transition; removed in C3.
+// C3: remove
 #![deny(missing_docs)]
 
-pub use kumikit_plugin::http;
-pub use kumikit_plugin::{
-    CallContext, Child, CommandResult, Error, ErrorCode, ExitStatus, Plugin, SpawnRequest,
-    WorkspaceRef, client, confirm, files, kv, log, process, pty, search, secrets, settings,
-    threads, topics, turn,
-};
-
-/// Generated bindings for the tool world. Interfaces it shares with the base world are the
-/// base world's types.
+/// Generated bindings for the legacy `kumikit:tool/plugin@0.1.0` world.
 #[allow(missing_docs, clippy::all, unsafe_code)]
 pub mod bindings {
     wit_bindgen::generate!({
@@ -28,15 +19,6 @@ pub mod bindings {
         pub_export_macro: true,
         export_macro_name: "__export_tool_world",
         default_bindings_module: "kumikit_tool::bindings",
-        with: {
-            "kumikit:host/types@0.2.0": kumikit_plugin::bindings::kumikit::host::types,
-            "kumikit:host/log@0.2.0": kumikit_plugin::bindings::kumikit::host::log,
-            "kumikit:host/kv@0.2.0": kumikit_plugin::bindings::kumikit::host::kv,
-            "kumikit:host/process@0.2.0": kumikit_plugin::bindings::kumikit::host::process,
-            "kumikit:host/secrets@0.2.0": kumikit_plugin::bindings::kumikit::host::secrets,
-            "kumikit:host/settings@0.2.0": kumikit_plugin::bindings::kumikit::host::settings,
-            "kumikit:plugin/types@0.2.0": kumikit_plugin::bindings::kumikit::plugin::types,
-        },
         generate_all,
     });
 }
@@ -45,8 +27,49 @@ pub mod bindings {
 pub use bindings::__export_tool_world;
 pub use bindings::exports::kumikit::tool::tool::Guest as Tool;
 pub use bindings::exports::kumikit::tool::tool::{ToolCall, ToolResult};
-#[doc(hidden)]
-pub use kumikit_plugin::__forward_plugin_exports;
+pub use bindings::kumikit::host::process::{self, Child, ExitStatus, SpawnRequest};
+pub use bindings::kumikit::host::types::{Error, ErrorCode};
+pub use bindings::kumikit::host::{kv, log, secrets, settings};
+pub use bindings::kumikit::plugin::types::{CallContext, CommandResult, WorkspaceRef};
+
+impl Error {
+    /// An error with a code and a message.
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Error {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+/// Legacy base plugin trait for `kumikit:tool/plugin@0.1.0`.
+pub trait Plugin {
+    /// Called once after each instance is created, before any other export.
+    fn activate() -> Result<(), Error>;
+    /// Called before an instance is dropped.
+    fn deactivate();
+    /// A plugin method (`<plugin id>/<method>`).
+    fn handle(method: String, params: String, ctx: CallContext) -> Result<String, Error> {
+        let _ = (params, ctx);
+        Err(Error::new(
+            ErrorCode::NotFound,
+            format!("no method {method}"),
+        ))
+    }
+    /// A command from the manifest.
+    fn run_command(id: String, args: String, ctx: CallContext) -> Result<CommandResult, Error> {
+        let _ = (args, ctx);
+        Err(Error::new(ErrorCode::NotFound, format!("no command {id}")))
+    }
+    /// A schedule is due.
+    fn fire(key: String, due: String) -> Result<(), Error> {
+        let _ = due;
+        Err(Error::new(
+            ErrorCode::NotFound,
+            format!("no schedule {key}"),
+        ))
+    }
+}
 
 impl ToolResult {
     /// A successful result with text for the agent.
@@ -76,7 +99,37 @@ macro_rules! export_tool {
         #[cfg(target_arch = "wasm32")]
         const _: () = {
             struct __KumikitExports;
-            $crate::__forward_plugin_exports!(__KumikitExports, $ty, $crate::bindings);
+            impl $crate::bindings::exports::kumikit::plugin::lifecycle::Guest for __KumikitExports {
+                fn activate() -> Result<(), $crate::Error> {
+                    <$ty as $crate::Plugin>::activate()
+                }
+                fn deactivate() {
+                    <$ty as $crate::Plugin>::deactivate()
+                }
+            }
+            impl $crate::bindings::exports::kumikit::plugin::rpc::Guest for __KumikitExports {
+                fn handle(
+                    method: String,
+                    params: String,
+                    ctx: $crate::CallContext,
+                ) -> Result<String, $crate::Error> {
+                    <$ty as $crate::Plugin>::handle(method, params, ctx)
+                }
+            }
+            impl $crate::bindings::exports::kumikit::plugin::commands::Guest for __KumikitExports {
+                fn run(
+                    id: String,
+                    args: String,
+                    ctx: $crate::CallContext,
+                ) -> Result<$crate::CommandResult, $crate::Error> {
+                    <$ty as $crate::Plugin>::run_command(id, args, ctx)
+                }
+            }
+            impl $crate::bindings::exports::kumikit::plugin::timers::Guest for __KumikitExports {
+                fn fire(key: String, due: String) -> Result<(), $crate::Error> {
+                    <$ty as $crate::Plugin>::fire(key, due)
+                }
+            }
             impl $crate::Tool for __KumikitExports {
                 fn call(c: $crate::ToolCall) -> Result<$crate::ToolResult, $crate::Error> {
                     <$ty as $crate::Tool>::call(c)

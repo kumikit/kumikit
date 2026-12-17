@@ -395,7 +395,12 @@ async fn set_options_outside_list_models_is_refused() {
 async fn emit_limits_and_turn_usage_outside_a_turn_are_refused() {
     let e = env().await;
     let p = e.probe(Grants::default()).await;
-    assert_eq!(code(run(&p, "limits 50").await), ErrorCode::Conflict);
+    // 0.6 provider calling `bus.publish` on an undeclared contract topic is denied.
+    assert_eq!(
+        code(run(&p, "limits 50").await),
+        ErrorCode::PermissionDenied
+    );
+    // `events.emit` outside a turn fails with `conflict`.
     assert_eq!(code(run(&p, "usage-models").await), ErrorCode::Conflict);
 }
 
@@ -404,7 +409,7 @@ async fn pre_0_6_component_without_world_is_refused() {
     let e = env().await;
     let err = e
         .runtime
-        .prepare_component(Path::new(kumikit_test_plugins::HELLO_WASM), None)
+        .prepare_component(Path::new(kumikit_test_plugins::LEGACY_WASM), None)
         .await
         .unwrap_err();
     assert!(

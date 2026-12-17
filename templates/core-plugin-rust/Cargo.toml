@@ -14,7 +14,7 @@ crate-type = ["cdylib"]
 [dependencies]
 # The provider SDK (https://crates.io/crates/kumikit-provider). It is 0.x until 1.0, so
 # a new minor version may need changes here.
-kumikit-provider = "0.1"
+kumikit-provider = "0.2"
 
 [profile.release]
 opt-level = "s"

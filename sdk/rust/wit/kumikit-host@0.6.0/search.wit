@@ -1,0 +1,62 @@
+package kumikit:host@0.6.0;
+
+/// Workspace text and file-name search (`docs/spec/04-plugin-host.md#search`, ADR 0050).
+/// Gated by `permissions.files` (`read-workspace` or `workspace`) and limited to the
+/// acting checkout root of the current call or session.
+interface search {
+  use types.{error};
+
+  /// Options for full-text workspace search.
+  record text-options {
+    /// Search text or regular expression pattern.
+    query: string,
+    /// Interpret `query` as a regular expression when true, or a literal string when false.
+    regex: bool,
+    /// Match case sensitively when true.
+    case-sensitive: bool,
+    /// Require word boundaries around matches when true.
+    whole-word: bool,
+    /// Glob patterns (relative to the acting root) that files must match when non-empty.
+    %include: list<string>,
+    /// Glob patterns (relative to the acting root) to skip.
+    exclude: list<string>,
+    /// Skip files ignored by `.gitignore` when true.
+    respect-gitignore: bool,
+    /// Include hidden files and directories (starting with `.`) when true.
+    include-hidden: bool,
+    /// Maximum matches to return (host caps at 2000).
+    max-matches: u32,
+  }
+
+  /// One matching line returned by `text`.
+  record line-match {
+    /// Path relative to the acting root, with `/` separators.
+    path: string,
+    /// 1-based line number.
+    line: u32,
+    /// 1-based character column of the first match on the line.
+    column: u32,
+    /// Line text, trimmed of trailing line endings and capped at 500 characters.
+    text: string,
+  }
+
+  /// Result of `text`.
+  record text-result {
+    /// Matching lines in deterministic path/line order.
+    matches: list<line-match>,
+    /// Number of files scanned.
+    files-searched: u32,
+    /// True when `max-matches` (or the host cap of 2000) stopped the search early.
+    truncated: bool,
+    /// True when the 10-second host deadline expired before all files were scanned.
+    timed-out: bool,
+  }
+
+  /// Searches text files under `path` (`""` or `"."` for the acting root).
+  /// Skips binary files (NUL byte in the first 8 KiB) and files larger than 4 MiB.
+  text: func(path: string, options: text-options) -> result<text-result, error>;
+
+  /// Fuzzy path search across the acting root (reuses `workspace.files.list` ranking;
+  /// host caps `max` at 500).
+  names: func(query: string, max: u32) -> result<list<string>, error>;
+}

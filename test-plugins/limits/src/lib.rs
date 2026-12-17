@@ -1,14 +1,15 @@
-//! Test plugin: the plan limits reader of a declarative provider (ADR 0035). Its
-//! component implements only the base world and exports `kumikit:usage/probe`; the
-//! provider's sessions run on its backend. Built only with the public SDKs.
+//! Test plugin: the plan limits reader of a declarative provider (ADR 0052). Its
+//! component implements `kumikit:plugin/plugin@0.6.0` and handles
+//! `kumikit.usage@1/read-limits`; the provider's sessions run on its backend. Built only
+//! with the public SDK.
 //!
 //! `read-limits` answers from the provider's backend table: `env.LIMITS = "broken"` fails
-//! with `io`, `env.LIMITS = "none"` says there are no plan limits, anything else
-//! returns one grouped window at 33 %.
+//! with `io`, `env.LIMITS = "none"` says there are no plan limits, `env.LIMITS = "trap"`
+//! panics, `env.LIMITS = "hang"` blocks, `env.LIMITS = "invalid"` returns an invalid
+//! reset timestamp, anything else returns one grouped window at 33 %.
 
-use kumikit_plugin::{Error, ErrorCode, Plugin, SpawnRequest, process};
-use kumikit_provider::ProviderRef;
-use kumikit_provider::usage::{LimitWindow, Limits, LimitsReader};
+use kumikit_plugin::contracts::usage::{LimitWindow, Limits};
+use kumikit_plugin::{CallContext, Error, ErrorCode, Plugin, SpawnRequest, process};
 
 struct Reader;
 
@@ -18,16 +19,23 @@ impl Plugin for Reader {
     }
 
     fn deactivate() {}
-}
 
-impl LimitsReader for Reader {
-    fn read_limits(provider: ProviderRef) -> Result<Option<Limits>, Error> {
+    fn handle(method: String, _params: String, ctx: CallContext) -> Result<String, Error> {
+        if method != "kumikit.usage@1/read-limits" {
+            return Err(Error::new(
+                ErrorCode::NotFound,
+                format!("no method {method}"),
+            ));
+        }
+        let provider = ctx.provider.ok_or_else(|| {
+            Error::new(ErrorCode::InvalidArgument, "read-limits requires provider")
+        })?;
         let config = provider.config.unwrap_or_default();
         if config.contains(r#""LIMITS":"broken""#) {
             return Err(Error::new(ErrorCode::Io, "the usage report failed"));
         }
         if config.contains(r#""LIMITS":"none""#) {
-            return Ok(None);
+            return Ok("null".into());
         }
         if config.contains(r#""LIMITS":"trap""#) {
             panic!("limits reader trap");
@@ -41,10 +49,10 @@ impl LimitsReader for Reader {
                 secret_env: Vec::new(),
             })?;
             let _ = child.read_stdout(1)?;
-            return Ok(None);
+            return Ok("null".into());
         }
         if config.contains(r#""LIMITS":"invalid""#) {
-            return Ok(Some(Limits {
+            let bad = Limits {
                 plan: None,
                 account: None,
                 account_url: None,
@@ -52,13 +60,15 @@ impl LimitsReader for Reader {
                     id: "bad".into(),
                     label: "Bad".into(),
                     group: None,
-                    used_percent: f32::NAN,
-                    resets_at: None,
+                    used_percent: 10.0,
+                    resets_at: Some("not-a-timestamp".into()),
                     model: None,
                 }],
-            }));
+            };
+            return serde_json::to_string(&Some(bad))
+                .map_err(|e| Error::new(ErrorCode::Internal, e.to_string()));
         }
-        Ok(Some(Limits {
+        let ok = Limits {
             plan: None,
             account: None,
             account_url: Some("https://example.com/plans".into()),
@@ -70,9 +80,9 @@ impl LimitsReader for Reader {
                 resets_at: None,
                 model: Some("gemini".into()),
             }],
-        }))
+        };
+        serde_json::to_string(&Some(ok)).map_err(|e| Error::new(ErrorCode::Internal, e.to_string()))
     }
 }
 
 kumikit_plugin::export_plugin!(Reader);
-kumikit_provider::export_limits_reader!(Reader);

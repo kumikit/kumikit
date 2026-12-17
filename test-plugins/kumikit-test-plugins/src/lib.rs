@@ -40,6 +40,15 @@ pub const TOOL_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_TEST_TOOL");
 /// The tool test plugin's directory (manifest and schemas).
 pub const TOOL_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tool");
 
+/// A pre-0.6 provider component (`test-plugins/legacy`) exercising the C2 adapters
+/// (`usage`, `session`, `ask`).
+// C3: remove
+pub const LEGACY_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_TEST_LEGACY");
+
+/// The pre-0.6 legacy test plugin's manifest.
+// C3: remove
+pub const LEGACY_MANIFEST: &str = include_str!("../../legacy/plugin.toml");
+
 /// The fake agent program (`test-plugins/fake-acp-agent`), built for the host.
 pub const FAKE_ACP_AGENT: &str = env!("KUMIKIT_TEST_BIN_FAKE_ACP_AGENT");
 

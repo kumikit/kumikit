@@ -24,6 +24,7 @@ impl Provider for Echo {
             id: "echo".into(),
             label: "Echo".into(),
             capabilities: Vec::new(),
+            options: Vec::new(),
         }])
     }
 

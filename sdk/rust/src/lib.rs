@@ -1,29 +1,34 @@
-//! Guest-side SDK for Kumikit core plugins.
+//! Guest-side SDK for Kumikit core plugins (plugin API 0.6, ADR 0052).
 //!
 //! A core plugin is a WASM component built for `wasm32-wasip2`. This crate generates the
-//! bindings for Kumikit's WIT packages (copies of the repository's `wit/` packages ship in
-//! the crate's own `wit/` folder) and adds helpers on top. See
+//! bindings for Kumikit's 0.6 WIT packages (`kumikit:host@0.6.0` and
+//! `kumikit:plugin@0.6.0`; copies of the repository's `wit/` packages ship in the crate's
+//! own `wit/` folder) and adds typed helpers on top. See
 //! [the plugin host spec](https://github.com/kumikit/kumikit/blob/main/docs/spec/04-plugin-host.md)
 //! and [the providers spec](https://github.com/kumikit/kumikit/blob/main/docs/spec/05-providers.md).
 //!
-//! This crate targets the base world `kumikit:plugin/plugin@0.2.0` (`log`, `kv`,
-//! `process`, `secrets`, `settings`, and the exports); implement [`Plugin`] and export the
-//! type with [`export_plugin!`]. Provider plugins use the
-//! `kumikit-provider` crate (`sdk/rust-provider`), which builds on this one. (Each world
-//! needs its own crate: wit-bindgen's export macros are crate-global and would collide.)
+//! Implement [`Plugin`] and export the type with [`export_plugin!`]. Tools
+//! (`tool/<name>`), commands (`command/<id>`), timers (`timer/<key>`), plugin methods
+//! (`<name>`) and contract methods (`<contract>/<method>`) all dispatch to
+//! [`Plugin::handle`]; bus messages and `core.request("events.subscribe", …)` events
+//! arrive at [`Plugin::on_event`]. Provider plugins use the `kumikit-provider` crate
+//! (`sdk/rust-provider`), which builds on this one.
 //!
 //! Plugin crates also build natively: the export macros expand to nothing off `wasm32`,
 //! and calling a host import natively panics. Keep logic that tests should cover free of
 //! host calls (see `plugins/provider-acp` for the pattern).
 #![deny(missing_docs)]
 
+pub mod contracts;
 pub mod http;
 
-/// Generated bindings for the base world.
+use serde::{Deserialize, Serialize};
+
+/// Generated bindings for `kumikit:plugin/plugin@0.6.0`.
 #[allow(missing_docs, clippy::all, unsafe_code)]
 pub mod bindings {
     wit_bindgen::generate!({
-        path: ["wit/kumikit-host@0.2.0", "wit/kumikit-plugin@0.2.0"],
+        path: ["wit/kumikit-host@0.6.0", "wit/kumikit-plugin@0.6.0"],
         world: "kumikit:plugin/plugin",
         pub_export_macro: true,
         export_macro_name: "__export_base_world",
@@ -35,151 +40,18 @@ pub mod bindings {
     });
 }
 
-/// Generated bindings for `kumikit:turn/client-steering@0.1.0` (ADR 0028).
-#[allow(missing_docs, clippy::all, unsafe_code)]
-pub mod turn_bindings {
-    wit_bindgen::generate!({
-        path: [
-            "wit/kumikit-host@0.2.0",
-            "wit/kumikit-plugin@0.2.0",
-            "wit/kumikit-provider@0.2.0",
-            "wit/kumikit-turn@0.1.0",
-        ],
-        world: "kumikit:turn/client-steering",
-        with: {
-            "kumikit:host/types@0.2.0": crate::bindings::kumikit::host::types,
-        },
-        generate_all,
-    });
-}
-
-/// Steering running turns from a plugin (`docs/spec/03-kernel.md#client-interface`,
-/// ADR 0028). Needs `threads.steer` in `permissions.client`.
-pub mod turn {
-    pub use crate::turn_bindings::kumikit::turn::client::{SteerResult, SteerStatus, steer};
-}
-
-/// Generated bindings for `kumikit:threads/client-threads@0.2.0` (ADR 0027, ADR 0030,
-/// ADR 0034).
-#[allow(missing_docs, clippy::all, unsafe_code)]
-pub mod threads_bindings {
-    wit_bindgen::generate!({
-        path: [
-            "wit/kumikit-host@0.2.0",
-            "wit/kumikit-threads@0.2.0",
-        ],
-        world: "kumikit:threads/client-threads",
-        with: {
-            "kumikit:host/types@0.2.0": crate::bindings::kumikit::host::types,
-            "kumikit:host/client@0.2.0": crate::bindings::kumikit::host::client,
-        },
-        generate_all,
-    });
-}
-
-/// Additional thread client operations (`docs/spec/03-kernel.md#client-interface`,
-/// ADR 0027, ADR 0030, ADR 0034). Each checks its operation in `permissions.client`.
-/// Built against `kumikit:threads@0.2.0`, so a plugin using it needs a core that links
-/// that version (M9 and later).
-pub mod threads {
-    pub use crate::threads_bindings::kumikit::threads::client::{
-        CreateRequest, create_thread, defer, list_models, list_queue, read_events, remove_queued,
-        suggest_title,
-    };
-}
-
-/// Generated bindings for `kumikit:host@0.3.0` (`topics`, `files`, `confirm`; ADR 0040).
-#[allow(missing_docs, clippy::all, unsafe_code)]
-pub mod host_v3_bindings {
-    wit_bindgen::generate!({
-        path: [
-            "wit/kumikit-host@0.2.0",
-            "wit/kumikit-host@0.3.0",
-        ],
-        world: "kumikit:host/extras@0.3.0",
-        with: {
-            "kumikit:host/types@0.2.0": crate::bindings::kumikit::host::types,
-            "wasi:io/poll@0.2.12": wasip2::io::poll,
-        },
-        generate_all,
-    });
-}
-
-/// Plugin-owned event topics (`docs/spec/04-plugin-host.md#topics`, ADR 0040).
-/// Every topic must be declared under `[contributes] topics` in the plugin manifest.
-pub mod topics {
-    pub use crate::host_v3_bindings::kumikit::host0_3_0::topics::publish;
-}
-
-/// Workspace file access (`docs/spec/04-plugin-host.md#files`, ADR 0040).
-/// Gated by `permissions.files` and limited to the acting workspace.
-pub mod files {
-    pub use crate::host_v3_bindings::kumikit::host0_3_0::files::{
-        Entry, EntryKind, ListOptions, ReadResult, WatchEvent, WatchKind, Watcher, create_dir,
-        list, read, remove, rename, stat, watch, write,
-    };
-}
-
-/// Generated bindings for `kumikit:host@0.4.0` (`pty`; ADR 0041).
-#[allow(missing_docs, clippy::all, unsafe_code)]
-pub mod host_v4_bindings {
-    wit_bindgen::generate!({
-        path: [
-            "wit/kumikit-host@0.2.0",
-            "wit/kumikit-host@0.4.0",
-        ],
-        world: "kumikit:host/extras@0.4.0",
-        with: {
-            "kumikit:host/types@0.2.0": crate::bindings::kumikit::host::types,
-        },
-        generate_all,
-    });
-}
-
-/// Kernel-owned interactive PTY sessions (`docs/spec/04-plugin-host.md#pty`, ADR 0041).
-/// Gated by `permissions.pty` (bare program names or `"$SHELL"`).
-pub mod pty {
-    pub use crate::host_v4_bindings::kumikit::host0_4_0::pty::{OpenRequest, SessionInfo, open};
-}
-
-/// Generated bindings for `kumikit:host@0.5.0` (`search`; ADR 0050).
-#[allow(missing_docs, clippy::all, unsafe_code)]
-pub mod host_v5_bindings {
-    wit_bindgen::generate!({
-        path: [
-            "wit/kumikit-host@0.2.0",
-            "wit/kumikit-host@0.5.0",
-        ],
-        world: "kumikit:host/extras@0.5.0",
-        with: {
-            "kumikit:host/types@0.2.0": crate::bindings::kumikit::host::types,
-        },
-        generate_all,
-    });
-}
-
-/// Workspace text and file-name search (`docs/spec/04-plugin-host.md#search`, ADR 0050).
-/// Gated by `permissions.files` (`read-workspace` or `workspace`) and limited to the
-/// acting checkout root.
-pub mod search {
-    pub use crate::host_v5_bindings::kumikit::host0_5_0::search::{
-        LineMatch, TextOptions, TextResult, names, text,
-    };
-}
-
-/// User confirmation outside a turn (`docs/spec/03-kernel.md#confirmations`, ADR 0040).
-/// Asks the user on the calling connection and waits for an answer.
-pub mod confirm {
-    pub use crate::host_v3_bindings::kumikit::host0_3_0::confirm::ask;
-}
-
 #[doc(hidden)]
 pub use bindings::__export_base_world;
 pub use bindings::kumikit::host::process::{self, Child, ExitStatus, SpawnRequest};
 pub use bindings::kumikit::host::types::{Error, ErrorCode};
-pub use bindings::kumikit::host::{client, kv, log, secrets, settings, timers};
-pub use bindings::kumikit::plugin::types::{CallContext, CommandResult, WorkspaceRef};
-/// `wasi:io/poll`, shared with [`http`]: wait on several pollables with [`poll::poll`].
+pub use bindings::kumikit::host::{
+    bus, core, events, files, kv, log, plugins, pty, search, secrets, settings, timers,
+};
+pub use bindings::kumikit::plugin::types::{
+    BusEvent, CallContext, Caller, ProviderRef, WorkspaceRef,
+};
+/// `wasi:io/poll`, shared with [`http`] and [`files::Watcher`]: wait on several pollables
+/// with [`poll::poll`].
 pub use wasip2::io::poll;
 
 impl Error {
@@ -192,14 +64,103 @@ impl Error {
     }
 }
 
-/// What every plugin implements. Only `activate` and `deactivate` are required; the
-/// others answer `not-found`, for plugins without methods, commands or schedules.
+/// JSON result returned from a `command/<id>` call in [`Plugin::handle`] (ADR 0052).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandResult {
+    /// Optional status message shown to the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// Optional declarative view JSON string (rendered by the client).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
+}
+
+impl CommandResult {
+    /// A command result with only a message.
+    pub fn message(text: impl Into<String>) -> Self {
+        CommandResult {
+            message: Some(text.into()),
+            view: None,
+        }
+    }
+
+    /// A command result with a declarative view JSON string.
+    pub fn view(view_json: impl Into<String>) -> Self {
+        CommandResult {
+            message: None,
+            view: Some(view_json.into()),
+        }
+    }
+
+    /// Serializes this result as the JSON string expected by `rpc.handle`.
+    pub fn to_json(&self) -> Result<String, Error> {
+        serde_json::to_string(self).map_err(|e| Error::new(ErrorCode::Internal, e.to_string()))
+    }
+}
+
+/// JSON result returned from a `tool/<name>` call in [`Plugin::handle`] (ADR 0052).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolResult {
+    /// Text returned to the agent.
+    pub text: String,
+    /// Optional structured JSON string attached to the tool result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structured: Option<String>,
+    /// Whether the tool ran and reported an error to the agent.
+    #[serde(default)]
+    pub is_error: bool,
+}
+
+impl ToolResult {
+    /// A successful tool result with text for the agent.
+    pub fn text(text: impl Into<String>) -> Self {
+        ToolResult {
+            text: text.into(),
+            structured: None,
+            is_error: false,
+        }
+    }
+
+    /// A tool result indicating the tool ran and failed.
+    pub fn failed(text: impl Into<String>) -> Self {
+        ToolResult {
+            text: text.into(),
+            structured: None,
+            is_error: true,
+        }
+    }
+
+    /// Attaches a structured JSON string to this tool result.
+    pub fn with_structured(mut self, structured: impl Into<String>) -> Self {
+        self.structured = Some(structured.into());
+        self
+    }
+
+    /// Serializes this result as the JSON string expected by `rpc.handle`.
+    pub fn to_json(&self) -> Result<String, Error> {
+        serde_json::to_string(self).map_err(|e| Error::new(ErrorCode::Internal, e.to_string()))
+    }
+}
+
+/// JSON params passed to a `timer/<key>` call in [`Plugin::handle`] (ADR 0052).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimerParams {
+    /// RFC 3339 UTC timestamp when the schedule became due.
+    pub due: String,
+}
+
+/// What every core plugin implements. Only `activate` and `deactivate` are required;
+/// `handle` defaults to `not-found` and `on_event` defaults to `Ok(())`.
 pub trait Plugin {
     /// Called once after each instance is created, before any other export.
     fn activate() -> Result<(), Error>;
     /// Called before an instance is dropped; keep it short.
     fn deactivate();
-    /// A plugin method (`<plugin id>/<method>`); `params` and the result are JSON text.
+    /// Handles plugin methods (`<name>`), tools (`tool/<name>`), commands (`command/<id>`),
+    /// timers (`timer/<key>`) and contract methods (`<contract>/<method>`).
     fn handle(method: String, params: String, ctx: CallContext) -> Result<String, Error> {
         let _ = (params, ctx);
         Err(Error::new(
@@ -207,23 +168,16 @@ pub trait Plugin {
             format!("no method {method}"),
         ))
     }
-    /// A command from the manifest; `args` is JSON text.
-    fn run_command(id: String, args: String, ctx: CallContext) -> Result<CommandResult, Error> {
-        let _ = (args, ctx);
-        Err(Error::new(ErrorCode::NotFound, format!("no command {id}")))
-    }
-    /// A schedule is due; `due` is RFC 3339 in UTC.
-    fn fire(key: String, due: String) -> Result<(), Error> {
-        let _ = due;
-        Err(Error::new(
-            ErrorCode::NotFound,
-            format!("no schedule {key}"),
-        ))
+    /// Handles a bus message (from `permissions.subscribe`) or `thread:` / `workspace:`
+    /// event (from `core.request("events.subscribe", …)`).
+    fn on_event(event: BusEvent) -> Result<(), Error> {
+        let _ = event;
+        Ok(())
     }
 }
 
-/// Implements the world's export interfaces for `$exports` by forwarding to `$ty`'s
-/// [`Plugin`] impl. `$b` is the bindings module of the world. Used by the export macros.
+/// Implements the 0.6 world's base export interfaces (`lifecycle`, `rpc`, `subscriber`)
+/// for `$exports` by forwarding to `$ty`'s [`Plugin`] impl. `$b` is the bindings module.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __forward_plugin_exports {
@@ -246,25 +200,16 @@ macro_rules! __forward_plugin_exports {
                 <$ty as $crate::Plugin>::handle(method, params, ctx)
             }
         }
-        impl __kk_b::exports::kumikit::plugin::commands::Guest for $exports {
-            fn run(
-                id: String,
-                args: String,
-                ctx: $crate::CallContext,
-            ) -> Result<$crate::CommandResult, $crate::Error> {
-                <$ty as $crate::Plugin>::run_command(id, args, ctx)
-            }
-        }
-        impl __kk_b::exports::kumikit::plugin::timers::Guest for $exports {
-            fn fire(key: String, due: String) -> Result<(), $crate::Error> {
-                <$ty as $crate::Plugin>::fire(key, due)
+        impl __kk_b::exports::kumikit::plugin::subscriber::Guest for $exports {
+            fn on_event(event: $crate::BusEvent) -> Result<(), $crate::Error> {
+                <$ty as $crate::Plugin>::on_event(event)
             }
         }
     };
 }
 
-/// Exports a type implementing [`Plugin`] as the plugin's `kumikit:plugin/plugin` world.
-/// Expands to nothing when not compiling for `wasm32`.
+/// Exports a type implementing [`Plugin`] as the plugin's `kumikit:plugin/plugin@0.6.0`
+/// world. Expands to nothing when not compiling for `wasm32`.
 #[macro_export]
 macro_rules! export_plugin {
     ($ty:ident) => {

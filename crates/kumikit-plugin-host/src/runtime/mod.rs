@@ -382,6 +382,11 @@ impl Runtime {
             let exports_provider = ty
                 .exports(eng)
                 .any(|(name, _)| name == "kumikit:plugin/provider@0.6.0");
+            if legacy_world == Some(WORLD_PROVIDER) && !exports_provider {
+                return Err(PrepareError(
+                    "does not implement kumikit:plugin/provider-plugin@0.6.0".into(),
+                ));
+            }
             return if exports_provider {
                 let pre = linkers
                     .v06_provider

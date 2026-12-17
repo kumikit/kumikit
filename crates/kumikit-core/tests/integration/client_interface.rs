@@ -475,7 +475,6 @@ async fn each_operation_needs_its_grant() {
                     "trigger": { "kind": "at", "time": "2099-01-01T00:00:00.000Z" }
                 }),
             ),
-            ("list-queue", json!({ "thread": thread })),
             ("remove-queued", json!({ "thread": thread, "entry": "01JCAPNOPE" })),
             ("suggest-title", json!({ "thread": thread, "title": "Nope" })),
             ("cancel", json!({ "thread": thread })),
