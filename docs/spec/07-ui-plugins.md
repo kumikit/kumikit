@@ -236,7 +236,7 @@ Decided in [ADR 0019](../decisions/0019-sandboxed-panels.md).
     plugins in its `requires.core`; for workspace-scoped topics the bridge rewrites the
     workspace to the tab's (and refuses when the tab has no workspace).
   - with `requires.uses`, contract topics and methods
-    ([planned](#planned-contracts-for-ui-plugins)).
+    ([Contracts for UI plugins](#contracts-for-ui-plugins)).
 
   Everything else fails with `permission_denied`: other connections, writes (`thread.send`,
   approvals, `plugin.*`, `registry.*`, `settings.*`, `secret.*`, `auth.*`,
@@ -376,6 +376,9 @@ export default {
   What these return comes from the page: show it as data, never as markup or
   instructions ([11](11-security.md)). The shell runs them ([06](06-client.md#shell-rust-kumikit-shell))
   (since 0.1.15)
+- `ctx.ui.renderForm(el, options)` — mounts the UI kernel's form renderer (the JSON
+  Schema subset of [03](03-kernel.md#forms)) into `el`, with keyboard, IME and reduced-motion
+  support, and returns an unmount function (since 0.1.16)
 - `ctx.tools.handle(name, handler)` — serves one of the plugin's [client tools](#client-tools)
   and returns a function that stops serving it (since 0.1.15)
 - `sidebar.section` mounts get `WorkspaceProps` (`connection`, and `workspace` when the
@@ -430,11 +433,9 @@ ctx.tools.handle('read_page', async (input, { thread, signal }) => {
   not ask again: a tool runs only code the user already trusted, and each `write` call
   needs approval.
 
-## Planned: contracts for UI plugins
+## Contracts for UI plugins
 
-> **Planned ([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md), lands
-> in C2 with a UI SDK minor version).** Not implemented yet. Until then, panels reach
-> only the plugins in `requires.core`, as described above.
+> **Since UI SDK 0.1.16 ([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)).**
 
 A UI plugin can use data from whichever core plugins provide a contract, without naming
 them:
@@ -444,7 +445,7 @@ them:
 uses = ["kumikit.usage@1"]
 ```
 
-- **`requires.uses`** lists contracts (ids from [04](04-plugin-host.md#planned-plugin-api-06)).
+- **`requires.uses`** lists contracts (ids from [04](04-plugin-host.md#plugin-api-06)).
   They are shown at install ("can read and use Plan limits (`kumikit.usage@1`)") and
   when an update adds one, as `[ui] network` hosts are.
   Unlike `requires.core`, an unmet `uses` does not hide the plugin: with no provider, its
@@ -452,7 +453,7 @@ uses = ["kumikit.usage@1"]
 - **Panel bridge.** Besides what is listed above, a panel may:
   - subscribe to `contract:<id>/<name>` topics of the contracts in its `uses`, getting
     retained values first and then `bus.message` events
-    ([02](02-protocol.md#planned-bus-forms-and-contract-calls)); for workspace-scoped
+    ([02](02-protocol.md#bus-forms-and-contract-calls)); for workspace-scoped
     topics the bridge sets the workspace to the tab's, as for plugin topics;
   - call `<plugin id>/<contract id>/<method>` for a method of a contract in its `uses`,
     on any plugin that provides it (found in `plugin.list`'s `contracts`), with the tab's
