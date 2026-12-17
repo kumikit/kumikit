@@ -122,7 +122,11 @@ fn docs_prints_every_topic_and_refuses_unknown_ones() {
         assert!(r.out.starts_with("# "), "{}", t.name);
     }
     let r = kumikit(tmp.path(), &["docs", "wit/kumikit-plugin"]);
-    assert!(r.ok && r.out.contains("package kumikit:plugin@"), "{}", r.out);
+    assert!(
+        r.ok && r.out.contains("package kumikit:plugin@"),
+        "{}",
+        r.out
+    );
     let r = kumikit(tmp.path(), &["docs", "nope"]);
     assert!(!r.ok);
     assert!(r.out.contains("no topic `nope`"), "{}", r.out);

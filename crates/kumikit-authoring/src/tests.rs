@@ -187,20 +187,11 @@ fn templates_use_the_current_sdks_and_interfaces() {
             match p.side {
                 Side::Core => {
                     assert_eq!(api, version("plugin_api_range").unwrap(), "{}", t.kind);
-                    for w in m
-                        .get("runtime")
-                        .and_then(|r| r.get("worlds"))
-                        .and_then(toml::Value::as_array)
-                        .into_iter()
-                        .flatten()
-                    {
-                        let w = w.as_str().unwrap();
-                        // `kumikit:provider/plugin@0.2.0` → `kumikit-provider`, `0.2.0`.
-                        let (package, rest) = w.split_once('/').unwrap();
-                        let v = rest.split_once('@').unwrap().1;
-                        let package = package.replace(':', "-");
-                        assert_eq!(wit_version(&package).as_deref(), Some(v), "{w} is current");
-                    }
+                    assert!(
+                        m.get("runtime").and_then(|r| r.get("worlds")).is_none(),
+                        "{}: the world is read from the component",
+                        t.kind
+                    );
                 }
                 Side::Ui => assert!(api.starts_with(&format!("^{ui_minor}.")), "{api}"),
             }

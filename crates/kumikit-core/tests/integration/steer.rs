@@ -1,5 +1,5 @@
 //! Steering over the protocol (ADR 0028), against the real binary and the probe provider,
-//! whose `steer` command reads its child's stdout through `kumikit:turn/input`.
+//! whose `steer` command reads its child's stdout through `kumikit:plugin/input`.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};

@@ -1,16 +1,16 @@
 //! Paths to the test plugins, built for `wasm32-wasip2` by this crate's build script.
 //! A dev-dependency only; nothing shipped depends on it.
 
-/// The smallest plugin (`test-plugins/hello`): implements `kumikit:plugin/plugin` and
-/// logs on activation.
+/// The smallest plugin (`test-plugins/hello`): implements `kumikit:plugin/plugin@0.6.0`
+/// and logs on activation.
 pub const HELLO_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_TEST_HELLO");
 
 /// A deterministic provider (`test-plugins/probe`): implements
-/// `kumikit:provider/plugin`; the model selects a scenario.
+/// `kumikit:plugin/provider-plugin@0.6.0`; the model selects a scenario.
 pub const PROBE_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_TEST_PROBE");
 
-/// A declarative provider's plan limits reader (`test-plugins/limits`): a base-world
-/// component that also exports `kumikit:usage/probe` (ADR 0035).
+/// A declarative provider's plan limits reader (`test-plugins/limits`): a plugin that
+/// answers the `kumikit.usage@1` contract's `read-limits`.
 pub const LIMITS_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_TEST_LIMITS");
 
 /// The limits test plugin's manifest.

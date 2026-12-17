@@ -5,23 +5,9 @@
 # `crates/kumikit-plugin-host/tests/published_wit.rs` fails when a listed directory no
 # longer matches its hash, and prints the hash of every directory.
 #
-# Packages are listed here when the milestone that introduces them is merged to main.
+# Packages are listed here when the change that introduces them is merged to main. Only
+# plugin API 0.6 is kept: earlier packages were deleted with it (ADR 0052, step C3).
 #
 # <directory> <sha256>
-kumikit-ask@0.1.0 4d435c71c1fcd3db76dc60c767a62f5183a3f4db6d02d0a23708afc3631a8520
-kumikit-host@0.1.0 d2d9aaecff62c555180ad13b0a0f4f6aab2b49f3f9150331672a1021288114d6
-kumikit-host@0.2.0 b65ae65376cfcd58fa9d772757b71349678cdca48aa6586cce310a6404dbc276
-kumikit-host@0.3.0 e06a8da4786efac06e69cf14faff2cf3e03047cea572ca54173f6adbf73cb57a
-kumikit-host@0.4.0 b4282c5f33bcd4c593b2bc392f983747b0fe06dc8efc333efacfab3bb9439bfd
-kumikit-host@0.5.0 9936fcf846dcab159d7b1d5a12ed139b3992b2676c38eb1d86a76ea1ecc275ea
-kumikit-models@0.1.0 b74f7e6d790d4572624dbda7aa86a72e042de1c89cb4da23bac0ced48876b4d7
-kumikit-plugin@0.1.0 7e203d417d5d2323c49de7a31d7a6b0219da8052bb0660e15b224611f11ce9cf
-kumikit-plugin@0.2.0 cc1b51eab8a0c6fb1ceff522e498b56531de49a295221a2a944abf9bc6a9b043
-kumikit-provider@0.1.0 121faa834f25c0ba26ed1f3eac3e665e36c56ac1bcba0c58bebbe1cfe43e3f84
-kumikit-provider@0.2.0 fe7f03a4cd164f3689a66fa7a9e803e402b784124ad5257c877093fdabfb51bb
-kumikit-session@0.1.0 e748e5f9940a44e428e76991f8931149f2f0f5420cc1745686fcb5ab0e0b3e5c
-kumikit-tool@0.1.0 1459d2395767be96f91589718412af3587ffb815a650e2636e2f3499cdca08c3
-kumikit-threads@0.1.0 f6e36b5b83c9083f23245113c7c9bef44f7e494f4be1af4f8ccb65382ce10eb2
-kumikit-threads@0.2.0 975536b34fe0d584a21da65d9925dfaa5420d27b28ae0ac73143b0577c0b6476
-kumikit-turn@0.1.0 32a1cf5a4bca126dbcfec152d83f9a0d70788301db483aa07fb0201fe7af0285
-kumikit-usage@0.1.0 237919aed9044977b831e036ab982e1be95479d326ccb6fe8ffe073375bcbcba
+kumikit-host@0.6.0 7d7e71879f119c479ea645c7a3d099e5b644c463752efa082fdc4022b3b13cab
+kumikit-plugin@0.6.0 f567919f31810b3ec7c6e2d2ed518da6bd14765e79a488a0a35aea47c07324cf
