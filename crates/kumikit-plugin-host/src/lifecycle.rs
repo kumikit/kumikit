@@ -59,8 +59,6 @@ pub struct HostConfig {
     pub models_ttl: Duration,
     /// Maximum time a delegated `list-models` probe may run before it is cancelled.
     pub models_probe_timeout: Duration,
-    /// Maximum time a `read-limits` call may run before it is cancelled (ADR 0035).
-    pub limits_probe_timeout: Duration,
     /// Shared wall-clock deadline for a `plugins.call` chain, including queueing (ADR 0052 §5).
     pub plugin_call_deadline: Duration,
     /// Monotonic time; tests replace it.
@@ -78,7 +76,6 @@ impl Default for HostConfig {
             deactivate_limit: Duration::from_secs(2),
             models_ttl: Duration::from_secs(300),
             models_probe_timeout: Duration::from_secs(10),
-            limits_probe_timeout: Duration::from_secs(30),
             plugin_call_deadline: Duration::from_secs(60),
             now: Arc::new(Instant::now),
         }
@@ -1932,59 +1929,6 @@ impl Provider for WasmProvider {
 
     fn icon(&self) -> Option<&str> {
         self.spec.icon.as_deref()
-    }
-
-    fn reads_limits(&self) -> bool {
-        // C3: remove — 0.6 providers implement `read-limits` as a contract method.
-        let Ok(host) = self.host() else {
-            return false;
-        };
-        let Some(cid) = crate::contracts::legacy_usage_contract() else {
-            return false;
-        };
-        host.enabled_manifest(&self.spec.contributor)
-            .is_ok_and(|m| manifest_provides_method(&m, cid, "read-limits"))
-            || host
-                .enabled_manifest(&self.spec.backend)
-                .is_ok_and(|m| manifest_provides_method(&m, cid, "read-limits"))
-    }
-
-    fn read_limits(
-        &self,
-    ) -> BoxFuture<'_, ProviderResult<Option<kumikit_protocol::model::UsageLimits>>> {
-        Box::pin(async move {
-            let host = self.host()?;
-            if let Some(cid) = crate::contracts::legacy_usage_contract() {
-                // C3: remove — bridge legacy `usage.refresh` onto a 0.6 provider's
-                // `read-limits` contract method until C3 removes `usage.refresh`.
-                let req = PluginCallRequest {
-                    caller: self.spec.contributor.clone(),
-                    target: self.spec.id.clone(),
-                    contract: cid.to_owned(),
-                    method: "read-limits".to_owned(),
-                    params: "{}".to_owned(),
-                    workspace: None,
-                    thread: None,
-                    confirmer: None,
-                    call_chain: Vec::new(),
-                    call_depth: 0,
-                    call_deadline: Some(
-                        tokio::time::Instant::now() + host.inner.config.limits_probe_timeout,
-                    ),
-                };
-                let raw = host
-                    .call_plugin_contract(req)
-                    .await
-                    .map_err(|e| ProviderError::new(guest_message(e)))?;
-                return serde_json::from_str(&raw).map_err(|e| {
-                    ProviderError::new(format!("read-limits returned invalid JSON: {e}"))
-                });
-            }
-            Err(ProviderError::new(format!(
-                "provider {} cannot read its plan limits",
-                self.spec.id
-            )))
-        })
     }
 
     fn list_models(&self) -> BoxFuture<'_, ProviderResult<Vec<Model>>> {

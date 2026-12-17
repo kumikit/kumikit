@@ -1,16 +1,16 @@
 //! JSON Schema forms for approvals and confirmations (ADR 0052 §7).
 //!
 //! A form is a small, fixed JSON Schema subset so every accepted form can be drawn by
-//! the UI kernel without plugin code. Pure validation and ADR 0047 question mapping.
+//! the UI kernel without plugin code. Pure validation.
 
 use std::collections::{HashMap, HashSet};
 
-use kumikit_protocol::model::{Decision, Question, QuestionAnswer};
-use serde_json::{Map, Value, json};
+use kumikit_protocol::model::Decision;
+use serde_json::{Map, Value};
 
 use crate::error::{KernelError, KernelResult};
 
-/// Maximum number of fields in one form (ADR 0047 / ADR 0052 §7).
+/// Maximum number of fields in one form (ADR 0052 §7).
 pub const MAX_FIELDS: usize = 8;
 /// Maximum number of options in one choice field.
 pub const MAX_OPTIONS: usize = 16;
@@ -526,119 +526,10 @@ pub fn check_confirm_values(
     Ok(Some(Value::Object(map)))
 }
 
-/// Maps ADR 0047 `Question` records 1-to-1 into an ADR 0052 §7 JSON Schema form.
-/// Returns `None` when `questions` is empty.
-pub fn questions_to_form(questions: &[Question]) -> Option<Value> {
-    if questions.is_empty() {
-        return None;
-    }
-    let mut properties = Map::new();
-    let mut required = Vec::with_capacity(questions.len());
-    for q in questions {
-        required.push(Value::String(q.id.clone()));
-        let mut field = Map::new();
-        if let Some(header) = &q.header {
-            field.insert("title".into(), Value::String(header.clone()));
-        }
-        field.insert("description".into(), Value::String(q.question.clone()));
-        let one_of: Vec<Value> = q
-            .options
-            .iter()
-            .map(|o| {
-                let mut entry = Map::new();
-                entry.insert("const".into(), Value::String(o.label.clone()));
-                if let Some(desc) = &o.description {
-                    entry.insert("description".into(), Value::String(desc.clone()));
-                }
-                Value::Object(entry)
-            })
-            .collect();
-        if q.options.is_empty() && !q.multi_select {
-            field.insert("type".into(), Value::String("string".into()));
-        } else if q.multi_select {
-            field.insert("type".into(), Value::String("array".into()));
-            field.insert("uniqueItems".into(), Value::Bool(true));
-            field.insert("items".into(), json!({ "oneOf": one_of }));
-            if q.allow_other {
-                field.insert("x-other".into(), Value::Bool(true));
-            }
-        } else {
-            field.insert("type".into(), Value::String("string".into()));
-            field.insert("oneOf".into(), Value::Array(one_of));
-            if q.allow_other {
-                field.insert("x-other".into(), Value::Bool(true));
-            }
-        }
-        properties.insert(q.id.clone(), Value::Object(field));
-    }
-    Some(json!({
-        "type": "object",
-        "properties": Value::Object(properties),
-        "required": required,
-    }))
-}
-
-/// Converts submitted form `values` back into ADR 0047 `QuestionAnswer` records.
-pub fn values_to_answers(
-    questions: &[Question],
-    values: &Value,
-) -> KernelResult<Vec<QuestionAnswer>> {
-    let obj = values
-        .as_object()
-        .ok_or_else(|| invalid("form values must be a JSON object"))?;
-    let mut out = Vec::with_capacity(questions.len());
-    for q in questions {
-        let Some(v) = obj.get(&q.id) else {
-            return Err(invalid(format!("question {} is not answered", q.id)));
-        };
-        let vals = if q.multi_select {
-            v.as_array()
-                .ok_or_else(|| invalid(format!("question {} expects an array", q.id)))?
-                .iter()
-                .map(|x| {
-                    x.as_str()
-                        .map(str::to_owned)
-                        .ok_or_else(|| invalid(format!("question {} values must be strings", q.id)))
-                })
-                .collect::<KernelResult<Vec<_>>>()?
-        } else {
-            let s = v
-                .as_str()
-                .ok_or_else(|| invalid(format!("question {} expects a string", q.id)))?;
-            vec![s.to_owned()]
-        };
-        out.push(QuestionAnswer {
-            question: q.id.clone(),
-            values: vals,
-        });
-    }
-    Ok(out)
-}
-
-/// Converts ADR 0047 `QuestionAnswer` records into an ADR 0052 §7 form `values` object.
-pub fn answers_to_values(questions: &[Question], answers: &[QuestionAnswer]) -> Value {
-    let mut map = Map::new();
-    for a in answers {
-        let multi = questions
-            .iter()
-            .find(|q| q.id == a.question)
-            .is_some_and(|q| q.multi_select);
-        if multi {
-            map.insert(
-                a.question.clone(),
-                Value::Array(a.values.iter().cloned().map(Value::String).collect()),
-            );
-        } else if let Some(first) = a.values.first() {
-            map.insert(a.question.clone(), Value::String(first.clone()));
-        }
-    }
-    Value::Object(map)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kumikit_protocol::model::QuestionOption;
+    use serde_json::json;
 
     #[test]
     fn valid_forms_and_values_pass() {
@@ -781,67 +672,5 @@ mod tests {
             None
         );
         assert!(check_approval_values(Some(&form), Decision::Deny, Some(json!({}))).is_err());
-    }
-
-    #[test]
-    fn adr_0047_questions_map_one_to_one_to_form() {
-        let questions = vec![
-            Question {
-                id: "auth".into(),
-                header: Some("Auth".into()),
-                question: "How to authenticate?".into(),
-                options: vec![
-                    QuestionOption {
-                        label: "OAuth".into(),
-                        description: Some("PKCE".into()),
-                    },
-                    QuestionOption {
-                        label: "API Key".into(),
-                        description: None,
-                    },
-                ],
-                multi_select: false,
-                allow_other: true,
-            },
-            Question {
-                id: "os".into(),
-                header: None,
-                question: "Which OSes?".into(),
-                options: vec![
-                    QuestionOption {
-                        label: "Linux".into(),
-                        description: None,
-                    },
-                    QuestionOption {
-                        label: "macOS".into(),
-                        description: None,
-                    },
-                ],
-                multi_select: true,
-                allow_other: false,
-            },
-            Question {
-                id: "notes".into(),
-                header: Some("Notes".into()),
-                question: "Anything else?".into(),
-                options: vec![],
-                multi_select: false,
-                allow_other: true,
-            },
-        ];
-
-        let form = questions_to_form(&questions).unwrap();
-        check_form(&form).unwrap();
-
-        let vals = json!({
-            "auth": "OAuth",
-            "os": ["Linux", "macOS"],
-            "notes": "Keep it simple"
-        });
-        check_values(&form, &vals).unwrap();
-        let answers = values_to_answers(&questions, &vals).unwrap();
-        crate::questions::check_answers(&questions, Decision::Allow, Some(answers.clone()))
-            .unwrap();
-        assert_eq!(answers_to_values(&questions, &answers), vals);
     }
 }

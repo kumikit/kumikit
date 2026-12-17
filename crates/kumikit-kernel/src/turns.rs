@@ -19,9 +19,9 @@ use kumikit_protocol::event::{
 };
 use kumikit_protocol::methods::{ProviderInfo, SteerStatus, ThreadSendResult, ThreadSteerResult};
 use kumikit_protocol::model::{
-    ApprovalId, Attachment, Decision, HandoffMode, PermissionMode, ProviderModel, QuestionAnswer,
-    QueueEntryId, Resolution, Thread, ThreadForkInfo, ThreadId, ThreadStatus, TitleSource, TurnId,
-    TurnOutcome, TurnPurpose, UserInput, WorkspaceId,
+    ApprovalId, Attachment, Decision, HandoffMode, PermissionMode, ProviderModel, QueueEntryId,
+    Resolution, Thread, ThreadForkInfo, ThreadId, ThreadStatus, TitleSource, TurnId, TurnOutcome,
+    TurnPurpose, UserInput, WorkspaceId,
 };
 use kumikit_protocol::{ThreadEvent, WorkspaceEvent};
 use tokio::sync::oneshot;
@@ -193,7 +193,7 @@ impl Kernel {
                 plugin: p.contributor().to_owned(),
                 backend: (p.plugin_id() != p.contributor()).then(|| p.plugin_id().to_owned()),
                 icon: p.icon().map(str::to_owned),
-                reads_limits: p.reads_limits().then_some(true),
+                reads_limits: None,
             })
             .collect();
         list.sort_by(|a, b| a.id.cmp(&b.id));
@@ -1316,35 +1316,20 @@ impl Kernel {
         decision: Decision,
         by: Option<String>,
     ) -> KernelResult<()> {
-        self.respond_approval_with_answers(approval, decision, None, by)
+        self.respond_approval_as(approval, decision, None, by, None)
             .await
     }
 
-    /// Answers a pending approval, with `answers` for one that has questions (ADR 0047).
-    /// Fails with `invalid_params` when the answers do not match the approval's questions
-    /// (or when answers are sent for an approval without questions).
-    pub async fn respond_approval_with_answers(
-        &self,
-        approval: &ApprovalId,
-        decision: Decision,
-        answers: Option<Vec<QuestionAnswer>>,
-        by: Option<String>,
-    ) -> KernelResult<()> {
-        self.respond_approval_as(approval, decision, answers, None, by, None)
-            .await
-    }
-
-    /// Answers a pending approval, with optional `answers` (ADR 0047) or `values`
-    /// (ADR 0052 §7). Invalid values leave the approval pending.
+    /// Answers a pending approval, with `values` for one that asks a form (ADR 0052 §7).
+    /// Invalid values leave the approval pending.
     pub async fn respond_approval_with_values(
         &self,
         approval: &ApprovalId,
         decision: Decision,
-        answers: Option<Vec<QuestionAnswer>>,
         values: Option<serde_json::Value>,
         by: Option<String>,
     ) -> KernelResult<()> {
-        self.respond_approval_as(approval, decision, answers, values, by, None)
+        self.respond_approval_as(approval, decision, values, by, None)
             .await
     }
 
@@ -1356,7 +1341,7 @@ impl Kernel {
         decision: Decision,
         plugin: &str,
     ) -> KernelResult<()> {
-        self.respond_approval_by_plugin_with_values(approval, decision, None, None, plugin)
+        self.respond_approval_by_plugin_with_values(approval, decision, None, plugin)
             .await
     }
 
@@ -1365,7 +1350,6 @@ impl Kernel {
         &self,
         approval: &ApprovalId,
         decision: Decision,
-        answers: Option<Vec<QuestionAnswer>>,
         values: Option<serde_json::Value>,
         plugin: &str,
     ) -> KernelResult<()> {
@@ -1374,22 +1358,14 @@ impl Kernel {
                 "a plugin cannot answer allow_always".into(),
             ));
         }
-        self.respond_approval_as(
-            approval,
-            decision,
-            answers,
-            values,
-            None,
-            Some(plugin.to_owned()),
-        )
-        .await
+        self.respond_approval_as(approval, decision, values, None, Some(plugin.to_owned()))
+            .await
     }
 
     async fn respond_approval_as(
         &self,
         approval: &ApprovalId,
         decision: Decision,
-        answers: Option<Vec<QuestionAnswer>>,
         values: Option<serde_json::Value>,
         by: Option<String>,
         plugin: Option<String>,
@@ -1401,69 +1377,7 @@ impl Kernel {
             .read(move |c| repo::approval_get(c, &id))
             .await?
             .ok_or_else(|| KernelError::NotFound(format!("no approval {approval}")))?;
-        let (answers, values) = if let Some(ref schema) = row.form {
-            if answers.is_some() && values.is_some() {
-                return Err(KernelError::InvalidParams(
-                    "send either values or answers, not both".into(),
-                ));
-            }
-            if let Some(ans) = answers {
-                if row.questions.is_empty() {
-                    return Err(KernelError::InvalidParams(
-                        "this approval uses form values, not questions".into(),
-                    ));
-                }
-                let checked = crate::questions::check_answers(&row.questions, decision, Some(ans))?;
-                let vals = checked
-                    .as_ref()
-                    .map(|a| crate::forms::answers_to_values(&row.questions, a));
-                (checked, vals)
-            } else {
-                let checked_vals =
-                    crate::forms::check_approval_values(Some(schema), decision, values)?;
-                let derived_answers = match (&checked_vals, row.questions.is_empty()) {
-                    (Some(v), false) => Some(crate::forms::values_to_answers(&row.questions, v)?),
-                    _ => None,
-                };
-                (derived_answers, checked_vals)
-            }
-        } else if !row.questions.is_empty() {
-            if answers.is_some() && values.is_some() {
-                return Err(KernelError::InvalidParams(
-                    "send either answers or values, not both".into(),
-                ));
-            }
-            if let Some(vals) = values {
-                match decision {
-                    Decision::AllowAlways => {
-                        return Err(KernelError::InvalidParams(
-                            "questions cannot be answered with allow_always".into(),
-                        ));
-                    }
-                    Decision::Deny => {
-                        return Err(KernelError::InvalidParams(
-                            "a declined approval takes no values".into(),
-                        ));
-                    }
-                    Decision::Allow => {
-                        let converted = crate::forms::values_to_answers(&row.questions, &vals)?;
-                        let checked = crate::questions::check_answers(
-                            &row.questions,
-                            decision,
-                            Some(converted),
-                        )?;
-                        (checked, Some(vals))
-                    }
-                }
-            } else {
-                let checked = crate::questions::check_answers(&row.questions, decision, answers)?;
-                (checked, None)
-            }
-        } else {
-            let _ = crate::forms::check_approval_values(None, decision, values)?;
-            let checked = crate::questions::check_answers(&row.questions, decision, answers)?;
-            (checked, None)
-        };
+        let values = crate::forms::check_approval_values(row.form.as_ref(), decision, values)?;
         // The log arbitrates: the append fails with `conflict` unless still pending.
         self.append(
             &row.thread,
@@ -1472,7 +1386,7 @@ impl Kernel {
                 decision: decision.into(),
                 by,
                 plugin,
-                answers: answers.clone(),
+                answers: None,
                 values: values.clone(),
             }),
         )
@@ -1484,17 +1398,9 @@ impl Kernel {
         let thread = self.thread_row(&row.thread).await?;
         let session = self.lock_sessions().get(&row.thread).cloned();
         if let (Some(provider), Some(session)) = (self.provider(&thread.thread.provider), session) {
-            if let Some(vals) = values
-                && row.form.is_some()
-                && row.questions.is_empty()
-            {
+            if let Some(vals) = values {
                 provider
                     .respond_form(session.id, approval.clone(), vals)
-                    .await
-                    .map_err(|e| KernelError::PluginFailed(e.message))?;
-            } else if let Some(answers) = answers {
-                provider
-                    .respond_answers(session.id, approval.clone(), answers)
                     .await
                     .map_err(|e| KernelError::PluginFailed(e.message))?;
             } else {

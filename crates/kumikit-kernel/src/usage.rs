@@ -1,37 +1,28 @@
-//! Usage statistics and plan limits (`docs/spec/03-kernel.md#usage`, ADR 0035).
+//! Usage statistics (`docs/spec/03-kernel.md#usage`).
 //!
-//! - Every `usage` event updates its turn's row in `usage_records`, in the same
-//!   transaction ([`record`]). `usage` reports a turn's running total, so the row keeps the
-//!   last one. Rows outlive their thread and hold numbers only.
-//! - Providers report plan limits while a turn runs ([`Kernel::report_limits`]) or when the
-//!   user asks ([`Kernel::usage_refresh`]); the kernel keeps the latest snapshot per
-//!   provider and announces changes on the `usage` topic.
+//! Every `usage` event updates its turn's row in `usage_records`, in the same transaction
+//! ([`record`]). `usage` reports a turn's running total, so the row keeps the last one.
+//! Rows outlive their thread and hold numbers only. Plan limits are not the kernel's: a plugin
+//! contract carries them on the bus (ADR 0052).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::{Arc, Mutex};
+use std::collections::{BTreeMap, BTreeSet};
 
 use kumikit_protocol::UsageEvent;
 use kumikit_protocol::event::{Usage, UsageRecorded};
 use kumikit_protocol::methods::{
     DailyUsage, ModelUsageRow, UsageSummary, UsageSummaryParams, UsageTotals,
 };
-use kumikit_protocol::model::{ModelUsage, ProviderLimits, ThreadId, Timestamp, UsageLimits};
+use kumikit_protocol::model::{ModelUsage, ThreadId, Timestamp};
 use rusqlite::{Connection, OptionalExtension, params};
 use tokio::sync::broadcast;
 
 use crate::error::{KernelError, KernelResult};
-use crate::kernel::{Kernel, lock};
+use crate::kernel::Kernel;
 
 /// Capacity of the `usage` topic's channel; a slower listener resyncs.
 pub(crate) const USAGE_EVENTS: usize = 64;
 /// The longest `usage.summary` period, in days.
 pub const MAX_SUMMARY_DAYS: u32 = 400;
-/// A refresh this soon after the last one returns the stored snapshot.
-pub const REFRESH_INTERVAL_SECS: i64 = 60;
-/// Most windows kept from one snapshot.
-const MAX_WINDOWS: usize = 32;
-/// Longest label, group, id, plan or account kept, in bytes.
-const MAX_TEXT: usize = 200;
 /// Most models kept in one `usage` event.
 pub(crate) const MAX_MODELS: usize = 32;
 
@@ -39,18 +30,12 @@ pub(crate) const MAX_MODELS: usize = 32;
 #[derive(Debug)]
 pub(crate) struct State {
     pub(crate) events: broadcast::Sender<UsageEvent>,
-    /// When each provider was last refreshed on demand, by the kernel clock.
-    refreshed: Mutex<HashMap<String, Timestamp>>,
-    /// One lock per provider, so concurrent refreshes run once.
-    refreshing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl Default for State {
     fn default() -> Self {
         State {
             events: broadcast::Sender::new(USAGE_EVENTS),
-            refreshed: Mutex::new(HashMap::new()),
-            refreshing: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -162,96 +147,6 @@ fn records_since(
         out.push(record);
     }
     Ok(out)
-}
-
-fn limits_row(conn: &Connection, provider: &str) -> KernelResult<Option<(Option<String>, String)>> {
-    Ok(conn
-        .query_row(
-            "SELECT limits, observed FROM provider_limits WHERE provider = ?1",
-            [provider],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?)
-}
-
-fn limits_put(
-    conn: &Connection,
-    provider: &str,
-    limits: Option<&UsageLimits>,
-    observed: &Timestamp,
-) -> KernelResult<()> {
-    let json = limits.map(serde_json::to_string).transpose()?;
-    conn.execute(
-        "INSERT INTO provider_limits (provider, limits, observed) VALUES (?1, ?2, ?3)
-         ON CONFLICT (provider) DO UPDATE SET limits = excluded.limits,
-                                              observed = excluded.observed",
-        params![provider, json, observed.0],
-    )?;
-    Ok(())
-}
-
-fn to_provider_limits(provider: &str, row: Option<(Option<String>, String)>) -> ProviderLimits {
-    match row {
-        None => ProviderLimits {
-            provider: provider.to_owned(),
-            limits: None,
-            observed: None,
-        },
-        Some((limits, observed)) => ProviderLimits {
-            provider: provider.to_owned(),
-            limits: limits.and_then(|j| serde_json::from_str(&j).ok()),
-            observed: Some(Timestamp(observed)),
-        },
-    }
-}
-
-fn cut(s: String) -> String {
-    if s.len() <= MAX_TEXT {
-        return s;
-    }
-    let mut end = MAX_TEXT;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    s[..end].to_owned()
-}
-
-/// Checks and tidies a snapshot from a provider: percentages within 0–100 (a NaN is
-/// refused), at most [`MAX_WINDOWS`] windows, texts cut to [`MAX_TEXT`], an account URL
-/// only when it is `https`, and reset times that parse.
-pub fn sanitize_limits(mut limits: UsageLimits) -> KernelResult<UsageLimits> {
-    if limits.windows.len() > MAX_WINDOWS {
-        return Err(KernelError::InvalidParams(format!(
-            "at most {MAX_WINDOWS} limit windows"
-        )));
-    }
-    for w in &mut limits.windows {
-        if !w.used_percent.is_finite() {
-            return Err(KernelError::InvalidParams(format!(
-                "window {} has no valid percentage",
-                w.id
-            )));
-        }
-        w.used_percent = w.used_percent.clamp(0.0, 100.0);
-        w.id = cut(std::mem::take(&mut w.id));
-        w.label = cut(std::mem::take(&mut w.label));
-        w.group = w.group.take().map(cut);
-        w.model = w.model.take().map(cut);
-        if let Some(at) = &w.resets_at
-            && at.0.parse::<jiff::Timestamp>().is_err()
-        {
-            return Err(KernelError::InvalidParams(format!(
-                "window {} has a reset time that is not RFC 3339: {}",
-                w.id, at.0
-            )));
-        }
-    }
-    limits.plan = limits.plan.take().map(cut);
-    limits.account = limits.account.take().map(cut);
-    limits.account_url = limits.account_url.take().filter(|u| {
-        u.starts_with("https://") && u.len() <= 2048 && !u.contains(char::is_whitespace)
-    });
-    Ok(limits)
 }
 
 /// The first instant counted by a `days`-long period ending today, in the client's time
@@ -464,110 +359,11 @@ impl Kernel {
             .await?;
         summarize(&records, offset)
     }
-
-    /// `usage.limits`: the latest snapshot of each registered provider, or of one.
-    pub async fn usage_limits(&self, provider: Option<&str>) -> KernelResult<Vec<ProviderLimits>> {
-        let ids: Vec<String> = match provider {
-            Some(id) => {
-                self.require_provider(id)?;
-                vec![id.to_owned()]
-            }
-            None => self.provider_list().into_iter().map(|p| p.id).collect(),
-        };
-        self.inner
-            .store
-            .read(move |c| {
-                ids.iter()
-                    .map(|id| Ok(to_provider_limits(id, limits_row(c, id)?)))
-                    .collect::<KernelResult<Vec<_>>>()
-            })
-            .await
-    }
-
-    /// Stores a provider's snapshot and announces it. `None` records that the provider
-    /// has no plan limits to show.
-    pub async fn report_limits(
-        &self,
-        provider: &str,
-        limits: Option<UsageLimits>,
-    ) -> KernelResult<ProviderLimits> {
-        let limits = limits.map(sanitize_limits).transpose()?;
-        let observed = self.now();
-        let id = provider.to_owned();
-        let (l, o) = (limits.clone(), observed.clone());
-        self.inner
-            .store
-            .write(move |c| limits_put(c, &id, l.as_ref(), &o))
-            .await?;
-        let snapshot = ProviderLimits {
-            provider: provider.to_owned(),
-            limits,
-            observed: Some(observed),
-        };
-        self.announce_usage(UsageEvent::Limits(snapshot.clone()));
-        Ok(snapshot)
-    }
-
-    /// `usage.refresh`: asks the provider to read its plan limits now. Within
-    /// [`REFRESH_INTERVAL_SECS`] of the last refresh, returns the stored snapshot instead,
-    /// and concurrent refreshes of one provider run once.
-    pub async fn usage_refresh(&self, provider: &str) -> KernelResult<ProviderLimits> {
-        let p = self.require_provider(provider)?;
-        if !p.reads_limits() {
-            return Err(KernelError::Unsupported(format!(
-                "provider {provider} cannot read its plan limits"
-            )));
-        }
-        let gate = lock(&self.inner.usage.refreshing)
-            .entry(provider.to_owned())
-            .or_default()
-            .clone();
-        let _running = gate.lock().await;
-        let last = lock(&self.inner.usage.refreshed).get(provider).cloned();
-        if let Some(last) = last
-            && seconds_between(&last, &self.now()).is_some_and(|s| s < REFRESH_INTERVAL_SECS)
-        {
-            return Ok(self
-                .usage_limits(Some(provider))
-                .await?
-                .pop()
-                .unwrap_or(ProviderLimits {
-                    provider: provider.to_owned(),
-                    limits: None,
-                    observed: None,
-                }));
-        }
-        let limits = p
-            .read_limits()
-            .await
-            .map_err(|e| KernelError::PluginFailed(e.message))?;
-        let snapshot = self.report_limits(provider, limits).await?;
-        lock(&self.inner.usage.refreshed).insert(provider.to_owned(), self.now());
-        Ok(snapshot)
-    }
-
-    fn require_provider(
-        &self,
-        id: &str,
-    ) -> KernelResult<std::sync::Arc<dyn crate::provider::Provider>> {
-        self.lock_providers()
-            .iter()
-            .find(|p| p.id() == id)
-            .cloned()
-            .ok_or_else(|| KernelError::NotFound(format!("no provider {id}")))
-    }
-}
-
-fn seconds_between(a: &Timestamp, b: &Timestamp) -> Option<i64> {
-    let a: jiff::Timestamp = a.0.parse().ok()?;
-    let b: jiff::Timestamp = b.0.parse().ok()?;
-    Some(b.as_second() - a.as_second())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kumikit_protocol::model::LimitWindow;
 
     fn rec(thread: &str, model: &str, started: &str, input: u64, output: u64) -> Record {
         Record {
@@ -655,58 +451,5 @@ mod tests {
             "2026-11-14T22:00:00.000Z"
         );
         assert!(window_start(&now, 1, 5000).is_err());
-    }
-
-    fn window(pct: f64) -> LimitWindow {
-        LimitWindow {
-            id: "w".into(),
-            label: "5 hours".into(),
-            group: None,
-            used_percent: pct,
-            resets_at: None,
-            model: None,
-        }
-    }
-
-    #[test]
-    fn snapshots_are_tidied() {
-        let l = sanitize_limits(UsageLimits {
-            plan: Some("x".repeat(500)),
-            account: None,
-            account_url: Some("http://example.com".into()),
-            windows: vec![window(140.0), window(-3.0)],
-        })
-        .unwrap();
-        assert_eq!(l.plan.unwrap().len(), MAX_TEXT);
-        assert_eq!(l.account_url, None);
-        assert_eq!(l.windows[0].used_percent, 100.0);
-        assert_eq!(l.windows[1].used_percent, 0.0);
-        let https = sanitize_limits(UsageLimits {
-            account_url: Some("https://example.com/a".into()),
-            ..Default::default()
-        })
-        .unwrap();
-        assert_eq!(https.account_url.as_deref(), Some("https://example.com/a"));
-    }
-
-    #[test]
-    fn bad_snapshots_are_refused() {
-        let nan = UsageLimits {
-            windows: vec![window(f64::NAN)],
-            ..Default::default()
-        };
-        assert!(sanitize_limits(nan).is_err());
-        let mut w = window(1.0);
-        w.resets_at = Some(Timestamp("tomorrow".into()));
-        let bad_time = UsageLimits {
-            windows: vec![w],
-            ..Default::default()
-        };
-        assert!(sanitize_limits(bad_time).is_err());
-        let many = UsageLimits {
-            windows: vec![window(1.0); MAX_WINDOWS + 1],
-            ..Default::default()
-        };
-        assert!(sanitize_limits(many).is_err());
     }
 }

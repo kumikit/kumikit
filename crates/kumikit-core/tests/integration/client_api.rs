@@ -34,7 +34,7 @@ async fn providers_are_listed_with_names_and_models() {
         let list = c.call("provider.list", json!({})).await;
         assert_eq!(
             list,
-            json!({"providers": [{"id": PROBE, "name": "Probe", "plugin": "test.probe", "readsLimits": true}]})
+            json!({"providers": [{"id": PROBE, "name": "Probe", "plugin": "test.probe"}]})
         );
         let models = c.call("provider.models", json!({"provider": PROBE})).await;
         let ids: Vec<&str> = models["models"]

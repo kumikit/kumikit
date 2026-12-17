@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use kumikit_protocol::ErrorCode;
 use kumikit_protocol::event::{QueueAddReason, QueueHold};
-use kumikit_protocol::model::{Question, QuestionAnswer, QuestionOption, ThreadStatus};
+use kumikit_protocol::model::ThreadStatus;
 use tokio::sync::Notify;
 
 use super::*;
@@ -29,15 +29,11 @@ fn user_text(text: &str) -> &str {
 #[derive(Debug, Default)]
 struct Fake {
     decisions: Mutex<HashMap<ApprovalId, Decision>>,
-    answers: Mutex<HashMap<ApprovalId, Vec<QuestionAnswer>>>,
+    values: Mutex<HashMap<ApprovalId, serde_json::Value>>,
     decided: Notify,
     cancels: AtomicUsize,
     resumes: Mutex<Vec<Option<String>>>,
     late_sink: Mutex<Option<EventSink>>,
-    limit_reads: AtomicUsize,
-    fail_limit_reads: AtomicUsize,
-    limit_read_enter: Mutex<Option<Arc<Notify>>>,
-    limit_read_release: Mutex<Option<Arc<Notify>>>,
 }
 
 impl Fake {
@@ -53,12 +49,12 @@ impl Fake {
         }
     }
 
-    async fn wait_answers(&self, id: &ApprovalId) -> Option<Vec<QuestionAnswer>> {
+    async fn wait_values(&self, id: &ApprovalId) -> Option<serde_json::Value> {
         loop {
             let notified = self.decided.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if let Some(a) = self.answers.lock().unwrap().remove(id) {
+            if let Some(a) = self.values.lock().unwrap().remove(id) {
                 return Some(a);
             }
             if self.decisions.lock().unwrap().remove(id).is_some() {
@@ -138,31 +134,24 @@ impl Provider for Fake {
                     Err(ProviderError::new("boom"))
                 }
                 "ask" => {
-                    let qs = vec![Question {
-                        id: "auth".into(),
-                        header: Some("Auth".into()),
-                        question: "Which auth?".into(),
-                        options: vec![
-                            QuestionOption {
-                                label: "OAuth".into(),
-                                description: Some("Token based".into()),
-                            },
-                            QuestionOption {
-                                label: "API key".into(),
-                                description: None,
-                            },
-                        ],
-                        multi_select: false,
-                        allow_other: true,
-                    }];
+                    let form = serde_json::json!({
+                        "type": "object",
+                        "properties": { "auth": {
+                            "title": "Auth", "description": "Which auth?", "type": "string",
+                            "oneOf": [
+                                { "const": "OAuth", "description": "Token based" },
+                                { "const": "API key" }
+                            ],
+                            "x-other": true
+                        } },
+                        "required": ["auth"]
+                    });
                     let id = sink
-                        .request_questions("question", "Which auth?", None, qs)
+                        .request_form("question", "Which auth?", None, form)
                         .await
                         .map_err(|e| ProviderError::new(e.to_string()))?;
-                    let text = match self.wait_answers(&id).await {
-                        Some(ans) => {
-                            format!("answered:{}:{}", ans[0].question, ans[0].values.join(","))
-                        }
+                    let text = match self.wait_values(&id).await {
+                        Some(v) => format!("answered:auth:{}", v["auth"].as_str().unwrap_or("")),
                         None => "declined".into(),
                     };
                     emit(ProviderEvent::TextDelta { text }).await?;
@@ -222,12 +211,6 @@ impl Provider for Fake {
                     .await?;
                     Ok(())
                 }
-                "limits" => {
-                    sink.report_limits(test_limits(42.0))
-                        .await
-                        .map_err(|e| ProviderError::new(e.to_string()))?;
-                    Ok(())
-                }
                 "usage-then-block" => {
                     emit(ProviderEvent::Usage {
                         input_tokens: 40,
@@ -253,14 +236,14 @@ impl Provider for Fake {
             Ok(())
         })
     }
-    fn respond_answers(
+    fn respond_form(
         &self,
         _s: String,
         approval: ApprovalId,
-        answers: Vec<QuestionAnswer>,
+        values: serde_json::Value,
     ) -> BoxFuture<'_, ProviderResult<()>> {
         Box::pin(async move {
-            self.answers.lock().unwrap().insert(approval, answers);
+            self.values.lock().unwrap().insert(approval, values);
             self.decided.notify_waiters();
             Ok(())
         })
@@ -271,49 +254,6 @@ impl Provider for Fake {
     }
     fn end_session(&self, _s: String) -> BoxFuture<'_, ()> {
         Box::pin(async {})
-    }
-    fn reads_limits(&self) -> bool {
-        true
-    }
-    fn read_limits(
-        &self,
-    ) -> BoxFuture<'_, ProviderResult<Option<kumikit_protocol::model::UsageLimits>>> {
-        let enter = self.limit_read_enter.lock().unwrap().clone();
-        let release = self.limit_read_release.lock().unwrap().clone();
-        Box::pin(async move {
-            let n = self.limit_reads.fetch_add(1, Ordering::SeqCst);
-            if let Some(enter) = enter {
-                enter.notify_waiters();
-            }
-            if let Some(release) = release {
-                release.notified().await;
-            }
-            if self
-                .fail_limit_reads
-                .try_update(Ordering::SeqCst, Ordering::SeqCst, |v| v.checked_sub(1))
-                .is_ok()
-            {
-                return Err(ProviderError::new("reader failed"));
-            }
-            Ok(Some(test_limits(10.0 + n as f64)))
-        })
-    }
-}
-
-fn test_limits(pct: f64) -> kumikit_protocol::model::UsageLimits {
-    kumikit_protocol::model::UsageLimits {
-        plan: Some("Pro".into()),
-        windows: vec![kumikit_protocol::model::LimitWindow {
-            id: "five-hour".into(),
-            label: "5 hours".into(),
-            group: None,
-            used_percent: pct,
-            resets_at: Some(kumikit_protocol::model::Timestamp(
-                "2026-11-15T15:00:00.000Z".into(),
-            )),
-            model: None,
-        }],
-        ..Default::default()
     }
 }
 
@@ -511,18 +451,17 @@ async fn unknown_approval_is_not_found() {
 }
 
 #[tokio::test]
-async fn approval_questions_validate_and_deliver_answers() {
+async fn approval_forms_validate_and_deliver_values() {
     let e = env().await;
     e.send("ask").await;
     let events = e.until(0, "approval.requested").await;
     let ThreadEvent::ApprovalRequested(req) = &events.last().unwrap().event else {
         panic!()
     };
-    assert_eq!(req.approval.questions.len(), 1);
-    assert_eq!(req.approval.questions[0].id, "auth");
+    assert_eq!(req.approval.form.as_ref().unwrap()["required"][0], "auth");
     let id = req.approval.id.clone();
 
-    // Missing answers fails without resolving the approval.
+    // Missing values fail without resolving the approval.
     let err = e
         .kernel
         .respond_approval(&id, Decision::Allow, None)
@@ -534,19 +473,16 @@ async fn approval_questions_validate_and_deliver_answers() {
         ThreadStatus::AwaitingApproval
     );
 
-    // Valid answer resolves and reaches the provider.
-    let answers = vec![QuestionAnswer {
-        question: "auth".into(),
-        values: vec!["Custom SSO".into()],
-    }];
+    // Valid values resolve and reach the provider (`x-other` allows a custom answer).
+    let values = serde_json::json!({ "auth": "Custom SSO" });
     e.kernel
-        .respond_approval_with_answers(&id, Decision::Allow, Some(answers.clone()), None)
+        .respond_approval_with_values(&id, Decision::Allow, Some(values.clone()), None)
         .await
         .unwrap();
     // Second answer is refused with conflict.
     let err = e
         .kernel
-        .respond_approval_with_answers(&id, Decision::Deny, None, None)
+        .respond_approval_with_values(&id, Decision::Deny, None, None)
         .await
         .unwrap_err();
     assert_eq!(err.code(), ErrorCode::Conflict);
@@ -560,7 +496,7 @@ async fn approval_questions_validate_and_deliver_answers() {
         panic!()
     };
     assert_eq!(res.decision, Resolution::Allow);
-    assert_eq!(res.answers, Some(answers));
+    assert_eq!(res.values, Some(values));
     let ThreadEvent::TextDelta(d) = &rest[1].event else {
         panic!()
     };
@@ -568,7 +504,7 @@ async fn approval_questions_validate_and_deliver_answers() {
 }
 
 #[tokio::test]
-async fn approval_questions_can_be_declined() {
+async fn approval_forms_can_be_declined() {
     let e = env().await;
     e.send("ask").await;
     let events = e.until(0, "approval.requested").await;
@@ -578,7 +514,7 @@ async fn approval_questions_can_be_declined() {
     let id = req.approval.id.clone();
 
     e.kernel
-        .respond_approval_with_answers(&id, Decision::Deny, None, None)
+        .respond_approval_with_values(&id, Decision::Deny, None, None)
         .await
         .unwrap();
 
@@ -591,7 +527,7 @@ async fn approval_questions_can_be_declined() {
         panic!()
     };
     assert_eq!(res.decision, Resolution::Deny);
-    assert_eq!(res.answers, None);
+    assert_eq!(res.values, None);
     let ThreadEvent::TextDelta(d) = &rest[1].event else {
         panic!()
     };
@@ -1861,209 +1797,6 @@ async fn summary_days_are_bounded() {
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::InvalidParams);
     }
-}
-
-#[tokio::test]
-async fn limits_reported_in_a_turn_are_stored_for_its_provider() {
-    let e = env().await;
-    let before = e.kernel.usage_limits(None).await.unwrap();
-    assert_eq!(before.len(), 1);
-    assert!(before[0].limits.is_none() && before[0].observed.is_none());
-    let mut usage = e.kernel.usage_changes();
-    e.send("limits").await;
-    e.until(0, "turn.ended").await;
-    let ev = usage.recv().await.unwrap();
-    let kumikit_protocol::UsageEvent::Limits(snap) = ev else {
-        panic!("{ev:?}")
-    };
-    assert_eq!(snap.provider, "fake");
-    let stored = e.kernel.usage_limits(Some("fake")).await.unwrap();
-    assert_eq!(stored, vec![snap]);
-    assert_eq!(
-        stored[0].limits.as_ref().unwrap().windows[0].used_percent,
-        42.0
-    );
-    let err = e.kernel.usage_limits(Some("nope")).await.unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotFound);
-}
-
-#[tokio::test]
-async fn a_refresh_reads_once_per_interval() {
-    let e = env().await;
-    let first = e.kernel.usage_refresh("fake").await.unwrap();
-    assert_eq!(first.limits.unwrap().windows[0].used_percent, 10.0);
-    // Within the interval the stored snapshot comes back without asking again.
-    let again = e.kernel.usage_refresh("fake").await.unwrap();
-    assert_eq!(again.limits.unwrap().windows[0].used_percent, 10.0);
-    assert_eq!(e.fake.limit_reads.load(Ordering::SeqCst), 1);
-    let err = e.kernel.usage_refresh("nope").await.unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotFound);
-}
-
-#[derive(Debug)]
-struct NoLimits;
-
-impl Provider for NoLimits {
-    fn id(&self) -> &str {
-        "plain"
-    }
-    fn list_models(&self) -> BoxFuture<'_, ProviderResult<Vec<Model>>> {
-        Box::pin(async { Ok(vec![]) })
-    }
-    fn start_session(&self, _c: SessionConfig) -> BoxFuture<'_, ProviderResult<String>> {
-        Box::pin(async { Ok("s".into()) })
-    }
-    fn send(&self, _s: String, _i: UserInput, _k: EventSink) -> BoxFuture<'_, ProviderResult<()>> {
-        Box::pin(async { Ok(()) })
-    }
-    fn respond_approval(
-        &self,
-        _s: String,
-        _a: ApprovalId,
-        _d: Decision,
-    ) -> BoxFuture<'_, ProviderResult<()>> {
-        Box::pin(async { Ok(()) })
-    }
-    fn cancel(&self, _s: String) -> BoxFuture<'_, ()> {
-        Box::pin(async {})
-    }
-    fn end_session(&self, _s: String) -> BoxFuture<'_, ()> {
-        Box::pin(async {})
-    }
-}
-
-#[tokio::test]
-async fn a_provider_without_a_reader_cannot_refresh() {
-    let e = env().await;
-    e.kernel.register_provider(Arc::new(NoLimits)).unwrap();
-    let err = e.kernel.usage_refresh("plain").await.unwrap_err();
-    assert_eq!(err.code(), ErrorCode::Unsupported);
-    let list = e.kernel.provider_list();
-    let flags: Vec<(&str, Option<bool>)> = list
-        .iter()
-        .map(|p| (p.id.as_str(), p.reads_limits))
-        .collect();
-    assert_eq!(flags, vec![("fake", Some(true)), ("plain", None)]);
-}
-
-#[derive(Debug, Default)]
-struct ManualClock {
-    secs: std::sync::atomic::AtomicI64,
-}
-
-impl ManualClock {
-    fn advance(&self, by: i64) {
-        self.secs.fetch_add(by, Ordering::SeqCst);
-    }
-}
-
-impl crate::clock::Clock for ManualClock {
-    fn now(&self) -> kumikit_protocol::model::Timestamp {
-        let secs = self.secs.load(Ordering::SeqCst);
-        let base = time::macros::datetime!(2026-11-15 10:00:00 UTC);
-        crate::clock::format_time(base.saturating_add(time::Duration::seconds(secs)))
-    }
-}
-
-async fn env_with_clock(clock: Arc<ManualClock>) -> Env {
-    let dir = tempfile::tempdir().unwrap();
-    let cfg = KernelConfig {
-        clock,
-        ids: Arc::new(SequentialIds::new("ID")),
-        ..KernelConfig::new(dir.path().join("core.sqlite"))
-    };
-    let kernel = Kernel::open(cfg).await.unwrap();
-    let fake = Arc::new(Fake::default());
-    kernel.register_provider(fake.clone()).unwrap();
-    let ws = kernel
-        .workspace_open(dir.path().to_str().unwrap())
-        .await
-        .unwrap();
-    let thread = kernel
-        .thread_create(&ws.id, None, None, None, None)
-        .await
-        .unwrap()
-        .id;
-    Env {
-        dir,
-        kernel,
-        fake,
-        thread,
-    }
-}
-
-#[tokio::test]
-async fn a_refresh_runs_again_after_the_cooldown_expires() {
-    let clock = Arc::new(ManualClock::default());
-    let e = env_with_clock(clock.clone()).await;
-
-    let first = e.kernel.usage_refresh("fake").await.unwrap();
-    assert_eq!(first.limits.unwrap().windows[0].used_percent, 10.0);
-    assert_eq!(e.fake.limit_reads.load(Ordering::SeqCst), 1);
-
-    clock.advance(59);
-    let cached = e.kernel.usage_refresh("fake").await.unwrap();
-    assert_eq!(cached.limits.unwrap().windows[0].used_percent, 10.0);
-    assert_eq!(e.fake.limit_reads.load(Ordering::SeqCst), 1);
-
-    clock.advance(1);
-    let refreshed = e.kernel.usage_refresh("fake").await.unwrap();
-    assert_eq!(refreshed.limits.unwrap().windows[0].used_percent, 11.0);
-    assert_eq!(e.fake.limit_reads.load(Ordering::SeqCst), 2);
-}
-
-#[tokio::test]
-async fn a_failed_refresh_does_not_start_the_cooldown() {
-    let clock = Arc::new(ManualClock::default());
-    let e = env_with_clock(clock).await;
-    e.fake.fail_limit_reads.store(2, Ordering::SeqCst);
-
-    let err1 = e.kernel.usage_refresh("fake").await.unwrap_err();
-    assert_eq!(err1.code(), ErrorCode::PluginFailed);
-    // An immediate retry still runs the reader and surfaces the error instead of
-    // returning an empty/stale snapshot as success.
-    let err2 = e.kernel.usage_refresh("fake").await.unwrap_err();
-    assert_eq!(err2.code(), ErrorCode::PluginFailed);
-    assert_eq!(e.fake.limit_reads.load(Ordering::SeqCst), 2);
-
-    // Once the reader recovers, an immediate retry succeeds and starts the cooldown.
-    let ok = e.kernel.usage_refresh("fake").await.unwrap();
-    assert_eq!(ok.limits.unwrap().windows[0].used_percent, 12.0);
-    assert_eq!(e.fake.limit_reads.load(Ordering::SeqCst), 3);
-
-    let cached = e.kernel.usage_refresh("fake").await.unwrap();
-    assert_eq!(cached.limits.unwrap().windows[0].used_percent, 12.0);
-    assert_eq!(e.fake.limit_reads.load(Ordering::SeqCst), 3);
-}
-
-#[tokio::test]
-async fn concurrent_refreshes_run_the_reader_once() {
-    let clock = Arc::new(ManualClock::default());
-    let e = env_with_clock(clock).await;
-    let entered = Arc::new(Notify::new());
-    let release = Arc::new(Notify::new());
-    *e.fake.limit_read_enter.lock().unwrap() = Some(entered.clone());
-    *e.fake.limit_read_release.lock().unwrap() = Some(release.clone());
-
-    let k1 = e.kernel.clone();
-    let k2 = e.kernel.clone();
-    let entered_wait = entered.notified();
-    tokio::pin!(entered_wait);
-    entered_wait.as_mut().enable();
-
-    let first = tokio::spawn(async move { k1.usage_refresh("fake").await });
-    entered_wait.await;
-    let second = tokio::spawn(async move { k2.usage_refresh("fake").await });
-    // Let the second task reach the per-provider refresh gate before releasing the first.
-    tokio::task::yield_now().await;
-    release.notify_waiters();
-
-    let (r1, r2) = tokio::join!(first, second);
-    let s1 = r1.unwrap().unwrap();
-    let s2 = r2.unwrap().unwrap();
-    assert_eq!(s1.limits.unwrap().windows[0].used_percent, 10.0);
-    assert_eq!(s2.limits.unwrap().windows[0].used_percent, 10.0);
-    assert_eq!(e.fake.limit_reads.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

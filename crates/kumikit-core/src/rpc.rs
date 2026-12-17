@@ -878,19 +878,12 @@ impl Conn {
                     providers: k.provider_list(),
                 })
             }
-            m::UsageLimitsGet::NAME => {
-                let p = parse::<m::UsageLimitsGet>(params)?;
-                let providers = k
-                    .usage_limits(p.provider.as_deref())
-                    .await
-                    .map_err(kernel_err)?;
-                reply::<m::UsageLimitsGet>(m::UsageLimitsResult { providers })
-            }
-            m::UsageRefresh::NAME => {
-                let p = parse::<m::UsageRefresh>(params)?;
-                let limits = k.usage_refresh(&p.provider).await.map_err(kernel_err)?;
-                reply::<m::UsageRefresh>(limits)
-            }
+            // Removed with the protocol change that follows; plan limits are the
+            // `kumikit.usage@1` contract's now (ADR 0052).
+            m::UsageLimitsGet::NAME | m::UsageRefresh::NAME => Err(RpcError::new(
+                ErrorCode::Unsupported,
+                "plan limits are served by the kumikit.usage@1 contract",
+            )),
             m::UsageSummaryGet::NAME => {
                 let p = parse::<m::UsageSummaryGet>(params)?;
                 let summary = k.usage_summary(p).await.map_err(kernel_err)?;
@@ -1160,11 +1153,16 @@ impl Conn {
             }
             m::ThreadRespondApproval::NAME => {
                 let p = parse::<m::ThreadRespondApproval>(params)?;
+                if p.answers.is_some() {
+                    return Err(RpcError::new(
+                        ErrorCode::InvalidParams,
+                        "answers are no longer accepted: answer the approval's form with `values`",
+                    ));
+                }
                 // Local connections have no device id.
                 k.respond_approval_with_values(
                     &p.approval,
                     p.decision,
-                    p.answers,
                     p.values,
                     self.device.clone(),
                 )
@@ -2182,8 +2180,8 @@ async fn pump_workspace(
 }
 
 /// Forwards live changes to the core's usage data. Nothing is logged: `seq` counts within
-/// this subscription. A listener that lags re-sends every provider's limits as
-/// `usage.limits`, so the client converges; it refetches statistics on any event.
+/// this subscription. A listener that lags skips what it missed; the client refetches
+/// statistics on any event.
 async fn pump_usage(
     kernel: Kernel,
     mut rx: broadcast::Receiver<UsageEvent>,
@@ -2195,14 +2193,9 @@ async fn pump_usage(
         let events = match rx.recv().await {
             Ok(event) => vec![event],
             Err(broadcast::error::RecvError::Lagged(missed)) => {
-                tracing::debug!(missed, "usage listener lagged; resending limits");
-                match kernel.usage_limits(None).await {
-                    Ok(all) => all.into_iter().map(UsageEvent::Limits).collect(),
-                    Err(e) => {
-                        tracing::warn!(error = %e, "cannot resend limits");
-                        return;
-                    }
-                }
+                // The client refetches statistics on the next event it gets.
+                tracing::debug!(missed, "usage listener lagged");
+                continue;
             }
             Err(broadcast::error::RecvError::Closed) => return,
         };

@@ -110,16 +110,6 @@ pub fn contract_title(id: &str) -> Option<&'static str> {
     builtin_contracts().get(id).map(|c| c.title.as_str())
 }
 
-/// Built-in contract id for the pre-0.6 plan-limits adapters (resolved by shape from
-/// embedded contract files, never by naming a plugin or contract id in kernel code).
-// C3: remove
-pub fn legacy_usage_contract() -> Option<&'static str> {
-    builtin_contracts()
-        .values()
-        .find(|c| c.topics.contains_key("limits") && c.methods.contains_key("read-limits"))
-        .map(|c| c.id.as_str())
-}
-
 /// Parses and validates a contract JSON file's contents.
 pub fn parse_contract_json(expected_id: &str, text: &str) -> Result<ContractSchema, Vec<String>> {
     let mut problems = Vec::new();
