@@ -1,72 +1,72 @@
 {
   "format": 1,
-  "version": "0.2.0-nightly.20261213.1",
-  "tag": "v0.2.0-nightly.20261213.1",
-  "publishedAt": "2026-12-13T21:03:34.310826672Z",
-  "notesUrl": "https://github.com/kumikit/kumikit/releases/tag/v0.2.0-nightly.20261213.1",
+  "version": "0.2.0-nightly.20261217",
+  "tag": "v0.2.0-nightly.20261217",
+  "publishedAt": "2026-12-17T08:48:44.737376647Z",
+  "notesUrl": "https://github.com/kumikit/kumikit/releases/tag/v0.2.0-nightly.20261217",
   "channel": "nightly",
-  "dataSchema": 20,
+  "dataSchema": 22,
   "core": {
     "aarch64-apple-darwin": {
-      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261213.1/kumikit-v0.2.0-nightly.20261213.1-aarch64-apple-darwin.tar.gz",
-      "sha256": "a78d409f32e19ebc09c642f5af8e6d2a76c149fae2db9cf2946af33ad885e5e0",
-      "size": 11516946,
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261217/kumikit-v0.2.0-nightly.20261217-aarch64-apple-darwin.tar.gz",
+      "sha256": "45fa134362d186ffd8b1e8ba56faf0791e9256be19a9c0a0edf65e59cfaf1c68",
+      "size": 11935082,
       "format": "tar.gz"
     },
     "aarch64-unknown-linux-gnu": {
-      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261213.1/kumikit-v0.2.0-nightly.20261213.1-aarch64-unknown-linux-gnu.tar.gz",
-      "sha256": "fdd43f3798cb61bf269a249a46a902831708937a1bedf072206163b9fd849173",
-      "size": 10436240,
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261217/kumikit-v0.2.0-nightly.20261217-aarch64-unknown-linux-gnu.tar.gz",
+      "sha256": "30c58d6a60bc5849fb31a8cb0d33f48e60725a30cbf1b00248e14c881f4f8289",
+      "size": 10808062,
       "format": "tar.gz"
     },
     "x86_64-pc-windows-msvc": {
-      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261213.1/kumikit-v0.2.0-nightly.20261213.1-x86_64-pc-windows-msvc.zip",
-      "sha256": "918d7cd4deafe8cea3bd3d1146144d028f3eda883814f0c220f263678817d5b6",
-      "size": 11388505,
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261217/kumikit-v0.2.0-nightly.20261217-x86_64-pc-windows-msvc.zip",
+      "sha256": "5d8652064cc070704897de4c02603eb106bfef0a31b7cf8bce54cf334662129c",
+      "size": 11825453,
       "format": "zip"
     },
     "x86_64-unknown-linux-gnu": {
-      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261213.1/kumikit-v0.2.0-nightly.20261213.1-x86_64-unknown-linux-gnu.tar.gz",
-      "sha256": "658b7168e2e4682f9d003c33739988c87be347d5feb0d6217c2ee4d5adcf0379",
-      "size": 11451348,
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261217/kumikit-v0.2.0-nightly.20261217-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "45528480c9a9541ee26cd2209308a976b5eb5a96d531d2c1d1a98ea51be5a249",
+      "size": 11871934,
       "format": "tar.gz"
     }
   },
   "desktop": {
     "linux-x86_64-appimage": {
-      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261213.1/Kumikit-v0.2.0-nightly.20261213.1-x86_64.AppImage",
-      "sha256": "3b03e7e22aec97246bce6f48d1cce9d2a43ae5f87552e0a8a5a6edb9db98a7f0",
-      "size": 94157304,
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261217/Kumikit-v0.2.0-nightly.20261217-x86_64.AppImage",
+      "sha256": "2802730c1a3d666923802c8aca2d8e1d3666104ba2da1c0ca0eec7aa76100693",
+      "size": 94591480,
       "format": "appimage"
     },
     "linux-x86_64-deb": {
-      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261213.1/Kumikit-v0.2.0-nightly.20261213.1-x86_64.deb",
-      "sha256": "d2828047dadf897b6aa09cf60759c5cee45bb8e8bcb8870798bc50450df55155",
-      "size": 12246014,
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261217/Kumikit-v0.2.0-nightly.20261217-x86_64.deb",
+      "sha256": "68f9ed3e162cee71a55fe6026c3a347892c7ebb33e69850f07cd21982a7dc771",
+      "size": 12617758,
       "format": "deb"
     },
     "linux-x86_64-rpm": {
-      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261213.1/Kumikit-v0.2.0-nightly.20261213.1-x86_64.rpm",
-      "sha256": "2124d756d59c99466ff4e0b0eef93b053bbfc3d4718250accc54d124671cfc1a",
-      "size": 16011527,
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261217/Kumikit-v0.2.0-nightly.20261217-x86_64.rpm",
+      "sha256": "6b0aca2d4730a0b08efa612d8044c1075d1ad168f8e9395091205f8416e1f211",
+      "size": 16526099,
       "format": "rpm"
     },
     "macos-aarch64-app": {
-      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261213.1/Kumikit-v0.2.0-nightly.20261213.1-aarch64.app.tar.gz",
-      "sha256": "24da6d53ba695ecd70b98dd5d4c0da864389ec0f4877f95882454fee1479cdd1",
-      "size": 15790190,
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261217/Kumikit-v0.2.0-nightly.20261217-aarch64.app.tar.gz",
+      "sha256": "636f35b04597a7a68240ba80f36640d854cb33c151e0778f95e3aa24b4df2aef",
+      "size": 16288592,
       "format": "app.tar.gz"
     },
     "macos-aarch64-dmg": {
-      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261213.1/Kumikit-v0.2.0-nightly.20261213.1-aarch64.dmg",
-      "sha256": "def681bf226edf63f231d8364859174921f67f95f1d0d2887dd6637e98a2f95f",
-      "size": 15938781,
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261217/Kumikit-v0.2.0-nightly.20261217-aarch64.dmg",
+      "sha256": "4818105afc372f2b3bf4ba0f2378d07a57ee0cc5b598c0f3d32dad0a51e0f86e",
+      "size": 16441321,
       "format": "dmg"
     },
     "windows-x86_64-nsis": {
-      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261213.1/Kumikit-v0.2.0-nightly.20261213.1-x86_64-setup.exe",
-      "sha256": "1aa5b6fc97ab6713e5ffab3f825540c14975aae5614fa8eddb174b35f781aadf",
-      "size": 13411280,
+      "url": "https://github.com/kumikit/kumikit/releases/download/v0.2.0-nightly.20261217/Kumikit-v0.2.0-nightly.20261217-x86_64-setup.exe",
+      "sha256": "239fe93ba30d6b0634c2ca72feba82f099f401792fe444fcd67969b33e33fa45",
+      "size": 13777317,
       "format": "nsis"
     }
   }
