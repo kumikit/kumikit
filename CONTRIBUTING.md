@@ -123,8 +123,8 @@ nightly is automatically `X.(Y+1).0-nightly.*`.
 
 ### Publishing the SDKs
 
-Stable releases also publish the plugin SDKs: the crates `kumikit-plugin`,
-`kumikit-provider` and `kumikit-tool` on crates.io, and `@kumikit/protocol` and
+Stable releases also publish the plugin SDKs: the crates `kumikit-plugin`
+and `kumikit-provider` on crates.io, and `@kumikit/protocol` and
 `@kumikit/ui-sdk` on npm ([ADR 0048](docs/decisions/0048-publishing-the-plugin-sdks.md)).
 The Release workflow's `publish-sdks` job publishes each package whose version is not on
 its registry yet and skips the rest, so **bump an SDK's version in the change that
@@ -134,7 +134,7 @@ changes it** (`version` in `sdk/*/Cargo.toml`, `version` in `web/sdk/package.jso
 Check the packages locally with:
 
 ```sh
-cargo package --locked -p kumikit-plugin -p kumikit-provider -p kumikit-tool
+cargo package --locked -p kumikit-plugin -p kumikit-provider
 node scripts/npm-packages.mjs check
 ```
 

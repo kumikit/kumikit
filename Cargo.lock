@@ -3253,13 +3253,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kumikit-tool"
-version = "0.1.1"
-dependencies = [
- "wit-bindgen 0.61.1",
-]
-
-[[package]]
 name = "kumikit-usage"
 version = "0.1.0"
 dependencies = [

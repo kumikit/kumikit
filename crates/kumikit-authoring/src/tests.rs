@@ -108,11 +108,7 @@ fn overview_says_when_a_core_change_is_needed() {
 #[test]
 fn the_current_wit_packages_are_the_sdks() {
     let packages = wit_packages();
-    for d in [
-        "kumikit-host@0.6.0",
-        "kumikit-plugin@0.6.0",
-        "kumikit-tool@0.1.0",
-    ] {
+    for d in ["kumikit-host@0.6.0", "kumikit-plugin@0.6.0"] {
         assert!(packages.contains(&d), "{d} in {packages:?}");
     }
     assert!(
@@ -153,10 +149,6 @@ fn embedded_versions_match_the_sdks() {
     assert_eq!(
         version("provider_sdk_version").unwrap(),
         manifest_version("sdk/rust-provider/Cargo.toml", "version")
-    );
-    assert_eq!(
-        version("tool_sdk_version").unwrap(),
-        manifest_version("sdk/rust-tool/Cargo.toml", "version")
     );
     assert_eq!(
         version("ui_sdk_version").unwrap(),
