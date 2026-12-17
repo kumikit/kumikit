@@ -46,10 +46,8 @@ Almost never. Ask these in order:
    - asking the user a question or for confirmation → `events.ask` with a **form**;
    - showing it → **declarative UI** (commands, views, settings), or a UI plugin.
 
-Contracts, the bus, plugin calls, `core.request` and forms come with plugin API 0.6.
-Until your SDK has them, use plugin methods (`contributes.methods`), plugin topics
-(`contributes.topics`) and the confirm and client host calls for the same jobs.
-Examples: with 0.6, plan limits and agent slash commands are contracts, not core
+Contracts, the bus, plugin calls, `core.request` and forms are part of plugin API 0.6.
+Examples: plan limits and agent slash commands are contracts, not core
 features; steering, which the kernel records in the thread's log, is a core feature.
 
 ## The loop

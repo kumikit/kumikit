@@ -54,13 +54,7 @@
         "wasm": {
           "type": "string"
         },
-        "sidecar": {},
-        "worlds": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
+        "sidecar": {}
       }
     },
     "activation": {

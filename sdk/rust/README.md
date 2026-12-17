@@ -12,8 +12,7 @@ timers (`timer/<key>`), plugin methods (`<name>`) and contract methods
 `http`, `files`, `search`, `pty`, `timers`, `bus`, `plugins`, `core`, `events`) are
 checked against the permissions in the plugin's manifest.
 
-This crate supersedes `kumikit-tool`, the SDK for the retired tool world: a plugin with
-tools depends on `kumikit-plugin` only and answers `tool/<name>` in `Plugin::handle`.
+A plugin with tools answers `tool/<name>` in `Plugin::handle`.
 
 ```toml
 [lib]
