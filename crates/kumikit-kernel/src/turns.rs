@@ -193,7 +193,6 @@ impl Kernel {
                 plugin: p.contributor().to_owned(),
                 backend: (p.plugin_id() != p.contributor()).then(|| p.plugin_id().to_owned()),
                 icon: p.icon().map(str::to_owned),
-                reads_limits: None,
             })
             .collect();
         list.sort_by(|a, b| a.id.cmp(&b.id));
@@ -1386,7 +1385,6 @@ impl Kernel {
                 decision: decision.into(),
                 by,
                 plugin,
-                answers: None,
                 values: values.clone(),
             }),
         )
@@ -1711,7 +1709,6 @@ impl Kernel {
                         decision: Resolution::Cancelled,
                         by: None,
                         plugin: None,
-                        answers: None,
                         values: None,
                     }),
                 )

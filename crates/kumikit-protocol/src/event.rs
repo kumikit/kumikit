@@ -7,9 +7,8 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use crate::model::{
-    Approval, ApprovalId, HandoffMode, ModelUsage, ProviderLimits, ProviderModel, QuestionAnswer,
-    QueueEntryId, Resolution, SlashCommand, Thread, ThreadId, Timestamp, TurnId, TurnOutcome,
-    TurnPurpose, UserInput,
+    Approval, ApprovalId, HandoffMode, ModelUsage, ProviderModel, QueueEntryId, Resolution,
+    SlashCommand, Thread, ThreadId, Timestamp, TurnId, TurnOutcome, TurnPurpose, UserInput,
 };
 
 /// `turn.started`: the kernel started a turn for a user message.
@@ -170,10 +169,6 @@ pub struct ApprovalResolved {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub plugin: Option<String>,
-    /// The answers to the approval's questions, when it had any and was allowed (ADR 0047).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub answers: Option<Vec<QuestionAnswer>>,
     /// The values filled into the approval's form, when it had one and was allowed (ADR 0052).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -736,9 +731,6 @@ pub struct UsageRecorded {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", content = "data")]
 pub enum UsageEvent {
-    /// `usage.limits`: a provider's plan limits changed.
-    #[serde(rename = "usage.limits")]
-    Limits(ProviderLimits),
     /// `usage.recorded`: a turn added token usage.
     #[serde(rename = "usage.recorded")]
     Recorded(UsageRecorded),
@@ -746,12 +738,11 @@ pub enum UsageEvent {
 
 impl UsageEvent {
     /// Every kind string, in spec table order.
-    pub const KINDS: [&'static str; 2] = ["usage.limits", "usage.recorded"];
+    pub const KINDS: [&'static str; 1] = ["usage.recorded"];
 
     /// This event's kind string.
     pub fn kind(&self) -> &'static str {
         match self {
-            UsageEvent::Limits(_) => "usage.limits",
             UsageEvent::Recorded(_) => "usage.recorded",
         }
     }
@@ -793,29 +784,6 @@ impl BusEvent {
     pub fn kind(&self) -> &'static str {
         match self {
             BusEvent::Message(_) => "bus.message",
-        }
-    }
-}
-
-/// An event published by a plugin on a `plugin:<id>/<name>[/<workspace>]` topic
-/// (`docs/spec/02-protocol.md#plugin-topics`, since 0.15). Uses the literal kind
-/// `"plugin.topic"` so it never collides with thread, workspace or usage event kinds.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "kind", content = "data")]
-pub enum PluginTopicEvent {
-    /// `plugin.topic`: a plugin-defined event (`{ plugin, kind, data }`).
-    #[serde(rename = "plugin.topic")]
-    Event(PluginEvent),
-}
-
-impl PluginTopicEvent {
-    /// Every kind string, in spec table order.
-    pub const KINDS: [&'static str; 1] = ["plugin.topic"];
-
-    /// This event's kind string.
-    pub fn kind(&self) -> &'static str {
-        match self {
-            PluginTopicEvent::Event(_) => "plugin.topic",
         }
     }
 }
@@ -865,8 +833,6 @@ pub enum TopicEvent {
     Workspace(WorkspaceEvent),
     /// A change in the core's usage data (since 0.12).
     Usage(UsageEvent),
-    /// An event published by a plugin on one of its topics (since 0.15).
-    Plugin(PluginTopicEvent),
     /// A message delivered on a `plugin:` or `contract:` bus topic (since 0.25, ADR 0052).
     Bus(BusEvent),
     /// Output or exit of a kernel-owned PTY session (since 0.16).
@@ -882,12 +848,6 @@ impl From<BusEvent> for TopicEvent {
 impl From<PtyEvent> for TopicEvent {
     fn from(e: PtyEvent) -> Self {
         TopicEvent::Pty(e)
-    }
-}
-
-impl From<PluginTopicEvent> for TopicEvent {
-    fn from(e: PluginTopicEvent) -> Self {
-        TopicEvent::Plugin(e)
     }
 }
 

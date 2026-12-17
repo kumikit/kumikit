@@ -16,9 +16,7 @@ use std::path::{Path, PathBuf};
 
 use kumikit_protocol::jsonrpc::{ErrorResponse, Notification, Request, SuccessResponse};
 use kumikit_protocol::methods::{self, Method, MethodVisitor, NotificationMethod};
-use kumikit_protocol::{
-    BusEvent, PluginTopicEvent, PtyEvent, ThreadEvent, UsageEvent, WorkspaceEvent,
-};
+use kumikit_protocol::{BusEvent, PtyEvent, ThreadEvent, UsageEvent, WorkspaceEvent};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -196,7 +194,6 @@ fn every_method_and_event_kind_has_a_fixture() {
         .into_iter()
         .chain(WorkspaceEvent::KINDS)
         .chain(UsageEvent::KINDS)
-        .chain(PluginTopicEvent::KINDS)
         .chain(BusEvent::KINDS)
         .chain(PtyEvent::KINDS)
     {

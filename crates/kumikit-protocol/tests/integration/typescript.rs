@@ -68,6 +68,8 @@ fn generate(root: &Path) {
     RpcError::export_all(&cfg).unwrap();
     ErrorCode::export_all(&cfg).unwrap();
     ThreadEvent::export_all(&cfg).unwrap();
+    // The payload of the built-in plan limits contract's bus topic and methods.
+    kumikit_protocol::model::ProviderLimits::export_all(&cfg).unwrap();
 
     let mut imports: Vec<&str> = Vec::new();
     for (_, p, r) in &exporter.methods {

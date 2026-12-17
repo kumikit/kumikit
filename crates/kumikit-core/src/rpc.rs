@@ -878,12 +878,6 @@ impl Conn {
                     providers: k.provider_list(),
                 })
             }
-            // Removed with the protocol change that follows; plan limits are the
-            // `kumikit.usage@1` contract's now (ADR 0052).
-            m::UsageLimitsGet::NAME | m::UsageRefresh::NAME => Err(RpcError::new(
-                ErrorCode::Unsupported,
-                "plan limits are served by the kumikit.usage@1 contract",
-            )),
             m::UsageSummaryGet::NAME => {
                 let p = parse::<m::UsageSummaryGet>(params)?;
                 let summary = k.usage_summary(p).await.map_err(kernel_err)?;
@@ -1153,12 +1147,6 @@ impl Conn {
             }
             m::ThreadRespondApproval::NAME => {
                 let p = parse::<m::ThreadRespondApproval>(params)?;
-                if p.answers.is_some() {
-                    return Err(RpcError::new(
-                        ErrorCode::InvalidParams,
-                        "answers are no longer accepted: answer the approval's form with `values`",
-                    ));
-                }
                 // Local connections have no device id.
                 k.respond_approval_with_values(
                     &p.approval,

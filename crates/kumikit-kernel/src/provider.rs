@@ -520,7 +520,6 @@ impl EventSink {
             kind,
             summary,
             detail,
-            questions: Vec::new(),
             form,
             status: ApprovalStatus::Pending,
         };

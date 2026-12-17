@@ -394,12 +394,6 @@ pub(crate) async fn handle(
                 .await
                 .map_err(kernel_err)?;
             access.need_thread("approvals.respond", &thread).await?;
-            if p.answers.is_some() {
-                return Err(err(
-                    ErrorCode::InvalidArgument,
-                    "answers are no longer accepted: answer the approval's form with `values`",
-                ));
-            }
             access
                 .kernel
                 .respond_approval_by_plugin_with_values(

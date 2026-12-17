@@ -40,14 +40,9 @@
     "params": {
       "approval": "01JCAP00000000000000000002",
       "decision": "allow",
-      "answers": [
-        {
-          "question": "auth",
-          "values": [
-            "OAuth"
-          ]
-        }
-      ]
+      "values": {
+        "auth": "OAuth"
+      }
     }
   },
   {

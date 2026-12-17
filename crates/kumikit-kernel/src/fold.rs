@@ -161,7 +161,6 @@ mod tests {
             kind: "tool".into(),
             summary: "s".into(),
             detail: None,
-            questions: Vec::new(),
             form: None,
             status: ApprovalStatus::Pending,
         };
@@ -195,7 +194,6 @@ mod tests {
                 decision: Resolution::Allow,
                 by: None,
                 plugin: None,
-                answers: None,
                 values: None,
             }),
         );
