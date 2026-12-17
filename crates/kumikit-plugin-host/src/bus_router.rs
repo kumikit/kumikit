@@ -15,7 +15,7 @@ use kumikit_kernel::plugins::PluginRecord;
 
 use crate::lifecycle::PluginHost;
 use crate::manifest::Manifest;
-use crate::runtime::bindings::v06::kumikit::plugin::types::BusEvent;
+use crate::runtime::bindings::plugin::kumikit::plugin::types::BusEvent;
 
 #[derive(Debug, Clone)]
 struct SubscriberEntry {

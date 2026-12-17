@@ -7,7 +7,6 @@
 #[path = "../support/mod.rs"]
 mod support;
 
-mod adapters;
 mod authoring;
 mod checkout_and_search;
 mod cli;

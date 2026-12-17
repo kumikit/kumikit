@@ -11,7 +11,7 @@ use kumikit_kernel::grants::Grants;
 use kumikit_kernel::plugins::PluginSource;
 use kumikit_plugin_host::lifecycle::PluginHost;
 use kumikit_plugin_host::manager::{Expected, PluginView, protocol_permissions};
-use kumikit_plugin_host::manifest::{LEGACY_PLUGIN_API, PLUGIN_API};
+use kumikit_plugin_host::manifest::PLUGIN_API;
 use kumikit_protocol::methods::{
     AvailableUpdate, InstalledPlugin, Permissions, RegistryInfo, RegistryRef, RegistryResult,
     RegistrySearchResult,
@@ -50,10 +50,9 @@ fn time(t: std::time::SystemTime) -> String {
         .unwrap_or_default()
 }
 
-/// The API versions manifests' `api` ranges are checked against during C2.
-// C3: remove LEGACY_PLUGIN_API
-fn supported_apis() -> [String; 2] {
-    [PLUGIN_API.to_string(), LEGACY_PLUGIN_API.to_string()]
+/// The API versions registry entries' `api` ranges are checked against.
+fn supported_apis() -> [String; 1] {
+    [PLUGIN_API.to_string()]
 }
 
 /// Protocol permissions as kernel grants (limits are part of the version, not the grant).

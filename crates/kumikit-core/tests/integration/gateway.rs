@@ -378,7 +378,7 @@ async fn an_acp_agent_gets_the_gateway_from_its_provider() {
             .to_string_lossy()
             .replace('\\', "\\\\");
         let manifest = format!(
-            "id = \"test.gateway-agent\"\nname = \"Gateway agent\"\nversion = \"0.1.0\"\nkind = [\"provider\"]\napi = \"^0.2\"\n\
+            "id = \"test.gateway-agent\"\nname = \"Gateway agent\"\nversion = \"0.1.0\"\nkind = [\"provider\"]\napi = \"^0.6\"\n\
              [permissions]\nspawn = [\"fake-acp-agent\"]\ntools = true\n\
              [contributes]\nproviders = [{{ id = \"agent\", name = \"Agent\", acp = {{ command = \"fake-acp-agent\", args = [\"replay\", \"{script}\"] }} }}]\n"
         );

@@ -1,4 +1,4 @@
-//! `kumikit:host/search@0.5.0`: workspace text and fuzzy file-name search
+//! `kumikit:host/search@0.6.0`: workspace text and fuzzy file-name search
 //! (`docs/spec/04-plugin-host.md#search`, ADR 0050).
 //!
 //! Gated by `permissions.files` (`read-workspace` or `workspace`) and restricted to the
@@ -15,10 +15,8 @@ use ignore::WalkBuilder;
 use ignore::overrides::{Override, OverrideBuilder};
 use regex::RegexBuilder;
 
-use super::bindings::base::kumikit::host::types::{Error, ErrorCode};
-use super::bindings::host_v5::kumikit::host0_5_0::search::{
-    self, LineMatch, TextOptions, TextResult,
-};
+use super::bindings::plugin::kumikit::host::search::{self, LineMatch, TextOptions, TextResult};
+use super::bindings::plugin::kumikit::host::types::{Error, ErrorCode};
 use super::files::{canonical_workspace, io_err, parse_rel, rel_slash, resolve_existing};
 use super::host::{HostState, err, kernel_err};
 

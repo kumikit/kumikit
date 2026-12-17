@@ -6,7 +6,7 @@ id = "test.declarative"
 name = "Declarative"
 version = "0.1.0"
 kind = ["provider"]
-api = "^0.2"
+api = "^0.6"
 [permissions]
 spawn = ["fake-acp-agent"]
 [contributes]
@@ -229,21 +229,19 @@ async fn a_damaged_install_is_listed_with_its_error() {
     ));
 }
 
-fn component_manifest(world: &str) -> String {
-    format!(
-        r#"
+fn component_manifest() -> String {
+    r#"
 id = "test.probe"
 name = "Probe"
 version = "0.1.0"
 kind = ["provider"]
-api = "^0.2"
+api = "^0.6"
 [runtime]
 wasm = "plugin.wasm"
-worlds = ["{world}"]
 [contributes]
-providers = [{{ id = "probe", name = "Probe" }}]
+providers = [{ id = "probe", name = "Probe" }]
 "#
-    )
+    .to_owned()
 }
 
 #[tokio::test]
@@ -253,7 +251,7 @@ async fn enabling_compiles_the_component() {
     let file = kkp(
         e.dir.path(),
         "probe",
-        &component_manifest(crate::manifest::WORLD_PROVIDER),
+        &component_manifest(),
         &[("plugin.wasm", &wasm)],
     );
     e.manager.install(&file, PluginSource::File).await.unwrap();
@@ -270,14 +268,14 @@ async fn enabling_compiles_the_component() {
 }
 
 #[tokio::test]
-async fn a_component_that_does_not_match_its_world_cannot_be_enabled() {
+async fn a_provider_without_the_provider_export_cannot_be_enabled() {
     let e = env().await;
-    // The hello plugin implements only the base world but claims the provider world.
+    // The hello plugin implements only the plugin world but declares a provider.
     let wasm = std::fs::read(kumikit_test_plugins::HELLO_WASM).unwrap();
     let file = kkp(
         e.dir.path(),
         "hello",
-        &component_manifest(crate::manifest::WORLD_PROVIDER),
+        &component_manifest(),
         &[("plugin.wasm", &wasm)],
     );
     e.manager.install(&file, PluginSource::File).await.unwrap();
@@ -286,7 +284,11 @@ async fn a_component_that_does_not_match_its_world_cannot_be_enabled() {
         .enable("test.probe", &Grants::default())
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("does not implement"), "{err}");
+    assert!(
+        err.to_string()
+            .contains("must export the provider interface"),
+        "{err}"
+    );
     assert_eq!(
         e.manager.get("test.probe").unwrap().record.state,
         PluginState::Installed
@@ -399,7 +401,7 @@ async fn enabling_compiles_without_holding_the_operation_lock() {
     let file = kkp(
         e.dir.path(),
         "probe",
-        &component_manifest(crate::manifest::WORLD_PROVIDER),
+        &component_manifest(),
         &[("plugin.wasm", &wasm)],
     );
     e.manager.install(&file, PluginSource::File).await.unwrap();

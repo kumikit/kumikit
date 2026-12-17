@@ -1,4 +1,4 @@
-//! `kumikit:host/files@0.3.0`: workspace file access and debounced watching
+//! `kumikit:host/files@0.6.0`: workspace file access and debounced watching
 //! (`docs/spec/04-plugin-host.md#files`, ADR 0040).
 //!
 //! Every operation checks `permissions.files` (`read-workspace` for reads and watches,
@@ -17,17 +17,16 @@ use std::time::{Duration, SystemTime};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use kumikit_kernel::Kernel;
 use kumikit_kernel::grants::FilesGrant;
-use kumikit_protocol::PluginTopicEvent;
 use kumikit_protocol::model::WorkspaceId;
 use serde_json::json;
 use tokio::sync::{Notify, mpsc};
 use wasmtime::component::Resource;
 use wasmtime_wasi::p2::DynPollable;
 
-use super::bindings::base::kumikit::host::types::{Error, ErrorCode};
-use super::bindings::host_v3::kumikit::host0_3_0::files::{
+use super::bindings::plugin::kumikit::host::files::{
     self, Entry, EntryKind, ListOptions, ReadResult, WatchEvent, WatchKind,
 };
+use super::bindings::plugin::kumikit::host::types::{Error, ErrorCode};
 use super::host::{HostState, err};
 use crate::manifest::Scope;
 
@@ -293,8 +292,6 @@ fn is_gitignored(matchers: &[Gitignore], full_path: &Path, is_dir: bool) -> bool
 #[derive(Debug, Clone)]
 struct ForwardTarget {
     plugin: String,
-    /// Legacy `plugin_topics` topic name (when forwarding to `plugin:<self>/<name>`).
-    topic: Option<String>,
     /// Full bus topic string (`plugin:<self>/<name>` or `contract:<id>/<name>`).
     bus_topic: String,
     workspace: Option<WorkspaceId>,
@@ -462,19 +459,6 @@ fn flush_batch(
             "files.changed".to_owned(),
             data.to_string(),
         );
-        if let Some(legacy_topic) = target.topic {
-            let plugin = target.plugin.clone();
-            kernel.publish_plugin_topic(
-                target.plugin,
-                legacy_topic,
-                target.workspace,
-                PluginTopicEvent::Event(kumikit_protocol::event::PluginEvent {
-                    plugin,
-                    kind: "files.changed".to_owned(),
-                    data,
-                }),
-            );
-        }
     }
 }
 
@@ -1280,36 +1264,8 @@ impl files::HostWatcher for HostState {
     }
 
     async fn forward(&mut self, watcher: Resource<WatchRes>, topic: String) -> Result<(), Error> {
-        let scope = self.id.topics.get(&topic).copied().ok_or_else(|| {
-            err(
-                ErrorCode::InvalidArgument,
-                format!("topic `{topic}` is not declared in this plugin's manifest"),
-            )
-        })?;
-        let plugin = self.id.plugin.clone();
-        let res = self
-            .table
-            .get(&watcher)
-            .map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
-        let workspace = match scope {
-            Scope::Core => None,
-            Scope::Workspace => Some(res.workspace_id.clone().ok_or_else(|| {
-                err(
-                    ErrorCode::InvalidArgument,
-                    format!(
-                        "topic `{topic}` is workspace-scoped, but this watch has no workspace id"
-                    ),
-                )
-            })?),
-        };
-        let bus_topic = format!("plugin:{plugin}/{topic}");
-        lock(&res.state).forward = Some(ForwardTarget {
-            plugin,
-            topic: Some(topic),
-            bus_topic,
-            workspace,
-        });
-        Ok(())
+        let scope = self.check_publish_topic(&topic)?;
+        self.forward_watcher_to_bus(watcher, topic, scope)
     }
 
     async fn drop(&mut self, watcher: Resource<WatchRes>) -> wasmtime::Result<()> {
@@ -1325,7 +1281,6 @@ impl HostState {
         &mut self,
         watcher: Resource<WatchRes>,
         bus_topic: String,
-        legacy_topic: Option<String>,
         scope: Option<Scope>,
     ) -> Result<(), Error> {
         let plugin = self.id.plugin.clone();
@@ -1347,7 +1302,6 @@ impl HostState {
         };
         lock(&res.state).forward = Some(ForwardTarget {
             plugin,
-            topic: legacy_topic,
             bus_topic,
             workspace,
         });

@@ -15,15 +15,18 @@ use kumikit_kernel::grants::Grants;
 use kumikit_kernel::process::{self, OwnerId, ProcessError, SpawnContext};
 use kumikit_kernel::provider::{EventSink, ProviderEvent};
 use kumikit_kernel::{Kernel, KernelError};
-use kumikit_protocol::model::{ApprovalId, Decision, Question, QuestionAnswer, QuestionOption};
+use kumikit_protocol::model::{ApprovalId, Decision, ModelUsage, Timestamp};
 use tokio::sync::Notify;
 use wasmtime::component::{Resource, ResourceTable};
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
-use super::bindings::base::kumikit::host::types::{Error, ErrorCode};
-use super::bindings::base::kumikit::host::{kv, log, types};
-use super::bindings::base::kumikit::host::{process as wit_process, secrets, settings};
-use super::bindings::provider::kumikit::host::events;
+use super::bindings::plugin::kumikit::host::types::{Error, ErrorCode};
+use super::bindings::plugin::kumikit::host::{
+    bus, core, events, kv, log, plugins, process as wit_process, pty, secrets, settings, timers,
+    types,
+};
+use super::bindings::plugin::kumikit::plugin::types as plugin_types;
+use super::bindings::provider::kumikit::plugin::input as wit_input;
 use crate::engine::{HasLimits, Limits};
 
 pub(crate) fn err(code: ErrorCode, message: impl Into<String>) -> Error {
@@ -57,7 +60,6 @@ fn process_err(e: ProcessError) -> Error {
 #[derive(Debug)]
 enum ApprovalOutcome {
     Decision(Decision),
-    Answers(Vec<QuestionAnswer>),
     Form(serde_json::Value),
 }
 
@@ -97,12 +99,6 @@ impl SessionShared {
         self.decided.notify_waiters();
     }
 
-    /// Delivers answers to a question approval (ADR 0047), possibly before the guest waits.
-    pub fn answer_questions(&self, approval: ApprovalId, answers: Vec<QuestionAnswer>) {
-        lock(&self.outcomes).insert(approval, ApprovalOutcome::Answers(answers));
-        self.decided.notify_waiters();
-    }
-
     /// Delivers validated form values to a form approval (ADR 0052 §7).
     pub fn answer_form(&self, approval: ApprovalId, values: serde_json::Value) {
         lock(&self.outcomes).insert(approval, ApprovalOutcome::Form(values));
@@ -129,7 +125,7 @@ impl SessionShared {
     pub(crate) async fn decision(&self, id: &ApprovalId) -> Result<Decision, Error> {
         Ok(match self.wait_outcome(id).await? {
             ApprovalOutcome::Decision(d) => d,
-            ApprovalOutcome::Answers(_) | ApprovalOutcome::Form(_) => Decision::Allow,
+            ApprovalOutcome::Form(_) => Decision::Allow,
         })
     }
 
@@ -166,23 +162,13 @@ impl SessionShared {
         }
     }
 
-    async fn question_response(
-        &self,
-        id: &ApprovalId,
-    ) -> Result<Option<Vec<QuestionAnswer>>, Error> {
-        Ok(match self.wait_outcome(id).await? {
-            ApprovalOutcome::Answers(a) => Some(a),
-            ApprovalOutcome::Decision(_) | ApprovalOutcome::Form(_) => None,
-        })
-    }
-
     pub(crate) async fn form_response(
         &self,
         id: &ApprovalId,
     ) -> Result<Option<serde_json::Value>, Error> {
         Ok(match self.wait_outcome(id).await? {
             ApprovalOutcome::Form(v) => Some(v),
-            ApprovalOutcome::Decision(_) | ApprovalOutcome::Answers(_) => None,
+            ApprovalOutcome::Decision(_) => None,
         })
     }
 }
@@ -191,8 +177,8 @@ pub(crate) fn cancelled() -> Error {
     err(ErrorCode::Cancelled, "the turn was cancelled")
 }
 
-/// A confirmation prompt sent by a plugin during a client-initiated method or command
-/// (`kumikit:host/confirm`, ADR 0040; optional form in ADR 0052 §7).
+/// A dialog a plugin asks with `events.ask` outside a turn, during a client-initiated
+/// method, command or plugin call (ADR 0040, with an optional form in ADR 0052 §7).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConfirmPrompt {
     /// The plugin asking.
@@ -260,8 +246,6 @@ pub struct HostState {
     /// The calling thread during a gateway `tool.call`, if any. A thread a tool creates
     /// is bound to it (ADR 0034, ADR 0036).
     pub(crate) call_thread: Option<kumikit_protocol::model::ThreadId>,
-    /// Model settings reported during the running `list-models`; `None` outside it.
-    pub(crate) model_options: Option<ModelOptions>,
     /// Confirmation handler of the calling connection during `rpc.handle` or `commands.run`.
     pub(crate) confirmer: Option<Arc<dyn Confirmer>>,
     /// Count of open plugin-owned resources (file watches, etc.) keeping this instance alive.
@@ -278,10 +262,6 @@ pub struct HostState {
     /// Shared wall-clock deadline for the current `plugins.call` chain (60 s default).
     pub(crate) call_deadline: Option<tokio::time::Instant>,
 }
-
-/// Model settings by model id, as reported through `kumikit:models/options`.
-pub type ModelOptions =
-    std::collections::HashMap<String, Vec<kumikit_protocol::methods::ModelOption>>;
 
 impl std::fmt::Debug for HostState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -335,9 +315,10 @@ impl HostState {
     }
 }
 
-// ---- types, log, kv (both worlds) ----
+// ---- types, log, kv ----
 
 impl types::Host for HostState {}
+impl plugin_types::Host for HostState {}
 
 impl log::Host for HostState {
     async fn log(&mut self, level: log::Level, message: String) {
@@ -404,8 +385,6 @@ impl secrets::Host for HostState {
         self.kernel.secrets().get(&name).await.map_err(kernel_err)
     }
 }
-
-impl super::bindings::base::kumikit::plugin::types::Host for HostState {}
 
 // ---- settings ----
 
@@ -556,10 +535,9 @@ impl wit_process::HostChild for HostState {
     }
 }
 
-// ---- steering (kumikit:turn/input, ADR 0028) ----
+// ---- steering (`input`, ADR 0028) ----
 
-use super::bindings::provider::kumikit::provider::types::UserInput as WitUserInput;
-use super::bindings::turn::kumikit::turn::input as wit_input;
+use plugin_types::UserInput as WitUserInput;
 
 /// Steering carries text only: inputs with attachments are queued by the kernel instead.
 fn wit_user_input(input: kumikit_protocol::model::UserInput) -> WitUserInput {
@@ -626,46 +604,6 @@ pub(crate) fn json(what: &str, text: &str) -> Result<serde_json::Value, Error> {
     })
 }
 
-fn to_provider_event(e: events::Event) -> Result<ProviderEvent, Error> {
-    use events::Event as E;
-    Ok(match e {
-        E::TextDelta(text) => ProviderEvent::TextDelta { text },
-        E::TextDone(text) => ProviderEvent::TextDone { text },
-        E::ReasoningDelta(text) => ProviderEvent::ReasoningDelta { text },
-        E::ToolStarted(t) => ProviderEvent::ToolStarted {
-            call: t.call,
-            name: t.name,
-            input: json("tool input", &t.input)?,
-        },
-        E::ToolOutput(t) => ProviderEvent::ToolOutput {
-            call: t.call,
-            chunk: t.chunk,
-        },
-        E::ToolFinished(t) => ProviderEvent::ToolFinished {
-            call: t.call,
-            ok: t.ok,
-            result: t
-                .result
-                .as_deref()
-                .map(|r| json("tool result", r))
-                .transpose()?,
-        },
-        E::FileChanged(f) => ProviderEvent::FileChanged {
-            path: f.path,
-            diff: f.diff,
-        },
-        E::Usage(u) => ProviderEvent::Usage {
-            input_tokens: u.input_tokens,
-            output_tokens: u.output_tokens,
-            cost: u.cost,
-        },
-        E::Plugin(p) => ProviderEvent::Plugin {
-            kind: p.kind,
-            data: json("plugin event data", &p.data)?,
-        },
-    })
-}
-
 impl HostState {
     pub(crate) fn turn_sink(&self) -> Result<EventSink, Error> {
         self.session
@@ -675,191 +613,502 @@ impl HostState {
 }
 
 impl events::Host for HostState {
-    async fn emit(&mut self, event: events::Event) -> Result<(), Error> {
+    async fn emit(&mut self, event: events::Event) -> Result<(), types::Error> {
         let sink = self.turn_sink()?;
         if self.session.take_cancel() {
             return Err(cancelled());
         }
-        let event = to_provider_event(event)?;
-        sink.emit(event).await.map(|_| ()).map_err(kernel_err)
+        let pe = match event {
+            events::Event::TextDelta(text) => ProviderEvent::TextDelta { text },
+            events::Event::TextDone(text) => ProviderEvent::TextDone { text },
+            events::Event::ReasoningDelta(text) => ProviderEvent::ReasoningDelta { text },
+            events::Event::ToolStarted(t) => ProviderEvent::ToolStarted {
+                call: t.call,
+                name: t.name,
+                input: json("tool input", &t.input)?,
+            },
+            events::Event::ToolOutput(t) => ProviderEvent::ToolOutput {
+                call: t.call,
+                chunk: t.chunk,
+            },
+            events::Event::ToolFinished(t) => ProviderEvent::ToolFinished {
+                call: t.call,
+                ok: t.ok,
+                result: t
+                    .result
+                    .as_deref()
+                    .map(|r| json("tool result", r))
+                    .transpose()?,
+            },
+            events::Event::FileChanged(f) => ProviderEvent::FileChanged {
+                path: f.path,
+                diff: f.diff,
+            },
+            events::Event::Usage(u) => {
+                if !u.models.is_empty() {
+                    ProviderEvent::UsageByModel {
+                        models: u
+                            .models
+                            .into_iter()
+                            .map(|m| ModelUsage {
+                                model: m.model,
+                                input_tokens: m.input_tokens,
+                                output_tokens: m.output_tokens,
+                                cached_input_tokens: Some(m.cached_input_tokens),
+                                cost: m.cost,
+                            })
+                            .collect(),
+                    }
+                } else {
+                    ProviderEvent::Usage {
+                        input_tokens: u.input_tokens,
+                        output_tokens: u.output_tokens,
+                        cost: u.cost,
+                    }
+                }
+            }
+            events::Event::LimitReached(l) => ProviderEvent::LimitReached {
+                reset_at: l.reset_at.map(Timestamp),
+                message: l.message,
+            },
+            events::Event::Plugin(p) => ProviderEvent::Plugin {
+                kind: p.kind,
+                data: json("plugin event data", &p.data)?,
+            },
+        };
+        sink.emit(pe).await.map(|_| ()).map_err(kernel_err)
     }
 
-    async fn request_approval(
-        &mut self,
-        kind: String,
-        summary: String,
-        detail: Option<String>,
-    ) -> Result<events::Decision, Error> {
-        let sink = self.turn_sink()?;
-        let detail = detail
-            .as_deref()
-            .map(|d| json("approval detail", d))
-            .transpose()?;
-        let id = sink
-            .request_approval(kind, summary, detail)
-            .await
-            .map_err(kernel_err)?;
-        Ok(match self.session.decision(&id).await? {
-            Decision::Allow => events::Decision::Allow,
-            Decision::AllowAlways => events::Decision::AllowAlways,
-            Decision::Deny => events::Decision::Deny,
-        })
-    }
-}
-
-// C3: remove
-impl super::bindings::ask::kumikit::ask::questions::Host for HostState {
-    async fn ask(
-        &mut self,
-        kind: String,
-        summary: String,
-        detail: Option<String>,
-        questions: Vec<super::bindings::ask::kumikit::ask::questions::Question>,
-    ) -> Result<super::bindings::ask::kumikit::ask::questions::Response, Error> {
-        use super::bindings::ask::kumikit::ask::questions as wit;
-        let sink = self.turn_sink()?;
-        if self.session.take_cancel() {
-            return Err(cancelled());
-        }
-        let detail = detail
-            .as_deref()
-            .map(|d| json("approval detail", d))
-            .transpose()?;
-        let questions = questions
-            .into_iter()
-            .map(|q| Question {
-                id: q.id,
-                header: q.header,
-                question: q.question,
-                options: q
-                    .options
-                    .into_iter()
-                    .map(|o| QuestionOption {
-                        label: o.label,
-                        description: o.description,
-                    })
-                    .collect(),
-                multi_select: q.multi_select,
-                allow_other: q.allow_other,
-            })
-            .collect();
-        let id = sink
-            .request_questions(kind, summary, detail, questions)
-            .await
-            .map_err(kernel_err)?;
-        Ok(match self.session.question_response(&id).await? {
-            Some(answers) => wit::Response::Answered(
-                answers
-                    .into_iter()
-                    .map(|a| wit::Answer {
-                        question: a.question,
-                        values: a.values,
-                    })
-                    .collect(),
-            ),
-            None => wit::Response::Declined,
-        })
-    }
-}
-
-impl super::bindings::provider::kumikit::provider::types::Host for HostState {}
-
-// C3: remove
-impl super::bindings::session_events::kumikit::session::events::Host for HostState {
-    async fn emit_commands(
-        &mut self,
-        commands: Vec<super::bindings::session_events::kumikit::session::events::CommandInfo>,
-    ) -> Result<(), Error> {
-        let sink = self.turn_sink()?;
-        if self.session.take_cancel() {
-            return Err(cancelled());
-        }
-        let commands: Vec<kumikit_protocol::model::SlashCommand> = commands
-            .into_iter()
-            .map(|c| kumikit_protocol::model::SlashCommand {
-                name: c.name,
-                description: c.description,
-                hint: c.hint,
-            })
-            .collect();
-        sink.emit(ProviderEvent::CommandsAvailable {
-            commands: commands.clone(),
-        })
-        .await
-        .map(|_| ())
-        .map_err(kernel_err)?;
-        // C3: remove — mirror pre-0.6 slash commands onto the agent-commands contract topic.
-        if let Some(cid) = crate::contracts::legacy_commands_contract()
-            && let Ok(ws) = self.kernel.thread_workspace(sink.thread()).await
-        {
-            let thread = sink.thread().0.clone();
-            let payload = serde_json::json!({
-                "thread": thread,
-                "commands": commands,
+    async fn ask(&mut self, request: events::AskRequest) -> Result<events::Answer, types::Error> {
+        let form = match request.form.as_deref() {
+            Some(raw) => {
+                let parsed = json("ask form", raw)?;
+                kumikit_kernel::forms::check_form(&parsed).map_err(kernel_err)?;
+                Some(parsed)
+            }
+            None => None,
+        };
+        // Inside a turn: an approval (plain or with a form, ADR 0052 §7).
+        if let Ok(sink) = self.turn_sink() {
+            let detail = request
+                .detail
+                .as_deref()
+                .map(|d| json("approval detail", d))
+                .transpose()?;
+            if let Some(form) = form {
+                let id = sink
+                    .request_form(request.kind, request.summary, detail, form)
+                    .await
+                    .map_err(kernel_err)?;
+                return Ok(match self.session.form_response(&id).await? {
+                    Some(values) => events::Answer::Allow(Some(values.to_string())),
+                    None => events::Answer::Deny,
+                });
+            }
+            let id = sink
+                .request_approval(request.kind, request.summary, detail)
+                .await
+                .map_err(kernel_err)?;
+            return Ok(match self.session.decision(&id).await? {
+                Decision::Allow => events::Answer::Allow(None),
+                Decision::AllowAlways => events::Answer::AllowAlways,
+                Decision::Deny => events::Answer::Deny,
             });
-            let _ = self
-                .kernel
-                .bus_publish(
-                    format!("contract:{cid}/commands"),
-                    Some(ws),
-                    self.id.plugin.clone(),
-                    "commands".into(),
-                    Some(thread),
-                    payload.to_string(),
-                )
-                .await;
         }
-        Ok(())
-    }
-
-    // C3: remove — routes through the same `limit-reached` event variant as API 0.6.
-    async fn emit_limit(&mut self, reset_at: Option<String>, message: String) -> Result<(), Error> {
-        let sink = self.turn_sink()?;
-        if self.session.take_cancel() {
-            return Err(cancelled());
-        }
-        sink.emit(ProviderEvent::LimitReached {
-            reset_at: reset_at.map(kumikit_protocol::model::Timestamp),
-            message,
-        })
-        .await
-        .map(|_| ())
-        .map_err(kernel_err)
-    }
-}
-
-impl super::bindings::models::kumikit::models::options::Host for HostState {
-    async fn set_options(
-        &mut self,
-        model: String,
-        options: Vec<super::bindings::models::kumikit::models::options::ModelOption>,
-    ) -> Result<(), Error> {
-        let Some(map) = self.model_options.as_mut() else {
+        // Outside a turn: dialog on the calling client connection (cancellable on deadline).
+        let Some(confirmer) = self.confirmer.clone() else {
             return Err(err(
-                ErrorCode::InvalidArgument,
-                "set-options is only valid during list-models",
+                ErrorCode::Cancelled,
+                "no client is attached to answer this prompt",
             ));
         };
-        let options = options
-            .into_iter()
-            .map(|o| kumikit_protocol::methods::ModelOption {
-                id: o.id,
-                label: o.label,
-                kind: o.kind,
-                values: o
-                    .values
-                    .into_iter()
-                    .map(|v| kumikit_protocol::methods::ModelOptionValue {
-                        value: v.value,
-                        label: v.label,
-                        description: v.description,
-                    })
-                    .collect(),
-                default: o.default,
-            })
-            .collect();
-        map.insert(model, options);
+        let prompt = ConfirmPrompt {
+            plugin: self.id.plugin.clone(),
+            summary: request.summary,
+            detail: request.detail,
+            form,
+        };
+        let session = std::sync::Arc::clone(&self.session);
+        match session.cancellable(confirmer.confirm(prompt)).await? {
+            Some(resp) if resp.confirmed => {
+                Ok(events::Answer::Allow(resp.values.map(|v| v.to_string())))
+            }
+            Some(_) => Ok(events::Answer::Deny),
+            None => Err(err(
+                ErrorCode::Cancelled,
+                "the client disconnected before answering",
+            )),
+        }
+    }
+}
+
+impl HostState {
+    /// Checks whether this plugin may publish to `topic`. Returns the topic's scope when
+    /// it is known (`None` for a contract whose schema the core has not loaded).
+    pub(crate) fn check_publish_topic(
+        &self,
+        topic: &str,
+    ) -> Result<Option<crate::manifest::Scope>, Error> {
+        if topic.starts_with("kernel:") {
+            return Err(self.deny(
+                "bus.publish",
+                format!("only the kernel may publish to `{topic}`"),
+            ));
+        }
+        if let Some(rest) = topic.strip_prefix("plugin:") {
+            let Some((pid, name)) = rest.split_once('/') else {
+                return Err(err(
+                    ErrorCode::InvalidArgument,
+                    format!("topic `{topic}` must be `plugin:<plugin id>/<name>`"),
+                ));
+            };
+            if pid != self.id.plugin {
+                return Err(self.deny(
+                    "bus.publish",
+                    format!(
+                        "plugin `{}` cannot publish to another plugin's topic `{topic}`",
+                        self.id.plugin
+                    ),
+                ));
+            }
+            let Some(&scope) = self.id.topics.get(name) else {
+                return Err(err(
+                    ErrorCode::InvalidArgument,
+                    format!("topic `{name}` is not declared in this plugin's manifest"),
+                ));
+            };
+            return Ok(Some(scope));
+        }
+        if let Some(rest) = topic.strip_prefix("contract:") {
+            let Some((cid, name)) = rest.split_once('/') else {
+                return Err(err(
+                    ErrorCode::InvalidArgument,
+                    format!("topic `{topic}` must be `contract:<contract id>/<name>`"),
+                ));
+            };
+            let key = (cid.to_owned(), name.to_owned());
+            let Some(&scope) = self.id.contract_topics.get(&key) else {
+                return Err(self.deny(
+                    "bus.publish",
+                    format!(
+                        "plugin `{}` does not provide `{topic}` in contributes.contracts",
+                        self.id.plugin
+                    ),
+                ));
+            };
+            return Ok(scope);
+        }
+        Err(err(
+            ErrorCode::InvalidArgument,
+            format!("topic `{topic}` must start with `plugin:` or `contract:`"),
+        ))
+    }
+
+    async fn check_workspace_readable(
+        &mut self,
+        op: &str,
+        ws: &kumikit_protocol::model::WorkspaceId,
+    ) -> Result<(), Error> {
+        if self.call_workspace.as_ref() == Some(ws) {
+            return Ok(());
+        }
+        match self.id.grants.workspaces {
+            kumikit_kernel::grants::WorkspacesGrant::All => Ok(()),
+            kumikit_kernel::grants::WorkspacesGrant::Linked => {
+                if self
+                    .kernel
+                    .plugin_workspaces(&self.id.grants_from)
+                    .await
+                    .map_err(kernel_err)?
+                    .iter()
+                    .any(|w| w == ws)
+                {
+                    Ok(())
+                } else {
+                    Err(self.deny(
+                        op,
+                        format!("workspace `{}` is not linked to this plugin", ws.0),
+                    ))
+                }
+            }
+            kumikit_kernel::grants::WorkspacesGrant::None => {
+                Err(self.deny(op, format!("plugin has no access to workspace `{}`", ws.0)))
+            }
+        }
+    }
+}
+
+impl bus::Host for HostState {
+    async fn publish(&mut self, message: bus::Message) -> Result<(), types::Error> {
+        use crate::manifest::Scope;
+        let known_scope = self.check_publish_topic(&message.topic)?;
+        let ws = match known_scope {
+            Some(Scope::Core) => {
+                if message.scope.is_some() {
+                    return Err(err(
+                        ErrorCode::InvalidArgument,
+                        format!(
+                            "topic `{}` is core-scoped and must not name a workspace",
+                            message.topic
+                        ),
+                    ));
+                }
+                None
+            }
+            Some(Scope::Workspace) => {
+                let ws_id = match message.scope {
+                    Some(w) => kumikit_protocol::model::WorkspaceId(w),
+                    None => match self.call_workspace.clone() {
+                        Some(w) => w,
+                        None => match self.turn_sink().ok() {
+                            Some(sink) => self
+                                .kernel
+                                .thread_workspace(sink.thread())
+                                .await
+                                .map_err(kernel_err)?,
+                            None => {
+                                return Err(err(
+                                    ErrorCode::InvalidArgument,
+                                    format!(
+                                        "topic `{}` is workspace-scoped and needs a workspace id",
+                                        message.topic
+                                    ),
+                                ));
+                            }
+                        },
+                    },
+                };
+                self.kernel
+                    .workspace_require(&ws_id)
+                    .await
+                    .map_err(kernel_err)?;
+                Some(ws_id)
+            }
+            None => match message.scope {
+                Some(w) => {
+                    let ws_id = kumikit_protocol::model::WorkspaceId(w);
+                    self.kernel
+                        .workspace_require(&ws_id)
+                        .await
+                        .map_err(kernel_err)?;
+                    Some(ws_id)
+                }
+                None => None,
+            },
+        };
+        let _msg = self
+            .kernel
+            .bus_publish(
+                message.topic,
+                ws,
+                self.id.plugin.clone(),
+                message.kind,
+                message.key,
+                message.data,
+            )
+            .await
+            .map_err(kernel_err)?;
         Ok(())
+    }
+
+    async fn current(
+        &mut self,
+        topic: String,
+        scope: Option<String>,
+    ) -> Result<Vec<bus::Retained>, types::Error> {
+        use crate::manifest::Scope;
+        let known_scope = if topic.starts_with("kernel:") {
+            return Err(self.deny(
+                "bus.current",
+                format!("`{topic}` is a kernel topic and has no retained values"),
+            ));
+        } else if let Some(rest) = topic.strip_prefix("contract:") {
+            let Some((cid, name)) = rest.split_once('/') else {
+                return Err(err(
+                    ErrorCode::InvalidArgument,
+                    format!("topic `{topic}` must be `contract:<contract id>/<name>`"),
+                ));
+            };
+            if !self.id.grants.may_use(cid) {
+                return Err(self.deny(
+                    "bus.current",
+                    format!("contract `{cid}` is not in permissions.uses"),
+                ));
+            }
+            crate::contracts::builtin_contracts()
+                .get(cid)
+                .and_then(|s| s.topics.get(name))
+                .map(|t| t.scope)
+        } else if let Some(rest) = topic.strip_prefix("plugin:") {
+            let Some((pid, name)) = rest.split_once('/') else {
+                return Err(err(
+                    ErrorCode::InvalidArgument,
+                    format!("topic `{topic}` must be `plugin:<plugin id>/<name>`"),
+                ));
+            };
+            if pid != self.id.plugin && self.id.grants.subscription(&topic).is_none() {
+                return Err(self.deny(
+                    "bus.current",
+                    format!("topic `{topic}` is not in permissions.subscribe"),
+                ));
+            }
+            if pid == self.id.plugin {
+                self.id.topics.get(name).copied()
+            } else {
+                None
+            }
+        } else {
+            return Err(err(
+                ErrorCode::InvalidArgument,
+                format!("topic `{topic}` must start with `plugin:` or `contract:`"),
+            ));
+        };
+
+        let ws = match known_scope {
+            Some(Scope::Core) => {
+                if scope.is_some() {
+                    return Err(err(
+                        ErrorCode::InvalidArgument,
+                        format!("topic `{topic}` is core-scoped and must not name a workspace"),
+                    ));
+                }
+                None
+            }
+            Some(Scope::Workspace) => {
+                let ws_id = match scope {
+                    Some(w) => kumikit_protocol::model::WorkspaceId(w),
+                    None => self.call_workspace.clone().ok_or_else(|| {
+                        err(
+                            ErrorCode::InvalidArgument,
+                            format!("topic `{topic}` is workspace-scoped and needs a workspace id"),
+                        )
+                    })?,
+                };
+                self.check_workspace_readable("bus.current", &ws_id).await?;
+                Some(ws_id)
+            }
+            None => match scope {
+                Some(w) => {
+                    let ws_id = kumikit_protocol::model::WorkspaceId(w);
+                    self.check_workspace_readable("bus.current", &ws_id).await?;
+                    Some(ws_id)
+                }
+                None => None,
+            },
+        };
+
+        let rows = self
+            .kernel
+            .bus_current(&topic, ws.as_ref())
+            .await
+            .map_err(kernel_err)?;
+        Ok(rows
+            .into_iter()
+            .map(|r| bus::Retained {
+                publisher: r.publisher,
+                key: r.key,
+                kind: r.kind,
+                data: r.data,
+                time: r.time.0,
+            })
+            .collect())
+    }
+}
+
+impl plugins::Host for HostState {
+    async fn providers_of(
+        &mut self,
+        contract: String,
+    ) -> Result<Vec<plugins::Provided>, types::Error> {
+        if !self.id.grants.may_use(&contract) {
+            return Err(self.deny(
+                "plugins.providers-of",
+                format!("contract `{contract}` is not in permissions.uses"),
+            ));
+        }
+        let Some(host) = self
+            .host
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+            .map(crate::lifecycle::PluginHost::from_inner)
+        else {
+            return Ok(Vec::new());
+        };
+        Ok(host
+            .providers_of(&contract)
+            .into_iter()
+            .map(|(plugin, topics, methods)| plugins::Provided {
+                plugin,
+                topics,
+                methods,
+            })
+            .collect())
+    }
+
+    async fn call(
+        &mut self,
+        target: String,
+        contract: String,
+        method: String,
+        params: String,
+    ) -> Result<String, types::Error> {
+        if !self.id.grants.may_use(&contract) {
+            return Err(self.deny(
+                "plugins.call",
+                format!("contract `{contract}` is not in permissions.uses"),
+            ));
+        }
+        if serde_json::from_str::<serde_json::Value>(&params).is_err() {
+            return Err(err(
+                ErrorCode::InvalidArgument,
+                "plugins.call params must be valid JSON",
+            ));
+        }
+        let Some(host) = self
+            .host
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+            .map(crate::lifecycle::PluginHost::from_inner)
+        else {
+            return Err(err(
+                ErrorCode::Internal,
+                "plugins.call requires a plugin host",
+            ));
+        };
+        let req = crate::lifecycle::PluginCallRequest {
+            caller: self.id.plugin.clone(),
+            target,
+            contract,
+            method,
+            params,
+            workspace: self.call_workspace_ref.clone(),
+            thread: self.call_thread.as_ref().map(|t| t.0.clone()),
+            confirmer: self.confirmer.clone(),
+            call_chain: if self.call_chain.is_empty() {
+                vec![self.id.plugin.clone()]
+            } else {
+                self.call_chain.clone()
+            },
+            call_depth: self.call_depth,
+            call_deadline: self.call_deadline,
+        };
+        let session = std::sync::Arc::clone(&self.session);
+        session.cancellable(host.call_plugin_contract(req)).await?
+    }
+}
+
+impl core::Host for HostState {
+    async fn request(&mut self, method: String, params: String) -> Result<String, types::Error> {
+        let access = self.access();
+        let host = self
+            .host
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+            .map(crate::lifecycle::PluginHost::from_inner);
+        let session = std::sync::Arc::clone(&self.session);
+        session
+            .cancellable(super::core_request::handle(access, host, &method, &params))
+            .await?
     }
 }
 
@@ -908,14 +1157,14 @@ impl tokio::io::AsyncWrite for LogStream {
 
 // ---- timers ----
 
-impl super::bindings::base::kumikit::host::timers::Host for HostState {
+impl timers::Host for HostState {
     async fn set(
         &mut self,
         key: String,
-        schedule: super::bindings::base::kumikit::host::timers::Schedule,
+        schedule: timers::Schedule,
     ) -> Result<Option<String>, Error> {
-        use super::bindings::base::kumikit::host::timers::Missed;
         use kumikit_kernel::schedule as ks;
+        use timers::Missed;
         if !self.id.grants.schedules {
             return Err(self.deny("timers.set", "permissions.schedules is not granted".into()));
         }
@@ -972,10 +1221,8 @@ impl super::bindings::base::kumikit::host::timers::Host for HostState {
             .map_err(kernel_err)
     }
 
-    async fn list(
-        &mut self,
-    ) -> Result<Vec<super::bindings::base::kumikit::host::timers::Info>, Error> {
-        use super::bindings::base::kumikit::host::timers::{Info, Missed, Schedule};
+    async fn list(&mut self) -> Result<Vec<timers::Info>, Error> {
+        use timers::{Info, Missed, Schedule};
         if !self.id.grants.schedules {
             return Err(self.deny("timers.list", "permissions.schedules is not granted".into()));
         }
@@ -1003,204 +1250,8 @@ impl super::bindings::base::kumikit::host::timers::Host for HostState {
     }
 }
 
-impl super::bindings::usage_report::kumikit::usage::types::Host for HostState {}
-
-/// A provider's plan limits snapshot in kernel form (ADR 0035).
-pub(crate) fn limits_from_wit(
-    l: super::bindings::usage_report::kumikit::usage::types::Limits,
-) -> kumikit_protocol::model::UsageLimits {
-    use kumikit_protocol::model::{LimitWindow, Timestamp, UsageLimits};
-    UsageLimits {
-        plan: l.plan,
-        account: l.account,
-        account_url: l.account_url,
-        windows: l
-            .windows
-            .into_iter()
-            .map(|w| LimitWindow {
-                id: w.id,
-                label: w.label,
-                group: w.group,
-                used_percent: f64::from(w.used_percent),
-                resets_at: w.resets_at.map(Timestamp),
-                model: w.model,
-            })
-            .collect(),
-    }
-}
-
-// C3: remove
-impl super::bindings::usage_report::kumikit::usage::report::Host for HostState {
-    async fn emit_limits(
-        &mut self,
-        limits: super::bindings::usage_report::kumikit::usage::types::Limits,
-    ) -> Result<(), Error> {
-        let sink = self.turn_sink()?;
-        if self.session.take_cancel() {
-            return Err(cancelled());
-        }
-        let snapshot = sink
-            .report_limits(limits_from_wit(limits))
-            .await
-            .map_err(kernel_err)?;
-        // C3: remove — mirror pre-0.6 plan limits onto the usage contract topic.
-        if let Some(cid) = crate::contracts::legacy_usage_contract()
-            && let Ok(data) = serde_json::to_string(&snapshot)
-        {
-            let _ = self
-                .kernel
-                .bus_publish(
-                    format!("contract:{cid}/limits"),
-                    None,
-                    self.id.plugin.clone(),
-                    "limits".into(),
-                    Some(snapshot.provider),
-                    data,
-                )
-                .await;
-        }
-        Ok(())
-    }
-
-    async fn emit_turn_usage(
-        &mut self,
-        models: Vec<super::bindings::usage_report::kumikit::usage::types::ModelUsage>,
-    ) -> Result<(), Error> {
-        let sink = self.turn_sink()?;
-        if self.session.take_cancel() {
-            return Err(cancelled());
-        }
-        let models = models
-            .into_iter()
-            .map(|m| kumikit_protocol::model::ModelUsage {
-                model: m.model,
-                input_tokens: m.input_tokens,
-                output_tokens: m.output_tokens,
-                cached_input_tokens: Some(m.cached_input_tokens),
-                cost: m.cost,
-            })
-            .collect();
-        sink.emit(ProviderEvent::UsageByModel { models })
-            .await
-            .map(|_| ())
-            .map_err(kernel_err)
-    }
-}
-
-// ---- topics & confirm (kumikit:host@0.3.0, ADR 0040) ----
-
-/// Maximum JSON payload for one plugin topic event (1 MiB).
-const MAX_TOPIC_BYTES: usize = 1 << 20;
-
-impl super::bindings::host_v3::kumikit::host0_3_0::topics::Host for HostState {
-    async fn publish(
-        &mut self,
-        name: String,
-        workspace: Option<String>,
-        kind: String,
-        data: String,
-    ) -> Result<(), Error> {
-        let Some(&scope) = self.id.topics.get(&name) else {
-            return Err(err(
-                ErrorCode::InvalidArgument,
-                format!("topic `{name}` is not declared in this plugin's manifest"),
-            ));
-        };
-        if kind.trim().is_empty() {
-            return Err(err(
-                ErrorCode::InvalidArgument,
-                "event kind must not be empty",
-            ));
-        }
-        if data.len() > MAX_TOPIC_BYTES {
-            return Err(err(ErrorCode::Limit, "topic event payload exceeds 1 MiB"));
-        }
-        let parsed: serde_json::Value = serde_json::from_str(&data)
-            .map_err(|e| err(ErrorCode::InvalidArgument, format!("data is not JSON: {e}")))?;
-        let ws = match scope {
-            crate::manifest::Scope::Core => {
-                if workspace.is_some() {
-                    return Err(err(
-                        ErrorCode::InvalidArgument,
-                        format!("topic `{name}` is core-scoped and must not name a workspace"),
-                    ));
-                }
-                None
-            }
-            crate::manifest::Scope::Workspace => {
-                let ws_id = match workspace {
-                    Some(w) => kumikit_protocol::model::WorkspaceId(w),
-                    None => self.call_workspace.clone().ok_or_else(|| {
-                        err(
-                            ErrorCode::InvalidArgument,
-                            format!("topic `{name}` is workspace-scoped and needs a workspace id"),
-                        )
-                    })?,
-                };
-                self.kernel
-                    .workspace_require(&ws_id)
-                    .await
-                    .map_err(kernel_err)?;
-                Some(ws_id)
-            }
-        };
-        // Publish to the unified bus so clients subscribed to `plugin:` topics receive
-        // `bus.message` events from pre-0.6 plugins as well (ADR 0052).
-        let bus_topic = format!("plugin:{}/{name}", self.id.plugin);
-        self.kernel.bus_publish_live(
-            bus_topic,
-            ws.clone(),
-            self.id.plugin.clone(),
-            kind.clone(),
-            data,
-        );
-        self.kernel.publish_plugin_topic(
-            self.id.plugin.clone(),
-            name,
-            ws,
-            kumikit_protocol::PluginTopicEvent::Event(kumikit_protocol::event::PluginEvent {
-                plugin: self.id.plugin.clone(),
-                kind,
-                data: parsed,
-            }),
-        );
-        Ok(())
-    }
-}
-
-// C3: remove — shares `ConfirmPrompt` with 0.6 `events.ask` outside a turn.
-impl super::bindings::host_v3::kumikit::host0_3_0::confirm::Host for HostState {
-    async fn ask(&mut self, summary: String, detail: Option<String>) -> Result<bool, Error> {
-        let Some(confirmer) = self.confirmer.clone() else {
-            return Err(err(
-                ErrorCode::Cancelled,
-                "no client is attached to confirm this action",
-            ));
-        };
-        let prompt = ConfirmPrompt {
-            plugin: self.id.plugin.clone(),
-            summary,
-            detail,
-            form: None,
-        };
-        confirmer
-            .confirm(prompt)
-            .await
-            .map(|r| r.confirmed)
-            .ok_or_else(|| {
-                err(
-                    ErrorCode::Cancelled,
-                    "the client disconnected before confirming",
-                )
-            })
-    }
-}
-
-impl super::bindings::host_v4::kumikit::host0_4_0::pty::Host for HostState {
-    async fn open(
-        &mut self,
-        req: super::bindings::host_v4::kumikit::host0_4_0::pty::OpenRequest,
-    ) -> Result<super::bindings::host_v4::kumikit::host0_4_0::pty::SessionInfo, Error> {
+impl pty::Host for HostState {
+    async fn open(&mut self, req: pty::OpenRequest) -> Result<pty::SessionInfo, Error> {
         let Some(workspace) = self.call_workspace.clone() else {
             return Err(self.deny(
                 "pty.open",
@@ -1228,15 +1279,13 @@ impl super::bindings::host_v4::kumikit::host0_4_0::pty::Host for HostState {
             .open_pty(&ctx, request)
             .await
             .map_err(|e| self.process_refused("pty.open", e))?;
-        Ok(
-            super::bindings::host_v4::kumikit::host0_4_0::pty::SessionInfo {
-                id: info.id,
-                workspace: info.workspace.0,
-                program: info.program,
-                title: info.title,
-                cols: info.cols,
-                rows: info.rows,
-            },
-        )
+        Ok(pty::SessionInfo {
+            id: info.id,
+            workspace: info.workspace.0,
+            program: info.program,
+            title: info.title,
+            cols: info.cols,
+            rows: info.rows,
+        })
     }
 }

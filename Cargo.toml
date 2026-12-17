@@ -31,7 +31,6 @@ members = [
   "test-plugins/files",
   "test-plugins/pty",
   "test-plugins/tool",
-  "test-plugins/legacy",
   "test-plugins/kumikit-test-plugins",
   "test-plugins/web-relay",
 ]

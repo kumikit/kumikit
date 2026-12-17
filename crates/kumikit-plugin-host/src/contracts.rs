@@ -120,21 +120,6 @@ pub fn legacy_usage_contract() -> Option<&'static str> {
         .map(|c| c.id.as_str())
 }
 
-/// Built-in contract id for the pre-0.6 slash-commands adapter (resolved by shape from
-/// embedded contract files).
-// C3: remove
-pub fn legacy_commands_contract() -> Option<&'static str> {
-    builtin_contracts()
-        .values()
-        .find(|c| {
-            c.topics
-                .get("commands")
-                .is_some_and(|t| t.scope == Scope::Workspace)
-                && c.methods.is_empty()
-        })
-        .map(|c| c.id.as_str())
-}
-
 /// Parses and validates a contract JSON file's contents.
 pub fn parse_contract_json(expected_id: &str, text: &str) -> Result<ContractSchema, Vec<String>> {
     let mut problems = Vec::new();

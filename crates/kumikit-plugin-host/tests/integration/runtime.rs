@@ -12,14 +12,11 @@ use kumikit_kernel::grants::Grants;
 use kumikit_kernel::process::SupervisorConfig;
 use kumikit_kernel::{Kernel, KernelConfig};
 use kumikit_plugin_host::engine::{DEFAULT_MEMORY, EngineConfig};
-use kumikit_plugin_host::manifest::{WORLD_PLUGIN, WORLD_PROVIDER};
-use kumikit_plugin_host::runtime::bindings::base::kumikit::host::types::{Error, ErrorCode};
-use kumikit_plugin_host::runtime::bindings::provider::kumikit::provider::types::{
-    ProviderRef, UserInput,
-};
+use kumikit_plugin_host::runtime::bindings::plugin::kumikit::host::types::{Error, ErrorCode};
 use kumikit_plugin_host::runtime::{
     CallError, Identity, Instance, InstanceConfig, Runtime, SessionShared,
 };
+use kumikit_plugin_host::runtime::{ProviderRef, UserInput};
 
 struct Env {
     dir: tempfile::TempDir,
@@ -65,7 +62,7 @@ impl Env {
     async fn probe_with(&self, grants: Grants, timeout: Duration) -> Instance {
         let prepared = self
             .runtime
-            .prepare(Path::new(kumikit_test_plugins::PROBE_WASM), WORLD_PROVIDER)
+            .prepare(Path::new(kumikit_test_plugins::PROBE_WASM))
             .await
             .unwrap();
         let config = InstanceConfig {
@@ -221,18 +218,16 @@ async fn a_component_with_a_malformed_wasi_http_import_is_refused_when_prepared(
         r#"(component (import "wasi:http/outgoing-handler@0.2.0" (instance (export "handle" (func)))))"#,
     )
     .unwrap();
-    let err = e.runtime.prepare(&wat, WORLD_PLUGIN).await.unwrap_err();
+    let err = e.runtime.prepare(&wat).await.unwrap_err();
     assert!(err.0.contains("does not provide"), "{err}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_component_without_the_world_exports_is_refused() {
     let e = env().await;
-    let err = e
-        .runtime
-        .prepare(Path::new(kumikit_test_plugins::HELLO_WASM), WORLD_PROVIDER)
-        .await
-        .unwrap_err();
+    let wat = e.dir.path().join("empty.wat");
+    std::fs::write(&wat, "(component)").unwrap();
+    let err = e.runtime.prepare(&wat).await.unwrap_err();
     assert!(err.0.contains("does not implement"), "{err}");
 }
 
@@ -313,7 +308,7 @@ async fn cancel_unblocks_a_waiting_import() {
     let session = Arc::new(SessionShared::default());
     let prepared = e
         .runtime
-        .prepare(Path::new(kumikit_test_plugins::PROBE_WASM), WORLD_PROVIDER)
+        .prepare(Path::new(kumikit_test_plugins::PROBE_WASM))
         .await
         .unwrap();
     let p = Instance::start(
@@ -365,7 +360,7 @@ async fn list_models_and_start_session() {
     };
     let (models, options) = p.list_models(pref).await.unwrap().unwrap();
     assert_eq!(models[0].id, "probe");
-    // Settings reported through `kumikit:models/options` during the call (ADR 0033).
+    // Settings the provider attaches to its models.
     let effort = &options["probe"][0];
     assert_eq!(effort.id, "effort");
     assert_eq!(effort.kind.as_deref(), Some("effort"));
@@ -405,16 +400,15 @@ async fn emit_limits_and_turn_usage_outside_a_turn_are_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn pre_0_6_component_without_world_is_refused() {
+async fn a_component_for_an_earlier_plugin_api_is_refused_with_what_to_do() {
     let e = env().await;
-    let err = e
-        .runtime
-        .prepare_component(Path::new(kumikit_test_plugins::LEGACY_WASM), None)
-        .await
-        .unwrap_err();
-    assert!(
-        err.0.contains("runtime.worlds"),
-        "expected missing runtime.worlds error, got: {}",
-        err.0
-    );
+    let wat = e.dir.path().join("old.wat");
+    std::fs::write(
+        &wat,
+        r#"(component (import "kumikit:host/log@0.5.0" (instance)))"#,
+    )
+    .unwrap();
+    let err = e.runtime.prepare(&wat).await.unwrap_err();
+    assert!(err.0.contains("kumikit:host/log@0.5.0"), "{err}");
+    assert!(err.0.contains("rebuild it with the 0.6 SDK"), "{err}");
 }

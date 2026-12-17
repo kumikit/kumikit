@@ -149,7 +149,7 @@ async fn a_declarative_providers_reader_answers_refreshes() {
 name = "Plain"
 version = "0.1.0"
 kind = ["provider"]
-api = "^0.2"
+api = "^0.6"
 [permissions]
 spawn = ["fake-acp-agent"]
 [contributes]
