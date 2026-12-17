@@ -4,12 +4,15 @@
 //                  the browser build, bundled.json, themes/, and the bundled UI plugins in ui-plugins/
 //   ui-browser-test/ the browser-test build, for Playwright
 //   ui-plugins/<id>/ the bundled UI plugins, unpacked (read-only)
-//   core-plugins/  provider-acp, threads, plugin-dev and usage as .kkp packages, seeded with --bundled-plugins
+//   core-plugins/  the bundled core plugins (scripts/core-plugins.mjs) as .kkp packages, seeded
+//                  with --bundled-plugins
 //   test-ui-plugins/<id>/ UI plugins for the tests only, unpacked (never shipped)
 // Usage: node scripts/bundle.mjs   (from the repository root)
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+import { buildCorePlugins, packCorePlugins } from './core-plugins.mjs';
 
 const OUT = 'target/bundle';
 const UI_PLUGINS = ['plugins/ui-chat', 'plugins/ui-settings', 'plugins/ui-usage'];
@@ -82,56 +85,14 @@ for (const dir of ['test-plugins/ui-web']) {
 // The browser client serves the same UI plugins itself.
 cpSync(join(OUT, 'ui-plugins'), join(OUT, 'ui-browser', 'ui-plugins'), { recursive: true });
 
-// Bundled core plugins: release components, packed like `kumikit plugin pack`.
-// CI can pass KUMIKIT_BIN, KUMIKIT_PROVIDER_ACP_WASM, KUMIKIT_THREADS_WASM,
-// KUMIKIT_PLUGIN_DEV_WASM and KUMIKIT_USAGE_WASM to reuse already-built artifacts.
-const target = process.env.CARGO_TARGET_DIR ?? 'target';
-let acpWasm = process.env.KUMIKIT_PROVIDER_ACP_WASM;
-let threadsWasm = process.env.KUMIKIT_THREADS_WASM;
-let pluginDevWasm = process.env.KUMIKIT_PLUGIN_DEV_WASM;
-let usageWasm = process.env.KUMIKIT_USAGE_WASM;
-const toBuild = [];
-if (!acpWasm) {
-  toBuild.push('-p', 'kumikit-provider-acp');
-  acpWasm = join(target, 'wasm32-wasip2/release/kumikit_provider_acp.wasm');
-}
-if (!threadsWasm) {
-  toBuild.push('-p', 'kumikit-threads');
-  threadsWasm = join(target, 'wasm32-wasip2/release/kumikit_threads.wasm');
-}
-if (!pluginDevWasm) {
-  toBuild.push('-p', 'kumikit-plugin-dev');
-  pluginDevWasm = join(target, 'wasm32-wasip2/release/kumikit_plugin_dev.wasm');
-}
-if (!usageWasm) {
-  toBuild.push('-p', 'kumikit-usage');
-  usageWasm = join(target, 'wasm32-wasip2/release/kumikit_usage.wasm');
-}
-if (toBuild.length > 0) {
-  run('cargo', ['build', '-q', '--release', ...toBuild, '--target', 'wasm32-wasip2']);
-}
+// Bundled core plugins: release components, packed like `kumikit plugin pack`. CI can pass
+// KUMIKIT_BIN to reuse an already-built core.
+buildCorePlugins();
 let kumikit = process.env.KUMIKIT_BIN;
 if (!kumikit) {
   run('cargo', ['build', '-q', '-p', 'kumikit-core']);
+  const target = process.env.CARGO_TARGET_DIR ?? 'target';
   kumikit = join(target, 'debug', process.platform === 'win32' ? 'kumikit.exe' : 'kumikit');
 }
-mkdirSync(join(OUT, 'core-plugins'), { recursive: true });
-
-function packCorePlugin(srcDir, wasmPath, extraFiles) {
-  const manifest = readFileSync(join(srcDir, 'plugin.toml'), 'utf8');
-  const id = tomlString(manifest, 'id');
-  const version = tomlString(manifest, 'version');
-  const stage = join(OUT, `stage-${id}`);
-  mkdirSync(stage, { recursive: true });
-  cpSync(join(srcDir, 'plugin.toml'), join(stage, 'plugin.toml'));
-  for (const f of extraFiles) cpSync(join(srcDir, f), join(stage, f), { recursive: true });
-  cpSync(wasmPath, join(stage, 'plugin.wasm'));
-  run(kumikit, ['plugin', 'pack', stage, '-o', join(OUT, 'core-plugins', `${id}-${version}.kkp`)]);
-  rmSync(stage, { recursive: true, force: true });
-}
-
-packCorePlugin('plugins/provider-acp', acpWasm, ['acp.schema.json']);
-packCorePlugin('plugins/threads', threadsWasm, ['tools']);
-packCorePlugin('plugins/plugin-dev', pluginDevWasm, ['tools']);
-packCorePlugin('plugins/usage', usageWasm, []);
+packCorePlugins(kumikit, join(OUT, 'core-plugins'));
 console.log(`bundle ready in ${OUT}`);
