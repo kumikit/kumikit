@@ -25,6 +25,7 @@ const GUESTS: &[(&str, &str)] = &[
     ("kumikit-provider-acp", "kumikit_provider_acp"),
     ("kumikit-threads", "kumikit_threads"),
     ("kumikit-plugin-dev", "kumikit_plugin_dev"),
+    ("kumikit-usage", "kumikit_usage"),
 ];
 
 /// Host programs: (package, binary name).

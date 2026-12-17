@@ -28,7 +28,7 @@ pub enum Topic {
     /// `contract:<contract id>/<name>` or `contract:<contract id>/<name>/<workspace>`:
     /// bus events published under a contract topic (since 0.25, ADR 0052).
     Contract {
-        /// The contract id (for example `kumikit.usage@1`).
+        /// The contract id (for example `acme.metrics@1`).
         contract: String,
         /// The topic name declared in the contract.
         name: String,

@@ -5,11 +5,14 @@ description = "The transcript and composer of a thread, approvals, and renderers
 license = "MIT"
 repository = "https://github.com/kumikit/kumikit"
 kind = ["ui"]
-api = "^0.1"
+api = "^0.1.16"
 
 [ui]
 entry = "dist/index.js"
 isolation = "inline"
+
+[requires]
+uses = ["kumikit.agent-commands@1"]
 
 [contributes]
 slots = [

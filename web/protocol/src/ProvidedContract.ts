@@ -5,7 +5,7 @@
  */
 export type ProvidedContract = { 
 /**
- * Contract id, for example `kumikit.usage@1`.
+ * Contract id, for example `acme.metrics@1`.
  */
 id: string, 
 /**

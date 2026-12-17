@@ -61,7 +61,9 @@ export class RpcClient {
   call<M extends keyof Methods>(
     method: M,
     params: Methods[M]['params'],
-  ): Promise<Methods[M]['result']> {
+  ): Promise<Methods[M]['result']>;
+  call<T = unknown>(method: `${string}/${string}`, params: Record<string, unknown>): Promise<T>;
+  call(method: string, params: unknown): Promise<unknown> {
     if (this.#closed) return Promise.reject(this.#closed);
     const id = ++this.#next;
     const line = JSON.stringify({ jsonrpc: '2.0', id, method, params });

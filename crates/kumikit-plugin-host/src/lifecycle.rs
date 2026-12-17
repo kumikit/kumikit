@@ -1012,7 +1012,7 @@ impl PluginHost {
                 && req.method == "read-limits"
                 && let Some(reader) = spec.reader.clone()
             {
-                // C3: remove — route `kumikit.usage@1/read-limits` to a pre-0.6 `usage/reader` world.
+                // C3: remove — route the plan-limits contract's `read-limits` to a pre-0.6 `usage/reader` world.
                 if req.call_chain.iter().any(|p| p == &reader) {
                     return Err(err(
                         ErrorCode::Conflict,

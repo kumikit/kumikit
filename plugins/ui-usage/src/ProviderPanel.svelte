@@ -46,8 +46,9 @@
     };
   });
 
+  const canRead = $derived(store.canReadLimits(provider));
   const source = $derived(
-    provider.readsLimits
+    canRead
       ? 'Reported by the agent while it runs, and read on demand with Refresh.'
       : 'Reported by the agent while it runs.',
   );
@@ -66,7 +67,7 @@
   {/if}
 </section>
 
-<Limits {ctx} {provider} {snapshot} refreshing={store.refreshing[provider.id] === true} />
+<Limits {ctx} {provider} {snapshot} canRead={canRead} refreshing={store.refreshing[provider.id] === true} />
 
 <section class="stats" aria-labelledby={`stats-${provider.id}`}>
   <h3 id={`stats-${provider.id}`}>Past 30 days</h3>

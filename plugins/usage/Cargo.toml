@@ -1,0 +1,19 @@
+[package]
+name = "kumikit-usage"
+description = "Bundled core plugin coordinating plan-limit refreshes and snapshots (kumikit.usage@1)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+kumikit-plugin.workspace = true
+serde_json = "1.0.154"

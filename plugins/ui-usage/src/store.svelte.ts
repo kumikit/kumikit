@@ -1,10 +1,17 @@
 /**
  * The usage data of one connection, shared by every meter and dialog on it: the core's
- * providers, their latest plan limits, and a counter that moves when a turn adds usage.
- * One `usage` topic subscription per connection, held while any view uses it.
+ * providers, their latest plan limits (from `contract:kumikit.usage@1/limits`), and a
+ * counter that moves when a turn adds usage (`usage.recorded`).
  */
-import type { ProviderInfo, ProviderLimits } from '@kumikit/protocol';
+import type { EventNotification, InstalledPlugin, ProviderInfo, ProviderLimits } from '@kumikit/protocol';
 import type { Connection } from '@kumikit/ui-sdk';
+
+const USAGE_CONTRACT = 'kumikit.usage@1';
+const LIMITS_TOPIC = `contract:${USAGE_CONTRACT}/limits`;
+
+function isSnapshot(v: unknown): v is ProviderLimits {
+  return typeof v === 'object' && v !== null && typeof (v as { provider?: unknown }).provider === 'string';
+}
 
 export class UsageStore {
   providers = $state<ProviderInfo[]>([]);
@@ -13,8 +20,14 @@ export class UsageStore {
   version = $state(0);
   /** Providers whose refresh is running. */
   refreshing = $state<Record<string, boolean>>({});
+  /** Enabled plugin id providing `kumikit.usage@1/refresh`, discovered from `plugin.list`. */
+  #refresher = $state<string | undefined>(undefined);
+  /** Enabled plugin ids providing `kumikit.usage@1/read-limits`, discovered from `plugin.list`. */
+  #readers = $state<Set<string>>(new Set());
+  #loadedPlugins = $state(false);
   readonly connection: Connection;
-  #stop: (() => void) | undefined;
+  #stopLimits: (() => void) | undefined;
+  #stopUsage: (() => void) | undefined;
   #loading: Promise<void> | undefined;
 
   constructor(connection: Connection) {
@@ -22,31 +35,61 @@ export class UsageStore {
   }
 
   start(): void {
-    this.#stop = this.connection.subscribe('usage', 0, (e) => {
-      if (e.kind === 'usage.limits') {
-        this.limits = { ...this.limits, [e.data.provider]: e.data };
-      } else if (e.kind === 'usage.recorded') {
+    this.#stopLimits = this.connection.subscribe(LIMITS_TOPIC, 0, (e: EventNotification) => {
+      if (e.kind !== 'bus.message') return;
+      const raw = e.data.data;
+      if (!isSnapshot(raw)) return;
+      const snap: ProviderLimits = raw.observed ? raw : e.time ? { ...raw, observed: e.time } : raw;
+      this.limits = { ...this.limits, [snap.provider]: newer(snap, this.limits[snap.provider]) };
+    });
+    this.#stopUsage = this.connection.subscribe('usage', 0, (e: EventNotification) => {
+      if (e.kind === 'usage.recorded') {
         this.version += 1;
+      } else if (e.kind === 'usage.limits') {
+        // C3: remove — fallback for cores/providers emitting only on the legacy `usage` topic.
+        this.limits = { ...this.limits, [e.data.provider]: newer(e.data, this.limits[e.data.provider]) };
       }
     });
   }
 
   stop(): void {
-    this.#stop?.();
-    this.#stop = undefined;
+    this.#stopLimits?.();
+    this.#stopLimits = undefined;
+    this.#stopUsage?.();
+    this.#stopUsage = undefined;
   }
 
-  /** Reads the providers and their limits; concurrent calls share one read. */
+  /** Whether `provider` can read its plan limits on demand via `kumikit.usage@1/read-limits`. */
+  canReadLimits(provider: ProviderInfo): boolean {
+    if (this.#loadedPlugins) {
+      if (this.#readers.has(provider.plugin)) return true;
+      if (provider.backend && this.#readers.has(provider.backend)) return true;
+      return false;
+    }
+    return provider.readsLimits === true;
+  }
+
+  /** Reads the providers and discovers `kumikit.usage@1` providers; concurrent calls share one read. */
   load(): Promise<void> {
     this.#loading ??= (async () => {
       try {
-        const [list, limits] = await Promise.all([
+        const [list, plugins] = await Promise.all([
           this.connection.call('provider.list', {}),
-          this.connection.call('usage.limits', {}),
+          this.connection.call('plugin.list', {}).catch(() => ({ plugins: [] as InstalledPlugin[] })),
         ]);
         this.providers = list.providers;
-        // A snapshot that arrived on the topic while this read ran may be newer.
-        this.limits = Object.fromEntries(limits.providers.map((p) => [p.provider, newer(p, this.limits[p.provider])]));
+        const readers = new Set<string>();
+        let refresher: string | undefined;
+        for (const p of plugins.plugins) {
+          if (p.state !== 'enabled') continue;
+          const entry = p.contracts?.provides.find((c) => c.id === USAGE_CONTRACT);
+          if (!entry) continue;
+          if (entry.methods?.includes('read-limits')) readers.add(p.id);
+          if (!refresher && entry.methods?.includes('refresh')) refresher = p.id;
+        }
+        this.#readers = readers;
+        this.#refresher = refresher;
+        this.#loadedPlugins = plugins.plugins.length > 0;
       } finally {
         this.#loading = undefined;
       }
@@ -54,12 +97,20 @@ export class UsageStore {
     return this.#loading;
   }
 
-  /** Asks the provider to read its plan limits now. */
+  /** Asks the provider to read its plan limits now via `kumikit.usage@1/refresh`. */
   async refresh(provider: string): Promise<void> {
     this.refreshing = { ...this.refreshing, [provider]: true };
     try {
-      const got = await this.connection.call('usage.refresh', { provider });
-      this.limits = { ...this.limits, [provider]: got };
+      let got: ProviderLimits;
+      if (this.#refresher) {
+        got = await this.connection.call<ProviderLimits>(`${this.#refresher}/${USAGE_CONTRACT}/refresh`, {
+          provider,
+        });
+      } else {
+        // C3: remove — fallback when talking to an older core without `kumikit.usage`.
+        got = await this.connection.call('usage.refresh', { provider });
+      }
+      this.limits = { ...this.limits, [provider]: newer(got, this.limits[provider]) };
     } finally {
       const { [provider]: _, ...rest } = this.refreshing;
       this.refreshing = rest;

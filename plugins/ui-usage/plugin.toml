@@ -5,11 +5,14 @@ description = "Plan limits of the thread's agent in its header, and an Agent usa
 license = "MIT"
 repository = "https://github.com/kumikit/kumikit"
 kind = ["ui"]
-api = "^0.1"
+api = "^0.1.16"
 
 [ui]
 entry = "dist/index.js"
 isolation = "inline"
+
+[requires]
+uses = ["kumikit.usage@1"]
 
 [contributes]
 slots = [

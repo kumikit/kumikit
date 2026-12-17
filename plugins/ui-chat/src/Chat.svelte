@@ -3,7 +3,7 @@
      with clipboard/file attachments plus a compact footer showing the selected model and
      permission-mode padlock popover underneath. -->
 <script lang="ts">
-  import type { HandoffMode, ModelInfo, ProviderInfo, QueueTrigger } from '@kumikit/protocol';
+  import type { HandoffMode, ModelInfo, ProviderInfo, QueueTrigger, SlashCommand } from '@kumikit/protocol';
   import {
     isComposing,
     type Connection,
@@ -214,8 +214,29 @@
     return () => clearInterval(id);
   });
 
+  // Slash commands from the `kumikit.agent-commands@1` contract topic (retained + live).
+  let contractCommands = $state.raw<SlashCommand[]>([]);
+  $effect(() => {
+    const conn = activeConn;
+    const ws = address.workspace;
+    const threadId = address.thread;
+    contractCommands = [];
+    if (!conn?.ready || typeof conn.subscribe !== 'function' || !ws) return;
+    return conn.subscribe(`contract:kumikit.agent-commands@1/commands/${ws}`, 0, (e) => {
+      if (e.kind !== 'bus.message') return;
+      const body = e.data.data;
+      if (typeof body !== 'object' || body === null) return;
+      const rec = body as { thread?: unknown; commands?: unknown };
+      if (rec.thread !== threadId || !Array.isArray(rec.commands)) return;
+      contractCommands = rec.commands.filter(
+        (c): c is SlashCommand => typeof c === 'object' && c !== null && typeof (c as { name?: unknown }).name === 'string',
+      );
+    });
+  });
+
+  const effectiveCommands = $derived(contractCommands.length > 0 ? contractCommands : view?.commands);
   const slashEntries = $derived<SlashMenuEntry[]>(
-    view?.status === 'archived' ? [] : matchSlashCommands(text, view?.commands),
+    view?.status === 'archived' ? [] : matchSlashCommands(text, effectiveCommands),
   );
   $effect(() => {
     void slashEntries.length;

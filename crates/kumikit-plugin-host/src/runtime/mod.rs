@@ -987,7 +987,17 @@ impl Instance {
                 }
                 store.data().session.clear_cancel();
                 let legacy_ctx = ctx.to_legacy();
-                let (acting, prev_ws) = act_for(store, &legacy_ctx);
+                // Provider-routed contract calls (e.g. `read-limits`) run in a short-lived
+                // probe instance whose workspace is the isolated empty `probe_dir`: keep it
+                // when the call carries no explicit workspace (ADR 0035 / ADR 0052 §5).
+                let (acting, prev_ws) = if ctx.workspace.is_none() && ctx.provider.is_some() {
+                    (
+                        store.data().id.workspaces.clone(),
+                        store.data().call_workspace.clone(),
+                    )
+                } else {
+                    act_for(store, &legacy_ctx)
+                };
                 let prev_ws_ref = std::mem::replace(
                     &mut store.data_mut().call_workspace_ref,
                     ctx.workspace.clone(),

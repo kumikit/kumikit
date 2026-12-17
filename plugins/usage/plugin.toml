@@ -1,0 +1,20 @@
+# Bundled plan-limits coordinator (ADR 0052 §9).
+id = "kumikit.usage"
+name = "Usage limits"
+version = "0.1.0"
+description = "Coordinates on-demand plan-limit refreshes and keeps migrated snapshots."
+license = "MIT"
+repository = "https://github.com/kumikit/kumikit"
+kind = ["integration"]
+api = "^0.6"
+
+[runtime]
+wasm = "plugin.wasm"
+
+[permissions]
+uses = ["kumikit.usage@1"]
+
+[contributes]
+contracts = [
+  { id = "kumikit.usage@1", topics = ["limits"], methods = ["refresh"] },
+]

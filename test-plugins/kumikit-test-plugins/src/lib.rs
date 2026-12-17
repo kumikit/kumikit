@@ -76,3 +76,9 @@ pub const PLUGIN_DEV_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_PLUGIN_DEV");
 
 /// The `kumikit.plugin-dev` plugin's directory (manifest and tool schema).
 pub const PLUGIN_DEV_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/plugin-dev");
+
+/// The `kumikit.usage` plugin's component (`plugins/usage`).
+pub const USAGE_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_USAGE");
+
+/// The `kumikit.usage` plugin's directory (manifest).
+pub const USAGE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/usage");

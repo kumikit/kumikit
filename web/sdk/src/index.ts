@@ -464,6 +464,11 @@ export interface Connection {
     method: M,
     params: Methods[M]['params'],
   ): Promise<Methods[M]['result']>;
+  /** Calls a plugin method (`<plugin>/<method>`) or contract method (`<plugin>/<contract>/<method>`; since 0.1.16). */
+  call<T = unknown>(
+    method: `${string}/${string}`,
+    params: Record<string, unknown>,
+  ): Promise<T>;
   /** Follows a topic; events arrive after `after`. The UI kernel holds the one wire
    * subscription per topic and fans it out. */
   subscribe(topic: string, after: number, fn: (event: EventNotification) => void): Dispose;

@@ -1221,7 +1221,7 @@ export class Kernel {
       get protocol() {
         return c.hello?.protocol;
       },
-      call: (method, params) => c.call(method, params),
+      call: c.call.bind(c),
       subscribe: (topic, after, fn) => c.subscribe(topic, after, fn),
       models: (provider) => c.models(provider),
     };

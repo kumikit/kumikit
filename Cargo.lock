@@ -3267,6 +3267,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kumikit-usage"
+version = "0.1.0"
+dependencies = [
+ "kumikit-plugin",
+ "serde_json",
+]
+
+[[package]]
 name = "kumikit-web-relay"
 version = "0.1.0"
 dependencies = [

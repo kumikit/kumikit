@@ -497,7 +497,7 @@ pub struct Contributions {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProvidedContract {
-    /// Contract id, for example `kumikit.usage@1`.
+    /// Contract id, for example `acme.metrics@1`.
     pub id: String,
     /// Contract topic names this plugin publishes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

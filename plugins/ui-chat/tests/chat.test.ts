@@ -893,6 +893,55 @@ describe('composer and transcript polish (M7 step 7)', () => {
 
     unmount(c);
   });
+
+  it('loads slash commands from contract:kumikit.agent-commands@1/commands bus.message', () => {
+    let listener: ((e: unknown) => void) | undefined;
+    const conn = {
+      id: 'local',
+      ready: true,
+      call: async () => ({}),
+      subscribe(topic: string, _after: number, fn: (e: unknown) => void) {
+        if (topic === 'contract:kumikit.agent-commands@1/commands/w') {
+          listener = fn;
+        }
+        return () => {
+          if (listener === fn) listener = undefined;
+        };
+      },
+    } as unknown as Connection;
+    const { ctx } = fakeCtx(base);
+    const target = document.createElement('div');
+    const c = mount(Chat, { target, props: { ctx, address, connection: conn } });
+    flushSync();
+
+    expect(listener).toBeDefined();
+    listener!({
+      topic: 'contract:kumikit.agent-commands@1/commands/w',
+      seq: 1,
+      time: '2026-11-15T10:00:00Z',
+      kind: 'bus.message',
+      data: {
+        publisher: 'kumikit.provider-acp',
+        kind: 'commands',
+        key: 'kumikit.provider-acp/t',
+        retained: true,
+        data: {
+          thread: 't',
+          commands: [{ name: 'plan', description: 'Draft a plan', hint: '<goal>' }],
+        },
+      },
+    });
+    flushSync();
+
+    const ta = target.querySelector<HTMLTextAreaElement>('textarea')!;
+    ta.value = '/pl';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(target.querySelector('[role="listbox"][aria-label="Slash commands"]')?.textContent).toContain('/plan');
+
+    unmount(c);
+    expect(listener).toBeUndefined();
+  });
 });
 
 describe('turn summary card and composer stop', () => {
