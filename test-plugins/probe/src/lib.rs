@@ -13,9 +13,18 @@ use serde_json::{Value, json};
 
 struct Probe;
 
-/// The session id encodes the model, so `send` knows the scenario.
+/// The session id encodes `<model>:<thread>:<provider>`, so `send` knows both the
+/// scenario and the qualified provider id (which varies when `probe` is installed under
+/// another plugin id such as `acme.probe`).
 fn model_of(session: &str) -> &str {
     session.split_once(':').map_or("probe", |(m, _)| m)
+}
+
+fn provider_of(session: &str) -> &str {
+    session
+        .split_once(':')
+        .and_then(|(_, rest)| rest.split_once(':'))
+        .map_or("test.probe/probe", |(_, p)| p)
 }
 
 fn fail(code: ErrorCode, message: impl Into<String>) -> Error {
@@ -114,7 +123,7 @@ impl Provider for Probe {
             .to_vec())
     }
 
-    fn start_session(_provider: ProviderRef, config: SessionConfig) -> Result<String, Error> {
+    fn start_session(provider: ProviderRef, config: SessionConfig) -> Result<String, Error> {
         let mcp = match &config.mcp_server {
             Some(m) => {
                 let env: Vec<String> = m.env.iter().map(|(k, v)| format!("{k:?}:{v:?}")).collect();
@@ -139,10 +148,14 @@ impl Provider for Probe {
             &format!("options:{}", config.thread),
             options.join(",").as_bytes(),
         )?;
-        Ok(format!("{}:{}", config.model, config.thread))
+        Ok(format!(
+            "{}:{}:{}/{}",
+            config.model, config.thread, provider.plugin, provider.id
+        ))
     }
 
     fn send(session: String, input: UserInput) -> Result<(), Error> {
+        let provider_id = provider_of(&session);
         match model_of(&session) {
             "echo" => echo(strip_title_hint(&input.text)),
             "tool-approval" => tool_approval(),
@@ -150,7 +163,10 @@ impl Provider for Probe {
                 emit(Event::TextDelta("about to fail".into()))?;
                 Err(fail(ErrorCode::Internal, "scripted failure"))
             }
-            _ => probe(strip_side_context(strip_title_hint(&input.text))),
+            _ => probe(
+                provider_id,
+                strip_side_context(strip_title_hint(&input.text)),
+            ),
         }
     }
 
@@ -277,7 +293,7 @@ fn limits(percent: f64) -> Limits {
     }
 }
 
-fn probe(command: &str) -> Result<(), Error> {
+fn probe(provider_id: &str, command: &str) -> Result<(), Error> {
     let words: Vec<&str> = command.split_whitespace().collect();
     match words.as_slice() {
         ["limits", percent] => {
@@ -287,7 +303,7 @@ fn probe(command: &str) -> Result<(), Error> {
             let clean = sanitize_limits(limits(percent))
                 .map_err(|e| fail(ErrorCode::InvalidArgument, e))?;
             let snapshot = Snapshot {
-                provider: "test.probe/probe".into(),
+                provider: provider_id.into(),
                 limits: Some(clean),
                 observed: None,
             };
@@ -297,7 +313,7 @@ fn probe(command: &str) -> Result<(), Error> {
                 topic: LIMITS_TOPIC.into(),
                 scope: None,
                 kind: "limits".into(),
-                key: Some("test.probe/probe".into()),
+                key: Some(provider_id.into()),
                 data,
             })?;
             emit(Event::TextDone("reported".into()))
