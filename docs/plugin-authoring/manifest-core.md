@@ -11,7 +11,7 @@ kind = ["integration"]          # provider | tool | integration
 api = "{{plugin_api_range}}"                    # the kernel plugin API it targets
 
 [runtime]                       # omit for a manifest-only ACP provider
-wasm = "plugin.wasm"            # `worlds` is optional for plugin API 0.6
+wasm = "plugin.wasm"            # the component; its exports say whether it is a provider
 
 [activation]                    # extra triggers; contributions activate it on use
 on = ["startup"]                # or "schedule:<cron>" with schedules = true

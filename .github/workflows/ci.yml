@@ -224,7 +224,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Guest crates (SDK, plugins, test plugins) also build for the plugin target.
-      - run: cargo clippy --target wasm32-wasip2 -p kumikit-plugin -p kumikit-provider -p kumikit-tool -p kumikit-test-hello -p kumikit-test-probe -p kumikit-test-client -p kumikit-test-files -p kumikit-test-pty -p kumikit-test-tool -p kumikit-provider-acp -p kumikit-threads -p kumikit-plugin-dev -- -D warnings
+      - run: cargo clippy --target wasm32-wasip2 -p kumikit-plugin -p kumikit-provider -p kumikit-test-hello -p kumikit-test-probe -p kumikit-test-client -p kumikit-test-files -p kumikit-test-pty -p kumikit-test-tool -p kumikit-provider-acp -p kumikit-threads -p kumikit-plugin-dev -- -D warnings
       - run: cargo nextest run --workspace --no-fail-fast
       - run: cargo test --workspace --doc
 
@@ -562,7 +562,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: cargo package --locked -p kumikit-plugin -p kumikit-provider -p kumikit-tool
+      - run: cargo package --locked -p kumikit-plugin -p kumikit-provider
       - run: node scripts/npm-packages.mjs check
 
   footprint-core:

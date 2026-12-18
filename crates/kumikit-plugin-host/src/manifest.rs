@@ -17,30 +17,6 @@ use crate::engine::{CALL_TIMEOUT_CAP, MEMORY_CAP};
 
 /// The kernel plugin API version; a manifest's `api` range must include it.
 pub const PLUGIN_API: semver::Version = semver::Version::new(0, 6, 0);
-/// Previous plugin API kept working through adapters during C2.
-// C3: remove
-pub const LEGACY_PLUGIN_API: semver::Version = semver::Version::new(0, 2, 0);
-
-/// The base world.
-pub const WORLD_PLUGIN: &str = "kumikit:plugin/plugin@0.2.0";
-/// The provider world.
-pub const WORLD_PROVIDER: &str = "kumikit:provider/plugin@0.2.0";
-/// The tool world.
-pub const WORLD_TOOL: &str = "kumikit:tool/plugin@0.1.0";
-/// The provider world with steering (ADR 0028): listed next to [`WORLD_PROVIDER`] by
-/// providers that import `kumikit:turn/input`.
-pub const WORLD_PROVIDER_STEER: &str = "kumikit:turn/provider@0.1.0";
-/// The on-demand plan limits reader (ADR 0035): listed next to [`WORLD_PROVIDER`] or
-/// [`WORLD_PLUGIN`] by a plugin whose component also exports `kumikit:usage/probe`.
-pub const WORLD_USAGE_READER: &str = "kumikit:usage/reader@0.1.0";
-/// Worlds this host can run.
-pub const WORLDS: &[&str] = &[
-    WORLD_PLUGIN,
-    WORLD_PROVIDER,
-    WORLD_TOOL,
-    WORLD_PROVIDER_STEER,
-    WORLD_USAGE_READER,
-];
 
 /// Manifest file name inside a package.
 pub const MANIFEST_FILE: &str = "plugin.toml";
@@ -178,9 +154,6 @@ pub struct Runtime {
     /// A sidecar command (not supported yet; refused by [`Manifest::check`]).
     #[serde(default)]
     pub sidecar: Option<toml::Value>,
-    /// Worlds the component implements.
-    #[serde(default)]
-    pub worlds: Vec<String>,
 }
 
 /// `[activation]`.
@@ -546,11 +519,39 @@ fn is_package_path(s: &str) -> bool {
             .all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
+/// Why a manifest written for a plugin API before 0.6 cannot be used, said before the
+/// schema runs, so the author learns what to do instead of which field is unknown.
+fn retired_api_problems(manifest: &toml::Value) -> Vec<String> {
+    let mut p = Vec::new();
+    if let Some(api) = manifest.get("api").and_then(toml::Value::as_str)
+        && let Ok(req) = semver::VersionReq::parse(api)
+        && !req.matches(&PLUGIN_API)
+    {
+        p.push(format!(
+            "api `{api}` does not include this core's plugin API {PLUGIN_API}: update the plugin (`kumikit plugin update`) or rebuild it with the {PLUGIN_API} SDK"
+        ));
+    }
+    if manifest
+        .get("runtime")
+        .and_then(|r| r.get("worlds"))
+        .is_some()
+    {
+        p.push(format!(
+            "runtime.worlds belongs to a plugin API before {PLUGIN_API}, which this core no longer runs: update the plugin (`kumikit plugin update`) or remove runtime.worlds and rebuild it with the {PLUGIN_API} SDK"
+        ));
+    }
+    p
+}
+
 impl Manifest {
     /// Parses `plugin.toml` text: TOML syntax, then the JSON Schema, then the types.
     pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
         let value: toml::Value =
             toml::from_str(text).map_err(|e| ManifestError::one(e.message().to_owned()))?;
+        let retired = retired_api_problems(&value);
+        if !retired.is_empty() {
+            return Err(ManifestError { problems: retired });
+        }
         let json = serde_json::to_value(&value).map_err(|e| ManifestError::one(e.to_string()))?;
         let problems = schema_problems(schema_validator()?, &json);
         if !problems.is_empty() {
@@ -566,8 +567,15 @@ impl Manifest {
     pub fn load_installed(package: &Path) -> Result<Manifest, ManifestError> {
         let text = std::fs::read_to_string(package.join(MANIFEST_FILE))
             .map_err(|e| ManifestError::one(format!("cannot read {MANIFEST_FILE}: {e}")))?;
-        let manifest: Manifest =
+        let value: toml::Value =
             toml::from_str(&text).map_err(|e| ManifestError::one(e.message().to_owned()))?;
+        let retired = retired_api_problems(&value);
+        if !retired.is_empty() {
+            return Err(ManifestError { problems: retired });
+        }
+        let manifest: Manifest = value
+            .try_into()
+            .map_err(|e: toml::de::Error| ManifestError::one(e.message().to_owned()))?;
         manifest.check(Some(package))?;
         Ok(manifest)
     }
@@ -584,38 +592,6 @@ impl Manifest {
     /// The parsed version.
     pub fn semver(&self) -> Option<semver::Version> {
         semver::Version::parse(&self.version).ok()
-    }
-
-    /// Whether this manifest targets plugin API 0.6 (`api` accepts [`PLUGIN_API`]).
-    pub fn is_api_0_6(&self) -> bool {
-        semver::VersionReq::parse(&self.api).is_ok_and(|req| req.matches(&PLUGIN_API))
-    }
-
-    /// The world to link the component as: the provider world if it is declared,
-    /// otherwise the base world. `None` for a plugin without a component or for a 0.6
-    /// component whose world is read from its exports instead of `runtime.worlds`.
-    pub fn world(&self) -> Option<&'static str> {
-        let rt = self.runtime.as_ref()?;
-        rt.wasm.as_ref()?;
-        if rt.worlds.is_empty() && self.is_api_0_6() {
-            return None;
-        }
-        Some(if rt.worlds.iter().any(|w| w == WORLD_PROVIDER) {
-            WORLD_PROVIDER
-        } else if rt.worlds.iter().any(|w| w == WORLD_TOOL) {
-            WORLD_TOOL
-        } else {
-            WORLD_PLUGIN
-        })
-    }
-
-    /// Whether its component exports the plan limits reader (ADR 0035).
-    pub fn reads_limits(&self) -> bool {
-        self.wasm().is_some()
-            && self
-                .runtime
-                .as_ref()
-                .is_some_and(|r| r.worlds.iter().any(|w| w == WORLD_USAGE_READER))
     }
 
     /// What it asks for, in protocol form: permissions plus limits raised above the
@@ -710,22 +686,14 @@ impl Manifest {
                 self.version
             ));
         }
-        let api_0_6 = match semver::VersionReq::parse(&self.api) {
-            Ok(req) if req.matches(&PLUGIN_API) => true,
-            // C3: remove
-            Ok(req) if req.matches(&LEGACY_PLUGIN_API) => false,
-            Ok(_) => {
-                p.push(format!(
-                    "api `{}` does not include this core's plugin API {PLUGIN_API}",
-                    self.api
-                ));
-                false
-            }
-            Err(_) => {
-                p.push(format!("api `{}` is not a version range", self.api));
-                false
-            }
-        };
+        match semver::VersionReq::parse(&self.api) {
+            Ok(req) if req.matches(&PLUGIN_API) => {}
+            Ok(_) => p.push(format!(
+                "api `{}` does not include this core's plugin API {PLUGIN_API}: update the plugin (`kumikit plugin update`) or rebuild it with the {PLUGIN_API} SDK",
+                self.api
+            )),
+            Err(_) => p.push(format!("api `{}` is not a version range", self.api)),
+        }
         if self.kind.is_empty() {
             p.push("kind is empty".into());
         }
@@ -737,7 +705,6 @@ impl Manifest {
             p.push("UI plugins and themes are installed on a client, not on a core".into());
         }
 
-        let mut worlds = BTreeSet::new();
         match &self.runtime {
             None => {}
             Some(rt) => {
@@ -758,46 +725,9 @@ impl Manifest {
                         }
                     }
                 }
-                if rt.worlds.is_empty() && !api_0_6 {
-                    p.push("runtime.worlds is empty".into());
-                }
-                for w in &rt.worlds {
-                    if w == WORLD_PROVIDER_STEER && !rt.worlds.iter().any(|x| x == WORLD_PROVIDER) {
-                        p.push(format!(
-                            "world `{WORLD_PROVIDER_STEER}` adds steering to {WORLD_PROVIDER}: list that world too"
-                        ));
-                    }
-                    if w == WORLD_USAGE_READER
-                        && !rt
-                            .worlds
-                            .iter()
-                            .any(|x| x == WORLD_PROVIDER || x == WORLD_PLUGIN)
-                    {
-                        p.push(format!(
-                            "world `{WORLD_USAGE_READER}` adds a limits reader to a component: list {WORLD_PROVIDER} or {WORLD_PLUGIN} too"
-                        ));
-                    }
-                    if WORLDS.contains(&w.as_str()) {
-                        worlds.insert(w.as_str());
-                    } else if w.starts_with("kumikit:") && w.ends_with("@0.1.0") {
-                        p.push(format!(
-                            "world `{w}` is WIT 0.1.0, which this core no longer runs: rebuild the plugin with the 0.2.0 SDK"
-                        ));
-                    } else {
-                        p.push(format!(
-                            "world `{w}` is not supported (supported: {})",
-                            WORLDS.join(", ")
-                        ));
-                    }
-                }
             }
         }
-
-        let implicit_0_6_worlds = api_0_6
-            && self
-                .runtime
-                .as_ref()
-                .is_some_and(|rt| rt.wasm.is_some() && rt.worlds.is_empty());
+        let has_component = self.wasm().is_some();
 
         let mut provider_ids = BTreeSet::new();
         for entry in &self.contributes.providers {
@@ -815,9 +745,9 @@ impl Manifest {
             }
             match entry.backend.len() {
                 0 => {
-                    if !implicit_0_6_worlds && !worlds.contains(WORLD_PROVIDER) {
+                    if !has_component {
                         p.push(format!(
-                            "provider `{}` has no backend key, so the plugin must implement {WORLD_PROVIDER}",
+                            "provider `{}` has no backend key, so the plugin must have a component that exports the provider interface",
                             entry.id
                         ));
                     }
@@ -852,10 +782,11 @@ impl Manifest {
             if !keys.insert(b.key.as_str()) {
                 p.push(format!("provider backend key `{}` appears twice", b.key));
             }
-            if !implicit_0_6_worlds && !worlds.contains(WORLD_PROVIDER) {
-                p.push(format!(
-                    "a plugin that serves provider backends must implement {WORLD_PROVIDER}"
-                ));
+            if !has_component {
+                p.push(
+                    "a plugin that serves provider backends must have a component that exports the provider interface"
+                        .into(),
+                );
             }
             if let Some(schema) = &b.schema {
                 check_file(&mut p, package, "provider backend schema", schema);
@@ -949,14 +880,8 @@ impl Manifest {
                 }
             }
         }
-        if !self.contributes.tools.is_empty()
-            && !implicit_0_6_worlds
-            && !self
-                .runtime
-                .as_ref()
-                .is_some_and(|r| r.worlds.iter().any(|w| w == WORLD_TOOL))
-        {
-            p.push(format!("a plugin with tools must implement {WORLD_TOOL}"));
+        if !self.contributes.tools.is_empty() && !has_component {
+            p.push("a plugin with tools must have a component".into());
         }
         if self.runtime.is_none()
             && !(self.contributes.methods.is_empty()

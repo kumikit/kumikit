@@ -79,7 +79,7 @@ async fn gateway() {
 
         // One provider with `tools = true` and one without.
         let with_tools = format!(
-            "id = \"test.m5-agent\"\nname = \"M5 Agent\"\nversion = \"0.1.0\"\nkind = [\"provider\"]\napi = \"^0.2\"\n\
+            "id = \"test.m5-agent\"\nname = \"M5 Agent\"\nversion = \"0.1.0\"\nkind = [\"provider\"]\napi = \"^0.6\"\n\
              [permissions]\nspawn = [\"fake-acp-agent\"]\ntools = true\n\
              [contributes]\nproviders = [{{ id = \"agent\", name = \"Agent\", acp = {{ command = \"fake-acp-agent\", args = [\"replay\", \"{t}\"] }} }}]\n"
         );

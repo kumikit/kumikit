@@ -34,7 +34,7 @@ async fn providers_are_listed_with_names_and_models() {
         let list = c.call("provider.list", json!({})).await;
         assert_eq!(
             list,
-            json!({"providers": [{"id": PROBE, "name": "Probe", "plugin": "test.probe", "readsLimits": true}]})
+            json!({"providers": [{"id": PROBE, "name": "Probe", "plugin": "test.probe"}]})
         );
         let models = c.call("provider.models", json!({"provider": PROBE})).await;
         let ids: Vec<&str> = models["models"]
@@ -368,13 +368,13 @@ async fn a_newer_bundled_version_replaces_the_bundled_copy() {
         assert_eq!(p["state"], "enabled", "{p}");
         assert_eq!(p["source"], "bundled", "{p}");
 
-        // Simulate an incompatible older installed manifest on disk (e.g. an api = "^0.1"
-        // plugin left over from an earlier release): restarting with the compatible bundled
+        // Simulate an incompatible older installed manifest on disk (an api = "^0.2"
+        // plugin left over from a release before plugin API 0.6): restarting with the compatible bundled
         // package automatically repairs it and keeps it enabled.
         let installed_manifest = dirs.data().join("plugins/test.probe/0.1.0/plugin.toml");
         let broken = std::fs::read_to_string(&installed_manifest)
             .unwrap()
-            .replace("api = \"^0.2\"", "api = \"^0.1\"");
+            .replace("api = \"^0.6\"", "api = \"^0.2\"");
         std::fs::write(&installed_manifest, broken).unwrap();
         core.stop().await;
 

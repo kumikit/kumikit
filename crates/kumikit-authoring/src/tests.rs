@@ -108,11 +108,7 @@ fn overview_says_when_a_core_change_is_needed() {
 #[test]
 fn the_current_wit_packages_are_the_sdks() {
     let packages = wit_packages();
-    for d in [
-        "kumikit-host@0.6.0",
-        "kumikit-plugin@0.6.0",
-        "kumikit-tool@0.1.0",
-    ] {
+    for d in ["kumikit-host@0.6.0", "kumikit-plugin@0.6.0"] {
         assert!(packages.contains(&d), "{d} in {packages:?}");
     }
     assert!(
@@ -155,10 +151,6 @@ fn embedded_versions_match_the_sdks() {
         manifest_version("sdk/rust-provider/Cargo.toml", "version")
     );
     assert_eq!(
-        version("tool_sdk_version").unwrap(),
-        manifest_version("sdk/rust-tool/Cargo.toml", "version")
-    );
-    assert_eq!(
         version("ui_sdk_version").unwrap(),
         manifest_version("web/sdk/package.json", "version")
     );
@@ -195,20 +187,11 @@ fn templates_use_the_current_sdks_and_interfaces() {
             match p.side {
                 Side::Core => {
                     assert_eq!(api, version("plugin_api_range").unwrap(), "{}", t.kind);
-                    for w in m
-                        .get("runtime")
-                        .and_then(|r| r.get("worlds"))
-                        .and_then(toml::Value::as_array)
-                        .into_iter()
-                        .flatten()
-                    {
-                        let w = w.as_str().unwrap();
-                        // `kumikit:provider/plugin@0.2.0` → `kumikit-provider`, `0.2.0`.
-                        let (package, rest) = w.split_once('/').unwrap();
-                        let v = rest.split_once('@').unwrap().1;
-                        let package = package.replace(':', "-");
-                        assert_eq!(wit_version(&package).as_deref(), Some(v), "{w} is current");
-                    }
+                    assert!(
+                        m.get("runtime").and_then(|r| r.get("worlds")).is_none(),
+                        "{}: the world is read from the component",
+                        t.kind
+                    );
                 }
                 Side::Ui => assert!(api.starts_with(&format!("^{ui_minor}.")), "{api}"),
             }

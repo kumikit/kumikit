@@ -84,7 +84,6 @@ fn requested(thread: &ThreadId, turn: &str, id: &str) -> ThreadEvent {
             kind: "tool".into(),
             summary: "run it".into(),
             detail: None,
-            questions: Vec::new(),
             form: None,
             status: ApprovalStatus::Pending,
         },
@@ -352,7 +351,6 @@ async fn snapshot_matches_derived_status() {
                 decision: Resolution::Allow,
                 by: None,
                 plugin: None,
-                answers: None,
                 values: None,
             }),
         )
@@ -387,7 +385,6 @@ async fn log_invariants_are_enforced() {
         decision: Resolution::Deny,
         by: None,
         plugin: None,
-        answers: None,
         values: None,
     });
     e.kernel.append(&t, resolve.clone()).await.unwrap();

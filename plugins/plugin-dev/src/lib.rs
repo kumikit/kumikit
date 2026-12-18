@@ -104,9 +104,9 @@ mod tests {
             assert!(!err, "{}", t.name);
             assert_eq!(Some(text), kumikit_authoring::topic(t.name));
         }
-        let (text, err) = answer("{\"topic\":\"wit/kumikit-tool\"}");
+        let (text, err) = answer("{\"topic\":\"wit/kumikit-plugin\"}");
         assert!(!err);
-        assert!(text.contains("package kumikit:tool@"));
+        assert!(text.contains("package kumikit:plugin@"));
     }
 
     #[test]

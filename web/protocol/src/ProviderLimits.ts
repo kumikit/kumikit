@@ -3,7 +3,8 @@ import type { Timestamp } from "./Timestamp";
 import type { UsageLimits } from "./UsageLimits";
 
 /**
- * A provider's latest plan limits on this core (since 0.12).
+ * A provider's plan limits, as the built-in plan-limits contract carries them on its
+ * `limits` bus topic and returns them from `refresh` (ADR 0052).
  */
 export type ProviderLimits = { 
 /**

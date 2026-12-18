@@ -483,18 +483,6 @@ pub fn probe_kkp(dirs: &Dirs) -> PathBuf {
     kkp(dirs, "probe", PROBE_MANIFEST, &[("plugin.wasm", &wasm)])
 }
 
-/// The pre-0.6 legacy provider plugin (`test-plugins/legacy`) as a `.kkp`.
-// C3: remove
-pub fn legacy_kkp(dirs: &Dirs) -> PathBuf {
-    let wasm = std::fs::read(kumikit_test_plugins::LEGACY_WASM).unwrap();
-    kkp(
-        dirs,
-        "legacy",
-        kumikit_test_plugins::LEGACY_MANIFEST,
-        &[("plugin.wasm", &wasm)],
-    )
-}
-
 /// The bundled `kumikit.usage` plugin (`plugins/usage`) as a `.kkp`.
 pub fn usage_kkp(dirs: &Dirs) -> PathBuf {
     let dir = Path::new(kumikit_test_plugins::USAGE_DIR);

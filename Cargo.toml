@@ -14,7 +14,6 @@ members = [
   "crates/kumikit-shell",
   "sdk/rust",
   "sdk/rust-provider",
-  "sdk/rust-tool",
   "plugins/provider-acp",
   "plugins/threads",
   "plugins/plugin-dev",
@@ -31,7 +30,6 @@ members = [
   "test-plugins/files",
   "test-plugins/pty",
   "test-plugins/tool",
-  "test-plugins/legacy",
   "test-plugins/kumikit-test-plugins",
   "test-plugins/web-relay",
 ]

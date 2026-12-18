@@ -3178,13 +3178,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kumikit-test-legacy"
-version = "0.1.0"
-dependencies = [
- "wit-bindgen 0.61.1",
-]
-
-[[package]]
 name = "kumikit-test-limits"
 version = "0.1.0"
 dependencies = [
@@ -3257,13 +3250,6 @@ version = "0.1.0"
 dependencies = [
  "kumikit-plugin",
  "serde_json",
-]
-
-[[package]]
-name = "kumikit-tool"
-version = "0.1.1"
-dependencies = [
- "wit-bindgen 0.61.1",
 ]
 
 [[package]]

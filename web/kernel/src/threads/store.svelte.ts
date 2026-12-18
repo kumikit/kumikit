@@ -10,7 +10,6 @@ import type {
   HandoffMode,
   JsonValue,
   PermissionMode,
-  QuestionAnswer,
   QueueTrigger,
   Thread,
   UserInput,
@@ -257,7 +256,6 @@ export class ThreadStore {
     connection: string,
     approval: string,
     decision: Decision,
-    answers?: QuestionAnswer[],
     values?: Record<string, unknown>,
   ): Promise<unknown> {
     const c = this.connections(connection);
@@ -265,13 +263,11 @@ export class ThreadStore {
     const params: {
       approval: string;
       decision: Decision;
-      answers?: QuestionAnswer[];
       values?: JsonValue;
     } = {
       approval,
       decision,
     };
-    if (answers !== undefined) params.answers = answers;
     if (values !== undefined) params.values = values as JsonValue;
     return c.call('thread.respondApproval', params);
   }

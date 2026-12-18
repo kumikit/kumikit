@@ -8,11 +8,10 @@ description = "Run Claude Code as a Kumikit provider."
 license = "MIT"
 repository = "https://github.com/kumikit/provider-claude"
 kind = ["provider"]
-api = "^0.2"
+api = "^0.6"
 
 [runtime]
 wasm = "plugin.wasm"
-worlds = ["kumikit:provider/plugin@0.2.0"]
 
 [activation]
 on = ["startup", "provider:claude"]
@@ -35,7 +34,7 @@ id = "community.provider-gemini"
 name = "Gemini CLI"
 version = "0.1.0"
 kind = ["provider"]
-api = "^0.2"
+api = "^0.6"
 [permissions]
 spawn = ["gemini"]
 [contributes]
@@ -102,8 +101,8 @@ fn every_rule_has_a_message() {
             "<publisher>.<name>",
         ),
         ("version = \"0.3.0\"", "version = \"three\"", "not a semver"),
-        ("api = \"^0.2\"", "api = \"^1.0\"", "does not include"),
-        ("api = \"^0.2\"", "api = \"latest\"", "not a version range"),
+        ("api = \"^0.6\"", "api = \"^1.0\"", "does not include"),
+        ("api = \"^0.6\"", "api = \"latest\"", "not a version range"),
         ("kind = [\"provider\"]", "kind = []", "kind is empty"),
         (
             "kind = [\"provider\"]",
@@ -116,20 +115,9 @@ fn every_rule_has_a_message() {
             "inside the package",
         ),
         (
-            "worlds = [\"kumikit:provider/plugin@0.2.0\"]",
-            "worlds = [\"kumikit:provider/plugin@9.0.0\"]",
-            "not supported",
-        ),
-        (
-            "worlds = [\"kumikit:provider/plugin@0.2.0\"]",
-            "worlds = [\"kumikit:provider/plugin@0.1.0\"]",
-            "rebuild the plugin with the 0.2.0 SDK",
-        ),
-        ("api = \"^0.2\"", "api = \"^0.1\"", "does not include"),
-        (
-            "worlds = [\"kumikit:provider/plugin@0.2.0\"]",
-            "worlds = [\"kumikit:plugin/plugin@0.2.0\"]",
-            "must implement",
+            "api = \"^0.6\"",
+            "api = \"^0.2\"",
+            "rebuild it with the 0.6.0 SDK",
         ),
         (
             "on = [\"startup\", \"provider:claude\"]",
@@ -189,29 +177,24 @@ fn declarative_rules() {
         "providers = [{ id = \"gemini\", name = \"Gemini CLI\", acp = { command = \"gemini\", args = [\"--experimental-acp\"] } }]",
         "providers = [{ id = \"gemini\", name = \"Gemini CLI\" }]",
     );
-    assert!(has(&p, "must implement"), "{p:?}");
+    assert!(has(&p, "must have a component"), "{p:?}");
 }
 
 #[test]
-fn backends_need_the_provider_world() {
+fn backends_need_a_component() {
     let backend = r#"
 id = "kumikit.provider-acp"
 name = "ACP"
 version = "0.1.0"
 kind = ["provider"]
-api = "^0.2"
+api = "^0.6"
 [runtime]
 wasm = "plugin.wasm"
-worlds = ["kumikit:provider/plugin@0.2.0"]
 [contributes]
 provider-backends = [{ key = "acp" }]
 "#;
     assert_eq!(problems(backend), Vec::<String>::new());
-    let p = with(
-        backend,
-        "kumikit:provider/plugin@0.2.0",
-        "kumikit:plugin/plugin@0.2.0",
-    );
+    let p = with(backend, "[runtime]\nwasm = \"plugin.wasm\"\n", "");
     assert!(has(&p, "serves provider backends"), "{p:?}");
     let p = with(backend, "key = \"acp\"", "key = \"name\"");
     assert!(has(&p, "backend key `name`"), "{p:?}");
@@ -265,63 +248,28 @@ fn backend_entries_are_checked_against_the_backend_schema() {
 }
 
 #[test]
-fn the_steering_world_comes_with_the_provider_world() {
-    let both = with(
-        PROVIDER,
-        r#"worlds = ["kumikit:provider/plugin@0.2.0"]"#,
-        r#"worlds = ["kumikit:provider/plugin@0.2.0", "kumikit:turn/provider@0.1.0"]"#,
-    );
-    assert_eq!(both, Vec::<String>::new());
-    let m = Manifest::parse(&PROVIDER.replacen(
-        r#"worlds = ["kumikit:provider/plugin@0.2.0"]"#,
-        r#"worlds = ["kumikit:provider/plugin@0.2.0", "kumikit:turn/provider@0.1.0"]"#,
-        1,
-    ))
-    .unwrap();
-    assert_eq!(m.world(), Some(WORLD_PROVIDER), "it runs as a provider");
-
-    let alone = with(
-        PROVIDER,
-        r#"worlds = ["kumikit:provider/plugin@0.2.0"]"#,
-        r#"worlds = ["kumikit:turn/provider@0.1.0"]"#,
-    );
-    assert!(has(&alone, "list that world too"), "{alone:?}");
-}
-
-#[test]
-fn the_limits_reader_comes_with_a_component_world() {
-    const WORLDS: &str = r#"worlds = ["kumikit:provider/plugin@0.2.0"]"#;
-    let provider = with(
-        PROVIDER,
-        WORLDS,
-        r#"worlds = ["kumikit:provider/plugin@0.2.0", "kumikit:usage/reader@0.1.0"]"#,
-    );
-    assert_eq!(provider, Vec::<String>::new());
-    let m = Manifest::parse(&PROVIDER.replacen(
-        WORLDS,
-        r#"worlds = ["kumikit:provider/plugin@0.2.0", "kumikit:usage/reader@0.1.0"]"#,
-        1,
-    ))
-    .unwrap();
-    assert_eq!(m.world(), Some(WORLD_PROVIDER), "it runs as a provider");
-    assert!(m.reads_limits());
-    assert!(!Manifest::parse(PROVIDER).unwrap().reads_limits());
-
-    // A declarative provider's plugin may add a component only for the reader.
-    let declarative = DECLARATIVE.replacen(
-        "[permissions]",
-        "[runtime]\nwasm = \"reader.wasm\"\nworlds = [\"kumikit:plugin/plugin@0.2.0\", \"kumikit:usage/reader@0.1.0\"]\n[permissions]",
+fn manifests_for_an_earlier_plugin_api_say_what_to_do() {
+    let old_api = PROVIDER.replacen("api = \"^0.6\"", "api = \"^0.2\"", 1);
+    let worlds = PROVIDER.replacen(
+        "wasm = \"plugin.wasm\"",
+        "wasm = \"plugin.wasm\"\nworlds = [\"kumikit:provider/plugin@0.2.0\"]",
         1,
     );
-    assert_eq!(problems(&declarative), Vec::<String>::new());
-    assert!(Manifest::parse(&declarative).unwrap().reads_limits());
-
-    let alone = with(
-        PROVIDER,
-        WORLDS,
-        r#"worlds = ["kumikit:usage/reader@0.1.0"]"#,
-    );
-    assert!(has(&alone, "adds a limits reader"), "{alone:?}");
+    // `kumikit plugin check` and install: before the schema, so the message is not
+    // "unknown field".
+    for text in [&old_api, &worlds] {
+        let p = Manifest::parse(text).unwrap_err().problems;
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert!(has(&p, "0.6.0 SDK"), "{p:?}");
+    }
+    // An installed copy: the plugin list shows the same message, and update replaces it.
+    for text in [&old_api, &worlds] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(MANIFEST_FILE), text).unwrap();
+        std::fs::write(dir.path().join("plugin.wasm"), b"").unwrap();
+        let p = Manifest::load_installed(dir.path()).unwrap_err().problems;
+        assert!(has(&p, "kumikit plugin update"), "{p:?}");
+    }
 }
 
 #[test]
@@ -393,7 +341,7 @@ fn provider_icons_are_small_svg_or_png_files_in_the_package() {
 }
 
 #[test]
-fn plugin_api_0_6_contracts_uses_subscribe_and_optional_worlds() {
+fn plugin_api_0_6_contracts_uses_and_subscribe() {
     let valid = r#"
 id = "acme.monitor"
 name = "Monitor"
@@ -418,8 +366,6 @@ contracts = [{ id = "kumikit.usage@1", topics = ["limits"], methods = ["read-lim
 "#;
     let m = Manifest::parse(valid).unwrap();
     m.check(None).unwrap();
-    assert!(m.is_api_0_6());
-    assert_eq!(m.world(), None, "0.6 worlds are detected from exports");
     assert!(
         m.permissions.subscribe[0].activate,
         "activate defaults to true"

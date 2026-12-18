@@ -14,10 +14,10 @@ spec, not here.
 
 Milestones M0–M10 are done and released as `v0.1.0` (protocol 0.18, UI SDK 0.1.12); their
 history is in the [roadmap](docs/spec/12-roadmap.md). Built so far: `kumikit serve`, the
-kernel, WASM plugins (WIT 0.2.0 plus `kumikit:tool@0.1.0`, `kumikit:turn@0.1.0`,
-`kumikit:threads@0.2.0`, `kumikit:usage@0.1.0` and `kumikit:session@0.1.0`) with
-permissions, secrets, settings, plugin methods, core commands, outgoing HTTP, client
-interface, schedules and MCP tool gateway, files, PTY sessions and the port proxy, bundled
+kernel, WASM plugins (plugin API 0.6: `kumikit:host@0.6.0` and `kumikit:plugin@0.6.0`,
+with contracts, the bus, plugin calls, `core.request` and forms) with permissions,
+secrets, settings, plugin methods, core commands, outgoing HTTP, client interface,
+schedules and MCP tool gateway, files, PTY sessions and the port proxy, bundled
 `provider-acp` and `threads` core plugins, `kumikit plugin`, the desktop app (Tauri shell,
 Svelte UI kernel, ui-chat, ui-settings, ui-usage, bundled JSON themes, view tabs,
 placements, popovers and dialogs, browser webviews), remote cores over TLS with pairing or
@@ -52,13 +52,22 @@ milestone; do not start a later milestone's code before the earlier one's exit c
 
 ## Verify
 
+Keep the computer usable. These commands can take every core and lock up the desktop:
+- Run every build, clippy, test suite, e2e, container and footprint command through
+  `sh scripts/limited.sh <command>`: it uses half of the cores. `nice` or `cargo -j` alone
+  is not enough ([why](docs/agent-reference.md#workspace-and-tooling)).
+- Run one heavy command at a time, and never start one in parallel with other tool calls.
+  After an interrupted run, check that nothing is left (`pgrep -af 'cargo|rustc'`).
+- While working, check only the crate you changed (`cargo check -p …`, `cargo test -p …`).
+  Run the whole workspace once, at the end.
+
 Now:
 - `sh scripts/check-docs.sh`: AGENTS.md size, and every relative Markdown link resolves.
 - `sh scripts/check-no-keys.sh`: no PEM private key in a tracked file.
 - `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo test --workspace` (builds the test plugins for `wasm32-wasip2`; the target comes
   with `rust-toolchain.toml` under rustup, or a distribution's Rust WASM package)
-- `cargo clippy --target wasm32-wasip2 -p kumikit-plugin -p kumikit-provider -p kumikit-tool -p kumikit-test-hello -p kumikit-test-probe -p kumikit-test-limits -p kumikit-test-client -p kumikit-test-files -p kumikit-test-pty -p kumikit-test-tool -p kumikit-test-legacy -p kumikit-provider-acp -p kumikit-threads -p kumikit-plugin-dev -p kumikit-usage -- -D warnings`
+- `cargo clippy --target wasm32-wasip2 -p kumikit-plugin -p kumikit-provider -p kumikit-test-hello -p kumikit-test-probe -p kumikit-test-limits -p kumikit-test-client -p kumikit-test-files -p kumikit-test-pty -p kumikit-test-tool -p kumikit-provider-acp -p kumikit-threads -p kumikit-plugin-dev -p kumikit-usage -- -D warnings`
 - `sh scripts/check-plugin-names.sh`: no plugin id, provider id or backend key in
   `crates/*/src`
 - `cargo run -p kumikit-core -- theme check --strict themes`: the
@@ -71,7 +80,7 @@ Now:
 - `cargo test -p kumikit-protocol` also fails when generated TypeScript is stale;
   `KUMIKIT_BLESS=1 cargo test -p kumikit-protocol` regenerates `web/protocol/`.
 - `npx -p typescript@7.0.2 tsc --noEmit -p web/protocol` when protocol types change.
-- `cargo package --locked -p kumikit-plugin -p kumikit-provider -p kumikit-tool` and
+- `cargo package --locked -p kumikit-plugin -p kumikit-provider` and
   `node scripts/npm-packages.mjs check` when the SDKs change: they package as published
   ([ADR 0048](docs/decisions/0048-publishing-the-plugin-sdks.md)).
 - `sh scripts/footprint.sh`: core cold start and idle memory against the budgets, with

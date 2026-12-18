@@ -33,7 +33,7 @@ version = "0.1.0"
 kind = ["integration"]      # provider | tool | integration
 api = "{{plugin_api_range}}"
 [runtime]
-wasm = "plugin.wasm"        # worlds is optional for plugin API 0.6
+wasm = "plugin.wasm"
 [permissions]
 files = "workspace"
 [contributes]

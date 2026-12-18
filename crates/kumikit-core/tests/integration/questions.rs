@@ -1,5 +1,5 @@
-//! Structured questions on approvals over the protocol (ADR 0047), against the real core
-//! binary and the probe provider (`kumikit:ask/questions@0.1.0`).
+//! Questions on approvals over the protocol: a form on `events.ask` (ADR 0052), against
+//! the real core binary and the probe provider.
 
 use std::future::Future;
 

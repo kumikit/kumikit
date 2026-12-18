@@ -27,10 +27,10 @@ use kumikit_protocol::model::{ApprovalId, Decision, ThreadId, UserInput};
 
 use crate::manager::{HostError, Manager, PluginView};
 use crate::manifest::{Manifest, check_backend_entry};
-use crate::runtime::bindings::provider::kumikit::provider::types as wit;
+use crate::runtime::bindings::plugin::kumikit::plugin::types as wit;
 use crate::runtime::{
-    CallContext, CallError, CallFrame, Caller, CommandResult, Confirmer, Identity, Instance,
-    InstanceConfig, RpcContext, SessionShared, WorkspaceRef,
+    CallError, CallFrame, Caller, CommandResult, Confirmer, Identity, Instance, InstanceConfig,
+    RpcContext, SessionShared, WorkspaceRef,
 };
 
 /// Maximum nested `plugins.call` hops in a single call chain (ADR 0052 §5).
@@ -59,8 +59,6 @@ pub struct HostConfig {
     pub models_ttl: Duration,
     /// Maximum time a delegated `list-models` probe may run before it is cancelled.
     pub models_probe_timeout: Duration,
-    /// Maximum time a `read-limits` call may run before it is cancelled (ADR 0035).
-    pub limits_probe_timeout: Duration,
     /// Shared wall-clock deadline for a `plugins.call` chain, including queueing (ADR 0052 §5).
     pub plugin_call_deadline: Duration,
     /// Monotonic time; tests replace it.
@@ -78,7 +76,6 @@ impl Default for HostConfig {
             deactivate_limit: Duration::from_secs(2),
             models_ttl: Duration::from_secs(300),
             models_probe_timeout: Duration::from_secs(10),
-            limits_probe_timeout: Duration::from_secs(30),
             plugin_call_deadline: Duration::from_secs(60),
             now: Arc::new(Instant::now),
         }
@@ -121,24 +118,6 @@ struct ProviderSpec {
     config: Option<String>,
     /// The manifest icon as a `data:` URL (ADR 0033).
     icon: Option<String>,
-    /// The plugin whose component reads its plan limits on demand (ADR 0035): the
-    /// contributor if it exports the reader, otherwise the backend if that does.
-    reader: Option<String>,
-}
-
-/// Which plugin reads a provider's plan limits: the plugin that declares it, if its
-/// component exports the reader; otherwise the plugin whose code serves it.
-fn limits_reader(
-    contributor: (&str, &Manifest),
-    backend: (&str, Option<&Manifest>),
-) -> Option<String> {
-    if contributor.1.reads_limits() {
-        Some(contributor.0.to_owned())
-    } else if backend.1.is_some_and(Manifest::reads_limits) {
-        Some(backend.0.to_owned())
-    } else {
-        None
-    }
 }
 
 /// Reads a provider's icon from its package into a `data:` URL. A missing, unreadable or
@@ -161,8 +140,8 @@ async fn icon_data_url(package: PathBuf, path: &str) -> Option<String> {
 
 /// A plugin's error as a turn's error text. A denied host call keeps its code in front,
 /// so the user (and a client) can tell a refused permission from other failures.
-fn guest_message(e: crate::runtime::bindings::base::kumikit::host::types::Error) -> String {
-    use crate::runtime::bindings::base::kumikit::host::types::ErrorCode;
+fn guest_message(e: crate::runtime::bindings::plugin::kumikit::host::types::Error) -> String {
+    use crate::runtime::bindings::plugin::kumikit::host::types::ErrorCode;
     match e.code {
         ErrorCode::PermissionDenied => format!("permission_denied: {}", e.message),
         _ => e.message,
@@ -172,9 +151,9 @@ fn guest_message(e: crate::runtime::bindings::base::kumikit::host::types::Error)
 /// A guest's error as a host error: the codes clients can act on keep their meaning.
 fn guest_error(
     plugin: &str,
-    e: crate::runtime::bindings::base::kumikit::host::types::Error,
+    e: crate::runtime::bindings::plugin::kumikit::host::types::Error,
 ) -> HostError {
-    use crate::runtime::bindings::base::kumikit::host::types::ErrorCode as C;
+    use crate::runtime::bindings::plugin::kumikit::host::types::ErrorCode as C;
     match e.code {
         C::PermissionDenied => HostError::Denied(format!("permission_denied: {}", e.message)),
         C::NotFound => HostError::NotFound(e.message),
@@ -679,7 +658,7 @@ impl PluginHost {
         thread: &str,
         workspace_root: &str,
     ) -> Result<ToolOutcome, HostError> {
-        use crate::runtime::bindings::tool::exports::kumikit::tool::tool::ToolCall;
+        use crate::runtime::ToolCall;
         self.enabled_manifest(plugin)?;
         let control = self
             .control(plugin)
@@ -807,20 +786,6 @@ impl PluginHost {
                 }
             }
         }
-        // C3: remove — allow subscribing to plan-limits and agent-commands contract topics
-        // when pre-0.6 providers are enabled (they emit via legacy adapters rather than
-        // declaring `contributes.contracts`).
-        if !provided && !lock(&self.inner.registered).is_empty() {
-            if Some(contract) == crate::contracts::legacy_usage_contract() && topic == "limits" {
-                provided = true;
-                scope = Some(crate::manifest::Scope::Core);
-            } else if Some(contract) == crate::contracts::legacy_commands_contract()
-                && topic == "commands"
-            {
-                provided = true;
-                scope = Some(crate::manifest::Scope::Workspace);
-            }
-        }
         if !provided {
             return Err(HostError::NotFound(format!(
                 "no enabled plugin provides contract:{contract}/{topic}"
@@ -857,9 +822,8 @@ impl PluginHost {
             .control(plugin)
             .await
             .map_err(|e| HostError::PluginFailed(e.to_string()))?;
-        let ctx = CallContext { workspace };
         let r = control
-            .handle_rpc(method.to_owned(), params.to_string(), ctx, confirmer)
+            .handle_rpc(method.to_owned(), params.to_string(), workspace, confirmer)
             .await;
         let text = self.guest_result(plugin, r).await?;
         serde_json::from_str(&text).map_err(|e| {
@@ -869,19 +833,9 @@ impl PluginHost {
         })
     }
 
-    /// Whether `plugin` exports a pre-0.6 plan-limits reader (used by adapters so clients
-    /// and `providers_of` see `read-limits` on legacy providers).
-    // C3: remove
-    pub fn legacy_provides_usage(&self, plugin: &str) -> bool {
-        lock(&self.inner.registered)
-            .values()
-            .any(|s| s.reader.as_deref() == Some(plugin))
-    }
-
     /// Lists enabled plugins that provide `contract`, each as `(plugin_id, topics, methods)`.
     pub fn providers_of(&self, contract: &str) -> Vec<(String, Vec<String>, Vec<String>)> {
         let mut out = Vec::new();
-        let mut seen = std::collections::HashSet::new();
         for (record, manifest) in self.inner.manager.enabled() {
             if let Some(entry) = manifest
                 .contributes
@@ -889,17 +843,7 @@ impl PluginHost {
                 .iter()
                 .find(|c| c.id == contract)
             {
-                seen.insert(record.id.clone());
                 out.push((record.id, entry.topics.clone(), entry.methods.clone()));
-            }
-        }
-        // C3: remove — expose pre-0.6 limits readers under the usage contract.
-        if Some(contract) == crate::contracts::legacy_usage_contract() {
-            for (record, _) in self.inner.manager.enabled() {
-                if !seen.contains(&record.id) && self.legacy_provides_usage(&record.id) {
-                    seen.insert(record.id.clone());
-                    out.push((record.id, vec!["limits".into()], vec!["read-limits".into()]));
-                }
             }
         }
         out.sort_by(|a, b| a.0.cmp(&b.0));
@@ -968,12 +912,12 @@ impl PluginHost {
     }
 
     /// Calls a contract method from another plugin (`kumikit:host/plugins.call`, ADR 0052 §5).
-    /// Supports both plugin ids and qualified provider ids (routed like plan-limit readers).
+    /// Supports both plugin ids and qualified provider ids.
     pub(crate) async fn call_plugin_contract(
         &self,
         req: PluginCallRequest,
-    ) -> Result<String, crate::runtime::bindings::base::kumikit::host::types::Error> {
-        use crate::runtime::bindings::base::kumikit::host::types::ErrorCode;
+    ) -> Result<String, crate::runtime::bindings::plugin::kumikit::host::types::Error> {
+        use crate::runtime::bindings::plugin::kumikit::host::types::ErrorCode;
         use crate::runtime::host::err;
 
         if req.call_depth >= MAX_PLUGIN_CALL_DEPTH {
@@ -1008,80 +952,6 @@ impl PluginHost {
                 .is_ok_and(|m| manifest_provides_method(&m, &req.contract, &req.method))
             {
                 spec.backend.clone()
-            } else if Some(req.contract.as_str()) == crate::contracts::legacy_usage_contract()
-                && req.method == "read-limits"
-                && let Some(reader) = spec.reader.clone()
-            {
-                // C3: remove — route the plan-limits contract's `read-limits` to a pre-0.6 `usage/reader` world.
-                if req.call_chain.iter().any(|p| p == &reader) {
-                    return Err(err(
-                        ErrorCode::Conflict,
-                        format!("re-entrant plugin call into `{reader}`"),
-                    ));
-                }
-                let pref = wit::ProviderRef {
-                    id: spec.local.clone(),
-                    plugin: spec.contributor.clone(),
-                    config: spec.config.clone(),
-                };
-                let shared = Arc::new(SessionShared::default());
-                let instance_slot: Arc<Mutex<Option<Instance>>> = Arc::new(Mutex::new(None));
-                let fut = async {
-                    let probe_dir = self
-                        .probe_dir(&spec.contributor)
-                        .await
-                        .map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
-                    let ic = self
-                        .instance_config(
-                            &reader,
-                            &spec.contributor,
-                            vec![probe_dir.clone()],
-                            Arc::clone(&shared),
-                            Some(probe_dir),
-                        )
-                        .map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
-                    let instance = self
-                        .start_reader(ic)
-                        .await
-                        .map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
-                    *lock(&instance_slot) = Some(instance.clone());
-                    let r = instance.read_limits(pref).await;
-                    self.drop_instance(&instance).await;
-                    *lock(&instance_slot) = None;
-                    let limits = match r {
-                        Ok(Ok(l)) => l.map(crate::runtime::host::limits_from_wit),
-                        Ok(Err(e)) => return Err(e),
-                        Err(e) => {
-                            if matches!(e, CallError::Trap { .. }) {
-                                self.failed(&reader, &e.to_string()).await;
-                            }
-                            return Err(err(ErrorCode::Internal, e.to_string()));
-                        }
-                    };
-                    serde_json::to_string(&limits)
-                        .map_err(|e| err(ErrorCode::Internal, e.to_string()))
-                };
-                return match tokio::time::timeout_at(deadline, fut).await {
-                    Ok(res) => res,
-                    Err(_) => {
-                        shared.cancel();
-                        let inst = lock(&instance_slot).take();
-                        if let Some(inst) = inst {
-                            self.kernel().supervisor().kill_owner(inst.owner()).await;
-                            let host = self.clone();
-                            tokio::spawn(async move {
-                                host.drop_instance(&inst).await;
-                            });
-                        }
-                        Err(err(
-                            ErrorCode::Limit,
-                            format!(
-                                "plugin call to `{}` exceeded the wall-clock deadline",
-                                req.target
-                            ),
-                        ))
-                    }
-                };
             } else {
                 return Err(err(
                     ErrorCode::NotFound,
@@ -1271,8 +1141,8 @@ impl PluginHost {
         plugin: &str,
         topic: kumikit_protocol::Topic,
         after: u64,
-    ) -> Result<u64, crate::runtime::bindings::base::kumikit::host::types::Error> {
-        use crate::runtime::bindings::base::kumikit::host::types::ErrorCode;
+    ) -> Result<u64, crate::runtime::bindings::plugin::kumikit::host::types::Error> {
+        use crate::runtime::bindings::plugin::kumikit::host::types::ErrorCode;
         use crate::runtime::host::{err, kernel_err};
         use kumikit_kernel::bus::BusMessage;
         use kumikit_protocol::{Topic, WorkspaceEvent};
@@ -1453,9 +1323,8 @@ impl PluginHost {
             .control(plugin)
             .await
             .map_err(|e| HostError::PluginFailed(e.to_string()))?;
-        let ctx = CallContext { workspace };
         let r = control
-            .run_command(command.to_owned(), args.to_string(), ctx, confirmer)
+            .run_command(command.to_owned(), args.to_string(), workspace, confirmer)
             .await;
         let CommandResult { message, view } = self.guest_result(plugin, r).await?;
         let view = view
@@ -1475,7 +1344,7 @@ impl PluginHost {
         &self,
         plugin: &str,
         r: Result<
-            Result<T, crate::runtime::bindings::base::kumikit::host::types::Error>,
+            Result<T, crate::runtime::bindings::plugin::kumikit::host::types::Error>,
             CallError,
         >,
     ) -> Result<T, HostError> {
@@ -1506,10 +1375,6 @@ impl PluginHost {
         self.sync_schedules(&enabled).await;
         // key -> (backend plugin, its version, its schema file)
         let mut backends: HashMap<String, (String, String, Option<PathBuf>)> = HashMap::new();
-        let manifests: HashMap<&str, &Manifest> = enabled
-            .iter()
-            .map(|(r, m)| (r.id.as_str(), m.as_ref()))
-            .collect();
         for (record, manifest) in &enabled {
             for b in &manifest.contributes.provider_backends {
                 let schema = b.schema.as_ref().map(|s| {
@@ -1549,7 +1414,6 @@ impl PluginHost {
                         backend: record.id.clone(),
                         config: None,
                         icon,
-                        reader: limits_reader((&record.id, manifest), (&record.id, None)),
                     },
                     Some((key, table)) => {
                         let Some((backend, backend_version, schema)) = backends.get(key) else {
@@ -1607,10 +1471,6 @@ impl PluginHost {
                             backend: backend.clone(),
                             config: Some(table.to_string()),
                             icon,
-                            reader: limits_reader(
-                                (&record.id, manifest),
-                                (backend, manifests.get(backend.as_str()).copied()),
-                            ),
                         }
                     }
                 };
@@ -1758,27 +1618,6 @@ impl PluginHost {
             )));
         }
         Ok(())
-    }
-
-    /// Starts a short-lived instance of `config`'s plugin linked as a plan limits reader
-    /// (ADR 0035). It is not activated: it runs `read-limits` once and is dropped.
-    async fn start_reader(&self, config: InstanceConfig) -> Result<Instance, ProviderError> {
-        let plugin = config.identity.plugin.clone();
-        self.check_backoff(&plugin)?;
-        let prepared = self
-            .inner
-            .manager
-            .prepared_reader(&plugin)
-            .await
-            .map_err(perr)?;
-        Instance::start(
-            self.inner.manager.runtime(),
-            &prepared,
-            config,
-            self.kernel().clone(),
-        )
-        .await
-        .map_err(perr)
     }
 
     async fn start_instance(&self, config: InstanceConfig) -> Result<Instance, ProviderError> {
@@ -2054,7 +1893,7 @@ impl WasmProvider {
         &self,
         host: &PluginHost,
         r: Result<
-            Result<T, crate::runtime::bindings::base::kumikit::host::types::Error>,
+            Result<T, crate::runtime::bindings::plugin::kumikit::host::types::Error>,
             CallError,
         >,
     ) -> ProviderResult<T> {
@@ -2090,99 +1929,6 @@ impl Provider for WasmProvider {
 
     fn icon(&self) -> Option<&str> {
         self.spec.icon.as_deref()
-    }
-
-    fn reads_limits(&self) -> bool {
-        if self.spec.reader.is_some() {
-            return true;
-        }
-        // C3: remove — 0.6 providers implement `read-limits` as a contract method.
-        let Ok(host) = self.host() else {
-            return false;
-        };
-        let Some(cid) = crate::contracts::legacy_usage_contract() else {
-            return false;
-        };
-        host.enabled_manifest(&self.spec.contributor)
-            .is_ok_and(|m| manifest_provides_method(&m, cid, "read-limits"))
-            || host
-                .enabled_manifest(&self.spec.backend)
-                .is_ok_and(|m| manifest_provides_method(&m, cid, "read-limits"))
-    }
-
-    fn read_limits(
-        &self,
-    ) -> BoxFuture<'_, ProviderResult<Option<kumikit_protocol::model::UsageLimits>>> {
-        Box::pin(async move {
-            let host = self.host()?;
-            if self.spec.reader.is_none()
-                && let Some(cid) = crate::contracts::legacy_usage_contract()
-            {
-                // C3: remove — bridge legacy `usage.refresh` onto a 0.6 provider's
-                // `read-limits` contract method until C3 removes `usage.refresh`.
-                let req = PluginCallRequest {
-                    caller: self.spec.contributor.clone(),
-                    target: self.spec.id.clone(),
-                    contract: cid.to_owned(),
-                    method: "read-limits".to_owned(),
-                    params: "{}".to_owned(),
-                    workspace: None,
-                    thread: None,
-                    confirmer: None,
-                    call_chain: Vec::new(),
-                    call_depth: 0,
-                    call_deadline: Some(
-                        tokio::time::Instant::now() + host.inner.config.limits_probe_timeout,
-                    ),
-                };
-                let raw = host
-                    .call_plugin_contract(req)
-                    .await
-                    .map_err(|e| ProviderError::new(guest_message(e)))?;
-                return serde_json::from_str(&raw).map_err(|e| {
-                    ProviderError::new(format!("read-limits returned invalid JSON: {e}"))
-                });
-            }
-            let Some(reader) = self.spec.reader.clone() else {
-                return Err(ProviderError::new(format!(
-                    "provider {} cannot read its plan limits",
-                    self.spec.id
-                )));
-            };
-            // Like a delegated `list-models` probe: the declaring plugin's grants, an
-            // isolated empty directory, and a time limit that cancels blocking imports.
-            let probe_dir = host.probe_dir(&self.spec.contributor).await?;
-            let shared = Arc::new(SessionShared::default());
-            let ic = host.instance_config(
-                &reader,
-                &self.spec.contributor,
-                vec![probe_dir.clone()],
-                Arc::clone(&shared),
-                Some(probe_dir),
-            )?;
-            let instance = host.start_reader(ic).await?;
-            let cancel_shared = Arc::clone(&shared);
-            let limit = host.inner.config.limits_probe_timeout;
-            let watchdog = tokio::spawn(async move {
-                tokio::time::sleep(limit).await;
-                cancel_shared.cancel();
-            });
-            let r = instance.read_limits(self.pref()).await;
-            watchdog.abort();
-            host.drop_instance(&instance).await;
-            let limits = match r {
-                Ok(Ok(l)) => l,
-                Ok(Err(e)) => return Err(ProviderError::new(guest_message(e))),
-                Err(e) => {
-                    // A reader that traps fails like any call into the plugin.
-                    if matches!(e, CallError::Trap { .. }) {
-                        host.failed(&reader, &e.to_string()).await;
-                    }
-                    return Err(perr(e));
-                }
-            };
-            Ok(limits.map(crate::runtime::host::limits_from_wit))
-        })
     }
 
     fn list_models(&self) -> BoxFuture<'_, ProviderResult<Vec<Model>>> {
@@ -2364,21 +2110,6 @@ impl Provider for WasmProvider {
             let host = self.host()?;
             if let Some(s) = host.session(&self.spec.backend, &session) {
                 s.shared.answer(approval, decision);
-            }
-            Ok(())
-        })
-    }
-
-    fn respond_answers(
-        &self,
-        session: String,
-        approval: ApprovalId,
-        answers: Vec<kumikit_protocol::model::QuestionAnswer>,
-    ) -> BoxFuture<'_, ProviderResult<()>> {
-        Box::pin(async move {
-            let host = self.host()?;
-            if let Some(s) = host.session(&self.spec.backend, &session) {
-                s.shared.answer_questions(approval, answers);
             }
             Ok(())
         })
@@ -2599,7 +2330,7 @@ impl kumikit_kernel::schedule::Runner for ScheduleRunner {
 #[cfg(test)]
 mod plugin_call_tests {
     use super::*;
-    use crate::runtime::bindings::base::kumikit::host::types::ErrorCode;
+    use crate::runtime::bindings::plugin::kumikit::host::types::ErrorCode;
     use tempfile::TempDir;
 
     #[tokio::test]

@@ -1,6 +1,6 @@
 //! End-to-end tests for plugin API 0.6 contracts, `kumikit.usage`, migration of old
 //! `provider_limits` rows into the retained store, 60 s refresh coalescing, delegated
-//! provider routing, and pre-0.6 adapter refreshes.
+//! provider routing.
 
 use std::future::Future;
 
@@ -9,8 +9,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::support::{
-    Client, Core, DEADLINE, Dirs, PROBE, install, kkp, legacy_kkp, probe_kkp, provider_acp_kkp,
-    usage_kkp,
+    Client, Core, DEADLINE, Dirs, PROBE, install, kkp, probe_kkp, provider_acp_kkp, usage_kkp,
 };
 
 async fn within<F: Future<Output = ()>>(f: F) {
@@ -70,11 +69,10 @@ async fn migrated_provider_limits_are_readable_through_kumikit_usage_and_refresh
         let core = Core::start(&dirs).await;
         let mut c = Client::hello(&dirs.address).await;
 
-        // Install bundled `kumikit.usage`, 0.6 `test.probe`, pre-0.6 `test.legacy`, and
-        // delegated `test.limits` (backed by `kumikit.provider-acp`).
+        // Install bundled `kumikit.usage`, `test.probe`, and delegated `test.limits`
+        // (backed by `kumikit.provider-acp`).
         install(&mut c, &usage_kkp(&dirs)).await;
         install(&mut c, &probe_kkp(&dirs)).await;
-        install(&mut c, &legacy_kkp(&dirs)).await;
         install(&mut c, &provider_acp_kkp(&dirs)).await;
         let limits_wasm = std::fs::read(kumikit_test_plugins::LIMITS_WASM).unwrap();
         let limits_pkg = kkp(
@@ -130,19 +128,7 @@ async fn migrated_provider_limits_are_readable_through_kumikit_usage_and_refresh
             .await;
         assert_eq!(r2["limits"]["windows"][0]["usedPercent"], 10.0);
 
-        // 3. `kumikit.usage/kumikit.usage@1/refresh` on a pre-0.6 provider (`test.legacy/legacy`)
-        //    routes transparently through the `usage.probe` adapter.
-        let legacy = c
-            .call(
-                "kumikit.usage/kumikit.usage@1/refresh",
-                json!({ "provider": "test.legacy/legacy" }),
-            )
-            .await;
-        assert_eq!(legacy["provider"], "test.legacy/legacy");
-        assert_eq!(legacy["limits"]["plan"], "Legacy plan");
-        assert_eq!(legacy["limits"]["windows"][0]["usedPercent"], 15.0);
-
-        // 4. `kumikit.usage/kumikit.usage@1/refresh` on a delegated provider (`test.limits/agent`)
+        // 3. `kumikit.usage/kumikit.usage@1/refresh` on a delegated provider (`test.limits/agent`)
         //    routes to its declaring plugin's `read-limits` with its grants.
         let delegated = c
             .call(

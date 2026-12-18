@@ -1,4 +1,4 @@
-//! Host-level tests for `kumikit:host@0.3.0` lifetimes and `confirm` with no client
+//! Host-level tests for file watcher lifetimes and `events.ask` with no client
 //! attached (`ADR 0040`).
 
 use std::fs;

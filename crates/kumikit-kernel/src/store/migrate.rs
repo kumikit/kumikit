@@ -31,6 +31,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0020_approval_questions.sql"),
     include_str!("../../migrations/0021_bus_retained.sql"),
     include_str!("../../migrations/0022_approval_forms.sql"),
+    include_str!("../../migrations/0023_plugin_api_0_6_only.sql"),
 ];
 
 /// The data schema this build reads and writes: the version [`MIGRATIONS`] migrate to. An
@@ -88,8 +89,8 @@ mod tests {
     #[test]
     fn fresh_database_reaches_latest() {
         let mut conn = Connection::open_in_memory().unwrap();
-        assert_eq!(migrate(&mut conn, MIGRATIONS).unwrap(), 22);
-        assert_eq!(version(&conn), 22);
+        assert_eq!(migrate(&mut conn, MIGRATIONS).unwrap(), 23);
+        assert_eq!(version(&conn), 23);
         let tables: i64 = conn
             .query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type = 'table'
@@ -113,7 +114,7 @@ mod tests {
             [],
         )
         .unwrap();
-        assert_eq!(migrate(&mut conn, MIGRATIONS).unwrap(), 22);
+        assert_eq!(migrate(&mut conn, MIGRATIONS).unwrap(), 23);
         let n: i64 = conn
             .query_row("SELECT count(*) FROM workspaces", [], |r| r.get(0))
             .unwrap();
@@ -225,6 +226,133 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn schema_23_turns_questions_into_forms_and_answers_into_values() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn, &MIGRATIONS[..22]).unwrap();
+        let questions = serde_json::json!([
+            {
+                "id": "auth", "header": "Auth", "question": "Which auth?",
+                "options": [{ "label": "OAuth", "description": "Tokens" }, { "label": "API key" }],
+                "multiSelect": false, "allowOther": true
+            },
+            {
+                "id": "langs", "question": "Which languages?",
+                "options": [{ "label": "Rust" }, { "label": "Go" }],
+                "multiSelect": true
+            },
+            { "id": "note", "question": "Anything else?" }
+        ]);
+        let asked = serde_json::json!({ "approval": {
+            "id": "ap1", "thread": "a", "turn": "t1", "kind": "question",
+            "summary": "Which auth?", "status": "pending", "questions": questions
+        }});
+        let answered = serde_json::json!({
+            "approval": "ap1", "decision": "allow",
+            "answers": [
+                { "question": "auth", "values": ["OAuth"] },
+                { "question": "langs", "values": ["Rust", "Go"] },
+                { "question": "note", "values": ["none"] }
+            ]
+        });
+        // Asked while the C2 adapter ran: it already has a form, and values next to answers.
+        let c2_form = serde_json::json!({ "type": "object", "properties": {} });
+        let c2_asked = serde_json::json!({ "approval": {
+            "id": "ap2", "thread": "a", "turn": "t1", "kind": "question", "summary": "s",
+            "status": "pending", "questions": [{ "id": "x", "question": "x?" }], "form": c2_form
+        }});
+        let c2_answered = serde_json::json!({
+            "approval": "ap2", "decision": "allow",
+            "answers": [{ "question": "x", "values": ["y"] }], "values": { "x": "y" }
+        });
+        conn.execute_batch(
+            "INSERT INTO workspaces (id, name, root, created) VALUES ('w', 'w', '/w', 't');
+             INSERT INTO threads (id, workspace, provider, model, status, created, updated)
+                 VALUES ('a', 'w', 'p/x', 'm1', 'idle', 't', 't');
+             INSERT INTO turns (id, thread, started_seq, started) VALUES ('t1', 'a', 1, 't');
+             INSERT INTO provider_limits (provider, limits, observed) VALUES ('p/x', '{}', 't');",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO approvals (id, thread, turn, kind, summary, status, questions, form)
+             VALUES ('ap1', 'a', 't1', 'question', 's', 'allowed', ?1, NULL),
+                    ('ap2', 'a', 't1', 'question', 's', 'allowed', ?2, ?3)",
+            rusqlite::params![
+                questions.to_string(),
+                r#"[{"id":"x","question":"x?"}]"#,
+                c2_form.to_string()
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO events (thread, seq, time, kind, data) VALUES
+                 ('a', 2, 't', 'approval.requested', ?1),
+                 ('a', 3, 't', 'approval.resolved', ?2),
+                 ('a', 4, 't', 'approval.requested', ?3),
+                 ('a', 5, 't', 'approval.resolved', ?4)",
+            rusqlite::params![
+                asked.to_string(),
+                answered.to_string(),
+                c2_asked.to_string(),
+                c2_answered.to_string()
+            ],
+        )
+        .unwrap();
+        migrate(&mut conn, MIGRATIONS).unwrap();
+
+        let form = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "auth": {
+                    "title": "Auth", "description": "Which auth?", "type": "string",
+                    "oneOf": [{ "const": "OAuth", "description": "Tokens" }, { "const": "API key" }],
+                    "x-other": true
+                },
+                "langs": {
+                    "description": "Which languages?", "type": "array", "uniqueItems": true,
+                    "items": { "oneOf": [{ "const": "Rust" }, { "const": "Go" }] }
+                },
+                "note": { "description": "Anything else?", "type": "string" }
+            },
+            "required": ["auth", "langs", "note"]
+        });
+        let json = |sql: &str| -> serde_json::Value {
+            let text: String = conn.query_row(sql, [], |r| r.get(0)).unwrap();
+            serde_json::from_str(&text).unwrap()
+        };
+        assert_eq!(json("SELECT form FROM approvals WHERE id = 'ap1'"), form);
+        crate::forms::check_form(&form).unwrap();
+        assert_eq!(json("SELECT form FROM approvals WHERE id = 'ap2'"), c2_form);
+        let mut asked = asked;
+        asked["approval"]
+            .as_object_mut()
+            .unwrap()
+            .remove("questions");
+        asked["approval"]["form"] = form;
+        assert_eq!(json("SELECT data FROM events WHERE seq = 2"), asked);
+        assert_eq!(
+            json("SELECT data FROM events WHERE seq = 3"),
+            serde_json::json!({
+                "approval": "ap1", "decision": "allow",
+                "values": { "auth": "OAuth", "langs": ["Rust", "Go"], "note": "none" }
+            })
+        );
+        let mut c2_asked = c2_asked;
+        c2_asked["approval"]
+            .as_object_mut()
+            .unwrap()
+            .remove("questions");
+        assert_eq!(json("SELECT data FROM events WHERE seq = 4"), c2_asked);
+        assert_eq!(
+            json("SELECT data FROM events WHERE seq = 5"),
+            serde_json::json!({ "approval": "ap2", "decision": "allow", "values": { "x": "y" } })
+        );
+
+        let gone = |sql: &str| conn.prepare(sql).is_err();
+        assert!(gone("SELECT questions FROM approvals"));
+        assert!(gone("SELECT * FROM provider_limits"));
     }
 
     #[test]

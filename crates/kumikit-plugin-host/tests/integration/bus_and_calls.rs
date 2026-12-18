@@ -317,6 +317,122 @@ providers = [{ id = "hang", name = "Hang", probe-backend = { env = { LIMITS = "h
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_refresh_through_a_trapping_or_invalid_provider_fails_cleanly() {
+    let e = Env::new(Duration::from_secs(30)).await;
+    let probe_wasm = std::fs::read(kumikit_test_plugins::PROBE_WASM).unwrap();
+    let limits_wasm = std::fs::read(kumikit_test_plugins::LIMITS_WASM).unwrap();
+    let usage_wasm = std::fs::read(kumikit_test_plugins::USAGE_WASM).unwrap();
+    let usage_manifest =
+        std::fs::read_to_string(Path::new(kumikit_test_plugins::USAGE_DIR).join("plugin.toml"))
+            .unwrap();
+    let backend_manifest = r#"
+id = "test.backend"
+name = "Backend"
+version = "0.1.0"
+kind = ["provider"]
+api = "^0.6"
+[runtime]
+wasm = "plugin.wasm"
+[contributes]
+provider-backends = [{ key = "probe-backend", schema = "entry.schema.json" }]
+"#;
+    let schema = r#"{ "type": "object", "properties": { "env": { "type": "object" } } }"#;
+    e.install_enabled(
+        "backend",
+        backend_manifest,
+        &[
+            ("plugin.wasm", &probe_wasm),
+            ("entry.schema.json", schema.as_bytes()),
+        ],
+        Grants::default(),
+    )
+    .await;
+    let fault_manifest = r#"
+id = "test.limits-fault"
+name = "Faulting limits"
+version = "0.1.0"
+kind = ["provider"]
+api = "^0.6"
+[runtime]
+wasm = "plugin.wasm"
+[permissions]
+spawn = ["fake-acp-agent"]
+[contributes]
+contracts = [{ id = "kumikit.usage@1", topics = [], methods = ["read-limits"] }]
+providers = [
+  { id = "invalid", name = "Invalid", probe-backend = { env = { LIMITS = "invalid" } } },
+  { id = "trap", name = "Trap", probe-backend = { env = { LIMITS = "trap" } } },
+]
+"#;
+    e.install_enabled(
+        "limits-fault",
+        fault_manifest,
+        &[("plugin.wasm", &limits_wasm)],
+        Grants {
+            spawn: ["fake-acp-agent".into()].into_iter().collect(),
+            ..Grants::default()
+        },
+    )
+    .await;
+    e.install_enabled(
+        "usage",
+        &usage_manifest,
+        &[("plugin.wasm", &usage_wasm)],
+        Grants {
+            uses: ["kumikit.usage@1".into()].into_iter().collect(),
+            ..Grants::default()
+        },
+    )
+    .await;
+    async fn refresh(
+        host: &kumikit_plugin_host::lifecycle::PluginHost,
+        provider: &str,
+    ) -> Result<serde_json::Value, kumikit_plugin_host::manager::HostError> {
+        let params = json!({ "provider": provider });
+        let ctx = RpcContext {
+            caller: Caller::Client,
+            workspace: None,
+            thread: None,
+            provider: None,
+        };
+        host.call_contract_method(
+            "kumikit.usage",
+            "kumikit.usage@1",
+            "refresh",
+            &params,
+            ctx,
+            None,
+        )
+        .await
+    }
+
+    // An invalid snapshot is refused and is not a plugin failure.
+    refresh(&e.host, "test.limits-fault/invalid")
+        .await
+        .unwrap_err();
+    assert!(e.host.failure("test.limits-fault").is_none());
+
+    // A trap fails the call, records the failure, and leaves no instance behind.
+    refresh(&e.host, "test.limits-fault/trap")
+        .await
+        .unwrap_err();
+    let failure = e
+        .host
+        .failure("test.limits-fault")
+        .expect("a trapping provider records a plugin failure");
+    assert!(failure.retry_in.is_some());
+    assert_eq!(e.host.instances("test.limits-fault"), (false, 0));
+    assert!(
+        e.kernel
+            .bus_current("contract:kumikit.usage@1/limits", None)
+            .await
+            .unwrap()
+            .is_empty(),
+        "nothing is published for a failed refresh"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn default_deny_refuses_uses_and_kernel_subscribe_without_grants() {
     let e = Env::new(Duration::from_secs(10)).await;
     let usage_wasm = std::fs::read(kumikit_test_plugins::USAGE_WASM).unwrap();

@@ -28,26 +28,31 @@
     "params": {
       "data": {
         "approval": {
+          "form": {
+            "properties": {
+              "auth": {
+                "description": "Which auth method should we use?",
+                "oneOf": [
+                  {
+                    "const": "OAuth",
+                    "description": "Use OAuth 2.0 tokens"
+                  },
+                  {
+                    "const": "API key"
+                  }
+                ],
+                "title": "Auth",
+                "type": "string",
+                "x-other": true
+              }
+            },
+            "required": [
+              "auth"
+            ],
+            "type": "object"
+          },
           "id": "01JCAP00000000000000000002",
           "kind": "question",
-          "questions": [
-            {
-              "allowOther": true,
-              "header": "Auth",
-              "id": "auth",
-              "multiSelect": false,
-              "options": [
-                {
-                  "description": "Use OAuth 2.0 tokens",
-                  "label": "OAuth"
-                },
-                {
-                  "label": "API key"
-                }
-              ],
-              "question": "Which auth method should we use?"
-            }
-          ],
           "status": "pending",
           "summary": "Which auth method should we use?",
           "thread": "01JCTH00000000000000000001",

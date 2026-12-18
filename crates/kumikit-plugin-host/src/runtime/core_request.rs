@@ -17,7 +17,7 @@ use kumikit_protocol::methods::{
 use kumikit_protocol::model::{PermissionMode, ThreadId, WorkspaceId};
 use serde::{Deserialize, Serialize};
 
-use super::bindings::base::kumikit::host::types::{Error, ErrorCode};
+use super::bindings::plugin::kumikit::host::types::{Error, ErrorCode};
 use super::client::{Access, bounded_mode, resolve_origin};
 use super::host::{err, kernel_err};
 use crate::lifecycle::PluginHost;
@@ -399,7 +399,6 @@ pub(crate) async fn handle(
                 .respond_approval_by_plugin_with_values(
                     &p.approval,
                     p.decision,
-                    p.answers,
                     p.values,
                     &access.actor,
                 )

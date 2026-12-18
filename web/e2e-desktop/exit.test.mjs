@@ -44,7 +44,7 @@ before(async () => {
 name = "Recorded Claude Code"
 version = "0.1.0"
 kind = ["provider"]
-api = "^0.2"
+api = "^0.6"
 [permissions]
 spawn = ["fake-acp-agent"]
 [contributes]

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 use kumikit_plugin_host::lifecycle::PluginHost;
-use kumikit_plugin_host::manifest::{MANIFEST_FILE, Manifest};
+use kumikit_plugin_host::manifest::{MANIFEST_FILE, Manifest, PLUGIN_API};
 use kumikit_plugin_host::package;
 use kumikit_protocol::methods::{
     FilesAccess, InstalledPlugin, Method, Permissions, PluginEnable, PluginInstall, PluginList,
@@ -793,10 +793,10 @@ pub fn check(dir: &Path, out: &mut dyn Out) -> Result<()> {
     } else {
         match Manifest::load(dir) {
             Ok(m) => {
-                let kind = match m.world() {
-                    Some(w) => format!("core plugin, world {w}"),
-                    None if m.wasm().is_some() => "core plugin, plugin API 0.6".to_owned(),
-                    None => "core plugin, no component".to_owned(),
+                let kind = if m.wasm().is_some() {
+                    format!("core plugin, plugin API {PLUGIN_API}")
+                } else {
+                    "core plugin, no component".to_owned()
                 };
                 what = Some((m.id, m.version, kind));
             }

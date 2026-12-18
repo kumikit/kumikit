@@ -1,5 +1,5 @@
 //! Steering over the protocol (ADR 0028), against the real binary and the probe provider,
-//! whose `steer` command reads its child's stdout through `kumikit:turn/input`.
+//! whose `steer` command reads its child's stdout through `kumikit:plugin/input`.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -249,7 +249,7 @@ id = "test.acp-steer"
 name = "ACP steer"
 version = "0.1.0"
 kind = ["provider"]
-api = "^0.2"
+api = "^0.6"
 [permissions]
 spawn = ["fake-acp-agent"]
 [contributes]

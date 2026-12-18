@@ -12,6 +12,8 @@ timers (`timer/<key>`), plugin methods (`<name>`) and contract methods
 `http`, `files`, `search`, `pty`, `timers`, `bus`, `plugins`, `core`, `events`) are
 checked against the permissions in the plugin's manifest.
 
+A plugin with tools answers `tool/<name>` in `Plugin::handle`.
+
 ```toml
 [lib]
 crate-type = ["cdylib"]

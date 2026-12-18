@@ -25,7 +25,7 @@ fi
 kumikit="$root/target/debug/kumikit"
 
 # The SDK packages, as published.
-cargo package -q --no-verify --locked --allow-dirty -p kumikit-plugin -p kumikit-provider -p kumikit-tool
+cargo package -q --no-verify --locked --allow-dirty -p kumikit-plugin -p kumikit-provider
 mkdir -p "$work/crates"
 patch="[patch.crates-io]"
 for c in kumikit-plugin:sdk/rust kumikit-provider:sdk/rust-provider; do

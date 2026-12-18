@@ -885,7 +885,7 @@
   }
 
   const plainPendingApprovals = $derived(
-    (view?.pendingApprovals ?? []).filter((ap) => !ap.form && !(ap.questions && ap.questions.length > 0)),
+    (view?.pendingApprovals ?? []).filter((ap) => !ap.form),
   );
 
   async function approveAll() {
@@ -1373,7 +1373,7 @@
           {/if}
         </div>
         {#each view!.pendingApprovals as ap (ap.id)}
-          {@const isQuestions = Boolean(ap.form) || (ap.questions?.length ?? 0) > 0}
+          {@const isQuestions = Boolean(ap.form)}
           <div class="approval-row">
             <span class="approval-summary">{ap.summary}</span>
             <div class="approval-row-actions">

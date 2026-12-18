@@ -27,8 +27,8 @@ fn probe_src(root: &std::path::Path, version: &str, extra: &str) -> PathBuf {
         dir.join("plugin.toml"),
         format!(
             "id = \"acme.probe\"\nname = \"Probe\"\nversion = \"{version}\"\nkind = [\"provider\"]\n\
-             api = \"^0.2\"\nrepository = \"https://example.com/acme/probe\"\n\
-             [runtime]\nwasm = \"plugin.wasm\"\nworlds = [\"kumikit:provider/plugin@0.2.0\"]\n\
+             api = \"^0.6\"\nrepository = \"https://example.com/acme/probe\"\n\
+             [runtime]\nwasm = \"plugin.wasm\"\n\
              [permissions]\nspawn = [\"fake-acp-agent\"]\n{extra}\n\
              [contributes]\nproviders = [{{ id = \"probe\", name = \"Probe\" }}]\n"
         ),

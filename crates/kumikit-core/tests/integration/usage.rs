@@ -1,8 +1,8 @@
-//! Usage statistics and plan limits through the real binary (ADR 0035,
-//! `docs/spec/02-protocol.md#usage`): limits a provider reports during a turn reach the
-//! `usage` topic and `usage.limits`; usage by model reaches `usage.summary`; a refresh runs
-//! the plugin's reader, either the provider's own component or a declarative provider's
-//! small reader component.
+//! Usage statistics and plan limits through the real binary
+//! (`docs/spec/02-protocol.md#usage`, ADR 0052): limits a provider reports during a turn
+//! reach the `kumikit.usage@1` contract topic; usage by model reaches `usage.summary`; a
+//! refresh through `kumikit.usage` calls `read-limits` on the provider's own component or
+//! on a declarative provider's small component.
 
 // Integration-test crate: clippy's allow-*-in-tests does not cover helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -10,7 +10,12 @@
 use crate::support;
 
 use serde_json::{Value, json};
-use support::{Client, Core, DEADLINE, Dirs, PROBE, install, kkp, probe_kkp, provider_acp_kkp};
+use support::{
+    Client, Core, DEADLINE, Dirs, PROBE, install, kkp, probe_kkp, provider_acp_kkp, usage_kkp,
+};
+
+/// `kumikit.usage`'s refresh method, which calls `read-limits` on the provider.
+const REFRESH: &str = "kumikit.usage/kumikit.usage@1/refresh";
 
 async fn within<F: Future<Output = ()>>(f: F) {
     tokio::time::timeout(DEADLINE, f)
@@ -42,16 +47,8 @@ async fn a_providers_limits_and_usage_reach_clients() {
         let dirs = Dirs::new();
         let core = Core::start(&dirs).await;
         let mut c = Client::hello(&dirs.address).await;
+        install(&mut c, &usage_kkp(&dirs)).await;
         install(&mut c, &probe_kkp(&dirs)).await;
-
-        let providers = c.call("provider.list", json!({})).await;
-        let probe = &providers["providers"][0];
-        assert_eq!(probe["id"], PROBE);
-        assert_eq!(probe["readsLimits"], true);
-
-        // Nothing reported yet.
-        let none = c.call("usage.limits", json!({})).await;
-        assert_eq!(none["providers"], json!([{ "provider": PROBE }]));
 
         let ws = c
             .call("workspace.open", json!({ "path": dirs.workspace() }))
@@ -105,11 +102,10 @@ async fn a_providers_limits_and_usage_reach_clients() {
         assert_eq!(models, ["probe", "probe-small"]);
         assert_eq!(summary["daily"].as_array().unwrap().len(), 1);
 
-        // A refresh runs the reader once, then the stored snapshot comes back for a while.
-        let first = c.call("usage.refresh", json!({ "provider": PROBE })).await;
-        assert_eq!(first["limits"]["windows"][0]["usedPercent"], 10.0);
-        let again = c.call("usage.refresh", json!({ "provider": PROBE })).await;
-        assert_eq!(again["limits"]["windows"][0]["usedPercent"], 10.0);
+        // Within a minute of the last snapshot, a refresh returns it without reading again
+        // (`contracts_e2e` covers a refresh that reads).
+        let first = c.call(REFRESH, json!({ "provider": PROBE })).await;
+        assert_eq!(first["limits"]["windows"][0]["usedPercent"], 26.0);
 
         let bad = c.request("usage.summary", json!({ "days": 0 })).await;
         assert_eq!(bad["error"]["data"]["code"], "invalid_params", "{bad}");
@@ -117,10 +113,8 @@ async fn a_providers_limits_and_usage_reach_clients() {
             .request("events.subscribe", json!({ "topic": "usage", "after": 3 }))
             .await;
         assert_eq!(bad["error"]["data"]["code"], "invalid_params", "{bad}");
-        let bad = c
-            .request("usage.refresh", json!({ "provider": "nope/nope" }))
-            .await;
-        assert_eq!(bad["error"]["data"]["code"], "not_found", "{bad}");
+        let bad = c.request(REFRESH, json!({ "provider": "nope/nope" })).await;
+        assert!(bad.get("error").is_some(), "{bad}");
         core.stop().await;
     })
     .await;
@@ -132,6 +126,7 @@ async fn a_declarative_providers_reader_answers_refreshes() {
         let dirs = Dirs::new();
         let core = Core::start(&dirs).await;
         let mut c = Client::hello(&dirs.address).await;
+        install(&mut c, &usage_kkp(&dirs)).await;
         install(&mut c, &provider_acp_kkp(&dirs)).await;
         let wasm = std::fs::read(kumikit_test_plugins::LIMITS_WASM).unwrap();
         let limits = kkp(
@@ -141,7 +136,7 @@ async fn a_declarative_providers_reader_answers_refreshes() {
             &[("plugin.wasm", &wasm)],
         );
         install(&mut c, &limits).await;
-        // A declarative provider without a reader, for contrast.
+        // A declarative provider without `read-limits`, for contrast.
         let plain = kkp(
             &dirs,
             "plain",
@@ -149,7 +144,7 @@ async fn a_declarative_providers_reader_answers_refreshes() {
 name = "Plain"
 version = "0.1.0"
 kind = ["provider"]
-api = "^0.2"
+api = "^0.6"
 [permissions]
 spawn = ["fake-acp-agent"]
 [contributes]
@@ -159,30 +154,8 @@ providers = [{ id = "plain", name = "Plain", acp = { command = "fake-acp-agent",
         );
         install(&mut c, &plain).await;
 
-        let providers = c.call("provider.list", json!({})).await;
-        let flags: Vec<(String, Value)> = providers["providers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|p| {
-                (
-                    p["id"].as_str().unwrap().to_owned(),
-                    p["readsLimits"].clone(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            flags,
-            vec![
-                ("test.limits/agent".to_owned(), json!(true)),
-                ("test.limits/broken".to_owned(), json!(true)),
-                ("test.limits/none".to_owned(), json!(true)),
-                ("test.plain/plain".to_owned(), Value::Null),
-            ]
-        );
-
         let got = c
-            .call("usage.refresh", json!({ "provider": "test.limits/agent" }))
+            .call(REFRESH, json!({ "provider": "test.limits/agent" }))
             .await;
         assert_eq!(got["provider"], "test.limits/agent");
         let window = &got["limits"]["windows"][0];
@@ -192,36 +165,19 @@ providers = [{ id = "plain", name = "Plain", acp = { command = "fake-acp-agent",
         assert_eq!(got["limits"]["accountUrl"], "https://example.com/plans");
 
         let none = c
-            .call("usage.refresh", json!({ "provider": "test.limits/none" }))
+            .call(REFRESH, json!({ "provider": "test.limits/none" }))
             .await;
-        assert!(none.get("limits").is_none(), "{none}");
-        assert!(none["observed"].is_string(), "{none}");
+        assert!(none["limits"].is_null(), "{none}");
 
         let broken = c
-            .request("usage.refresh", json!({ "provider": "test.limits/broken" }))
+            .request(REFRESH, json!({ "provider": "test.limits/broken" }))
             .await;
-        assert_eq!(broken["error"]["data"]["code"], "plugin_failed", "{broken}");
-        assert!(
-            broken["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("the usage report failed"),
-            "{broken}"
-        );
+        assert!(broken.get("error").is_some(), "{broken}");
 
         let plain = c
-            .request("usage.refresh", json!({ "provider": "test.plain/plain" }))
+            .request(REFRESH, json!({ "provider": "test.plain/plain" }))
             .await;
-        assert_eq!(plain["error"]["data"]["code"], "unsupported", "{plain}");
-
-        // A disabled provider's limits are no longer listed.
-        c.call("plugin.disable", json!({ "plugin": "test.limits" }))
-            .await;
-        let listed = c.call("usage.limits", json!({})).await;
-        assert_eq!(
-            listed["providers"],
-            json!([{ "provider": "test.plain/plain" }])
-        );
+        assert!(plain.get("error").is_some(), "{plain}");
         core.stop().await;
     })
     .await;

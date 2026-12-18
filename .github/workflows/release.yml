@@ -543,7 +543,7 @@ jobs:
 
       - name: Check the packages before publishing
         run: |
-          cargo package --locked -p kumikit-plugin -p kumikit-provider -p kumikit-tool
+          cargo package --locked -p kumikit-plugin -p kumikit-provider
           node scripts/npm-packages.mjs check
 
       - uses: rust-lang/crates-io-auth-action@v1

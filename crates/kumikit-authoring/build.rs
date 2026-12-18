@@ -44,7 +44,7 @@ fn main() {
     }
     // The WIT packages the SDK crates carry: the versions plugins build against now.
     let mut wit_dirs = std::collections::BTreeSet::new();
-    for sdk in ["sdk/rust", "sdk/rust-provider", "sdk/rust-tool"] {
+    for sdk in ["sdk/rust", "sdk/rust-provider"] {
         let dir = root.join(sdk).join("wit");
         watch(&dir);
         for e in std::fs::read_dir(&dir).expect("SDK wit folder").flatten() {
@@ -110,14 +110,11 @@ fn main() {
     let minor = |v: &str| v.splitn(3, '.').take(2).collect::<Vec<_>>().join(".");
     let plugin_sdk = version("sdk/rust/Cargo.toml", "version");
     let provider_sdk = version("sdk/rust-provider/Cargo.toml", "version");
-    let tool_sdk = version("sdk/rust-tool/Cargo.toml", "version");
     let vars = [
         ("plugin_sdk_req", minor(&plugin_sdk)),
         ("plugin_sdk_version", plugin_sdk),
         ("provider_sdk_req", minor(&provider_sdk)),
         ("provider_sdk_version", provider_sdk),
-        ("tool_sdk_req", minor(&tool_sdk)),
-        ("tool_sdk_version", tool_sdk),
         (
             "ui_sdk_version",
             version("web/sdk/package.json", "\"version\""),

@@ -20,7 +20,6 @@ pub mod plugins;
 pub mod ports;
 pub mod process;
 pub mod provider;
-pub mod questions;
 pub mod redact;
 pub mod repo;
 pub mod schedule;
@@ -30,6 +29,4 @@ mod turns;
 pub mod usage;
 
 pub use error::{KernelError, KernelResult};
-pub use kernel::{
-    CORE_RESTARTED, Kernel, KernelConfig, KernelStats, PluginTopicMessage, ThreadSubscription,
-};
+pub use kernel::{CORE_RESTARTED, Kernel, KernelConfig, KernelStats, ThreadSubscription};

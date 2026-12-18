@@ -1,10 +1,8 @@
 <!-- An approval: the agent waits until it is answered here or on another client.
-     Forms and structured questions are drawn by the UI kernel's shared form renderer
+     Forms are drawn by the UI kernel's shared form renderer
      (`ctx.ui.renderForm`, ADR 0052 §7). -->
 <script lang="ts">
   import {
-    formValuesToAnswers,
-    questionsToForm,
     type FormHandle,
     type FormSchema,
     type FormValues,
@@ -26,18 +24,16 @@
   let sent = $state<string | undefined>();
 
   const resolved = $derived(item.resolution);
-  const questions = $derived(item.approval.questions ?? []);
-  const explicitForm = $derived(item.approval.form as FormSchema | undefined);
-  const formSchema = $derived<FormSchema | undefined>(
-    explicitForm ?? (questions.length > 0 ? questionsToForm(questions) : undefined),
-  );
+  const formSchema = $derived(item.approval.form as FormSchema | undefined);
   const hasForm = $derived(formSchema !== undefined);
 
   const showSummary = $derived.by(() => {
     if (!hasForm) return true;
     const summary = item.approval.summary.trim();
     if (summary === '') return false;
-    if (questions.length === 1 && questions[0]!.question.trim() === summary) return false;
+    // A single question whose text is the summary needs it once.
+    const fields = Object.values(formSchema!.properties);
+    if (fields.length === 1 && fields[0]!.description?.trim() === summary) return false;
     return true;
   });
 
@@ -68,12 +64,7 @@
   function submitForm(values: FormValues) {
     if (resolved) return;
     sent = 'allow';
-    if (explicitForm) {
-      void run('approval.respond', { approval: item.approval.id, decision: 'allow', values });
-    } else {
-      const answers = formValuesToAnswers(questions, values);
-      void run('approval.respond', { approval: item.approval.id, decision: 'allow', answers });
-    }
+    void run('approval.respond', { approval: item.approval.id, decision: 'allow', values });
   }
 
   function formatValue(val: unknown): string {
@@ -89,15 +80,6 @@
         label: field.title ?? field.description ?? key,
         value: formatValue(item.values?.[key]),
       }));
-    }
-    if (item.answers && item.answers.length > 0) {
-      return questions.map((q) => {
-        const found = item.answers?.find((a) => a.question === q.id);
-        return {
-          label: q.header ?? q.question,
-          value: found ? found.values.join(', ') : '',
-        };
-      });
     }
     return [];
   });

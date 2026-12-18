@@ -1,10 +1,10 @@
 /** Usage statistics and plan limits (ADR 0035): the thread header's meter shows the
- * provider's fullest window, opens the Agent usage dialog on that provider, Refresh reads
- * the limits again, and both pass axe in light and dark. */
+ * provider's fullest window, opens the Agent usage dialog on that provider, Refresh answers
+ * through the usage contract, and both pass axe in light and dark. */
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 
-import { chooseAgent, command, expect, open, test } from './fixtures';
+import { chooseAgent, command, expect, open, SEEDING_TIMEOUT, test } from './fixtures';
 
 test.use({ registry: true });
 
@@ -23,6 +23,10 @@ test('the usage meter opens Agent usage on the thread’s provider', async ({ pa
   await command(page, 'Manage plugins');
   await page.getByRole('region', { name: /On this core/ }).getByRole('button', { name: 'Install from folder…' }).click();
   await page.getByRole('button', { name: 'Grant and enable' }).click();
+  // Refresh is `kumikit.usage`'s, which the core seeds after it is ready.
+  await expect(
+    page.getByRole('region', { name: /On this core/ }).getByRole('listitem').filter({ hasText: 'kumikit.usage · ' }),
+  ).toContainText('Enabled', { timeout: SEEDING_TIMEOUT });
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await kk.pick(kk.project);
   await page.getByRole('navigation', { name: 'Workspaces', exact: true }).getByRole('button', { name: 'Open folder…' }).click();
@@ -51,11 +55,16 @@ test('the usage meter opens Agent usage on the thread’s provider', async ({ pa
     await expect(meter).toBeFocused();
   }
 
-  // Refresh runs the provider's reader (its first read reports 10 %).
+  // Refresh goes through `kumikit.usage@1/refresh`. The turn's snapshot is under 60 s
+  // old, so `kumikit.usage` answers with it instead of running the provider's reader
+  // (05-providers, Usage and limits); the reader itself is covered by the core tests.
   await meter.click();
   const dialog = page.getByRole('dialog', { name: 'Agent usage' });
-  await dialog.getByRole('button', { name: 'Refresh Acme Probe plan limits' }).click();
-  await expect(dialog.getByRole('meter', { name: '5 hours' })).toHaveAttribute('aria-valuenow', '10');
+  const refresh = dialog.getByRole('button', { name: 'Refresh Acme Probe plan limits' });
+  await refresh.click();
+  await expect(refresh).toBeEnabled();
+  await expect(dialog.getByRole('meter', { name: '5 hours' })).toHaveAttribute('aria-valuenow', '86');
+  await expect(page.getByText(/cannot read plan limits/)).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: /^Acme Probe: 5 hours limit 10% used/ })).toBeVisible();
+  await expect(meter).toBeVisible();
 });

@@ -209,7 +209,7 @@ and both sides ignore fields they do not know.
 | `thread.get` | `thread` | `thread`, `turns`, `pendingApprovals`, `queue?` (queued messages in order: `{ id, turn, input, from? }`), `queueHold?` (`stopped`, `failed`, `restarted`), `seq`: a snapshot folded from the log up to `seq` |
 | `thread.send` | `thread`, `input { text, attachments? }` (`attachments`: `{ name, mimeType, data (base64), width?, height? }`, at most 16 files / 4 MiB total decoded) | `turn`, `queued`, `entry?`. One turn runs per thread; a message sent during a turn joins the thread's queue (`entry` names it) and starts after the turns before it. Sending resumes a held queue. See [the queue](03-kernel.md#the-queue). |
 | `thread.cancel` | `thread` | `{}`. Cancels the running turn; queued messages stay and the queue is held (`stopped`). Does nothing if no turn runs. |
-| `thread.respondApproval` | `approval`, `decision`, `answers?` | `{}`. The first answer wins; later answers fail with `conflict`. For approvals with `questions` (since 0.20), `allow` requires `answers` for every question, `allow_always` is refused, and `deny` takes no `answers` (`invalid_params` leaves the approval pending). |
+| `thread.respondApproval` | `approval`, `decision`, `values?` | `{}`. The first answer wins; later answers fail with `conflict`. For an approval with a `form` (since 0.25), `allow` requires `values` that satisfy the form, `allow_always` is refused, and `deny` takes no `values` (`invalid_params` leaves the approval pending); `values` on a plain approval is refused. |
 | `thread.archive` | `thread` | `{}`. Sets `status` to `archived`; no thread event is appended (archiving is not thread content). Fails with `conflict` while a turn runs or waits; an archived thread refuses `thread.send`. |
 | `thread.unarchive` | `thread` | `thread`. Restores an archived thread back to active status and emits `thread.updated`. |
 | `thread.delete` | `thread` | `{}`. Permanently removes a thread and its turns, approvals, and events, ending any idle session, deleting its managed Git worktree directory under `<homeDir>/worktrees/` if no other thread still references it, and emitting `thread.deleted`. Fails with `conflict` while a turn runs or waits. |
@@ -219,7 +219,7 @@ and both sides ignore fields they do not know.
 | `core.activity` | — | `activeTurns`, `readyQueued`, `idle` (`activeTurns === 0 && readyQueued === 0`). Summarises live agent work across all workspaces (including side threads and scheduled turns) so updaters and tools can wait for idle before stopping the core (since 0.10). |
 | `core.stats` | — | `memoryBytes?` (the core process's resident memory; absent where the OS cannot say), `databaseBytes` (the database with its write-ahead log), `activeTurns` (as in `core.activity`), `processes` (programs the core runs now, such as agent CLIs), `uptimeSeconds`. For the client's About page (since 0.14). |
 | `core.shutdown` | `ifIdle?` | `{}`, sent before the core stops. When `ifIdle` is true and any turn is active or an unpaused queued message is ready to start, fails with `conflict` and leaves the core running (since 0.10). Otherwise running turns end as on any stop: the next start ends them as `core_restarted`. |
-| `provider.list` | — | `providers`: `{ id (qualified), name, plugin, icon?, readsLimits? }` for every available provider, read from manifests without activating anything. `icon` (since 0.11) is the manifest icon as a `data:` URL of an SVG or PNG. `readsLimits` (since 0.12) is present and true when a plugin's component exports the plan limits reader for it. |
+| `provider.list` | — | `providers`: `{ id (qualified), name, plugin, icon? }` for every available provider, read from manifests without activating anything. `icon` (since 0.11) is the manifest icon as a `data:` URL of an SVG or PNG. |
 | `provider.models` | `provider` (qualified id) | `models`: `{ id, label, capabilities, options? }`. Activates the provider's plugin; an unknown provider gives `not_found`. `options` (since 0.11) lists the model's settings: `{ id, label, kind?, values: [{ value, label, description? }], default? }` ([05](05-providers.md#model-settings)). |
 | `plugin.install` | Exactly one of `path` on the core's machine (a `.kkp` file, or a directory holding a `plugin.toml`, packed as `kumikit plugin pack` would, and the packed archive's SHA-256 recorded), `package`, the bytes of a `.kkp` in base64 (so a client can install on a core on another machine; limited by the 8 MiB message), and `registry { id, version?, sha256?, registry? }` (`registry`: one index URL to use instead of the core's list), fetched by the core from its registries ([10](10-distribution.md#install)); `replace?` with `path` or `package` (since 0.21, see below) | `plugin`, in state `installed`. Invalid packages and manifests fail with `invalid_params`, listing the problems; an id that is already installed fails with `conflict`; a hash, signature, pinned-key or index mismatch fails with `untrusted`; a registry that cannot be reached with `unavailable`; an id no registry lists with `not_found`. |
 | `plugin.updates` | `refresh?` (revalidate the indexes now) | `updates`: `{ plugin, from, to, registry, requested, widens }` for each installed registry plugin whose registry offers a higher version. Applies nothing. |
@@ -233,8 +233,19 @@ and both sides ignore fields they do not know.
 | `plugin.disable` | `plugin` | `plugin`. Cancels the plugin's running turns and unloads it. |
 | `plugin.uninstall` | `plugin`, `deleteData?` | `{}`. Disables it first; deletes its kv and data directory only if `deleteData` is true. |
 | `usage.summary` | `provider?` (qualified id), `days` (1–400, today included), `tzOffsetMinutes?` (the client's offset from UTC, east positive, −1080 to 1080; default 0) | `totals` (`{ inputTokens, outputTokens, cachedInputTokens, cost?, turns }`), `threads` (threads with a counted turn), `models` (`{ provider, model, …totals }`, most tokens first), `daily` (`{ date, tokens, cost? }`, the client's days, oldest first, days without usage left out). Counts the turns this core ran that reported usage, by the day they started ([03](03-kernel.md#usage)). `inputTokens` includes cached input; `cost` adds up the turns that reported one and is absent when none did. Out-of-range `days` or offset gives `invalid_params`. |
-| `usage.limits` | `provider?` | `providers`: `{ provider, limits?, observed? }` for every available provider in `provider.list` order, or the one asked for (`not_found` if unknown). `limits` is the latest snapshot (`{ plan?, account?, accountUrl?, windows }`, each window `{ id, label, group?, usedPercent (0–100), resetsAt?, model? }`); absent when none was reported or the provider said it has none. `observed` is when it was taken. |
-| `usage.refresh` | `provider` | `{ provider, limits?, observed }`. Asks the provider to read its plan limits now ([05](05-providers.md#usage-and-limits)). Within 60 s of the last refresh of that provider it returns the stored snapshot instead. `unsupported` for a provider without a reader (`ProviderInfo.readsLimits` absent), `plugin_failed` when the reader fails, `not_found` for an unknown provider. |
+
+### Changes in 0.26
+
+Plugin API 0.6 only ([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)).
+Removed, with what replaces them:
+
+- `usage.limits`, `usage.refresh`, the `usage.limits` kind of the `usage` topic and
+  `ProviderInfo.readsLimits`: plan limits are the `kumikit.usage@1` contract's
+  (`contract:kumikit.usage@1/limits` and the `refresh` contract call).
+- `Approval.questions`, `answers` on `thread.respondApproval` and `approval.resolved`, and
+  the `Question` types: approvals carry a `form` and are answered with `values`. Questions
+  stored by an earlier core are turned into forms when the core upgrades its database.
+- The `plugin.topic` kind: plugin topics deliver `bus.message`.
 
 ### Additions in 0.25
 
@@ -346,11 +357,7 @@ The plugin authoring loop ([ADR 0049](../decisions/0049-plugin-authoring-workflo
 ### Additions in 0.20
 
 Structured questions on approvals ([ADR 0047](../decisions/0047-structured-questions-on-approvals.md)):
-
-- `Approval` gains optional `questions`: a list of `{ id, header?, question, options: [{ label, description? }], multiSelect, allowOther }`. Omitted on plain approvals.
-- `thread.respondApproval` gains optional `answers`: `[{ question, values }]`. Required with `allow` when the approval has `questions` (one value for single-select; option labels, plus at most one written answer when `allowOther` is true); refused on plain approvals, on `deny`, and with `allow_always`.
-- `approval.resolved` gains optional `answers`, carrying the accepted answers when an approval with `questions` was resolved with `allow`.
-- Replaced by forms ([Bus, forms and contract calls](#bus-forms-and-contract-calls)); kept through C2 for pre-0.6 adapters.
+`Approval.questions` and `answers`. Removed in 0.26, replaced by forms.
 
 ### Additions in 0.19
 
@@ -451,10 +458,8 @@ Plugin topics and confirmations outside a turn
 
 Usage statistics and plan limits ([ADR 0035](../decisions/0035-usage-statistics-and-plan-limits.md)):
 
-- `usage.summary`, `usage.limits` and `usage.refresh` (above), and the `usage` topic
-  ([below](#usage-topic)).
-- `ProviderInfo` gains `readsLimits?` (present and true when `usage.refresh` can read the
-  provider's plan limits).
+- `usage.summary` (above), and the `usage` topic ([below](#usage-topic)).
+- `usage.limits`, `usage.refresh` and `ProviderInfo.readsLimits` (removed in 0.26).
 - The `usage` event gains `cachedInputTokens?` and `models?` (`{ model, inputTokens,
   outputTokens, cachedInputTokens?, cost? }`, the turn's usage by model; the event's
   totals are their sums).
@@ -647,25 +652,19 @@ can follow it without polling:
 
 | Kind | Data |
 |---|---|
-| `usage.limits` | `{ provider, limits?, observed }`: a provider's new plan limits snapshot, as `usage.limits` returns it |
 | `usage.recorded` | `{ provider, thread }`: a turn added token usage; refetch `usage.summary` if it is shown |
 
 - Like the workspace topic it has no log: `after` must be 0, `head` is 0, and `seq`
   counts from 1 within the subscription.
-- A listener that falls behind gets every provider's `usage.limits` again, so it
-  converges.
-- Plan limits moved to the `contract:kumikit.usage@1/limits` bus topic; `usage.recorded`
-  stays ([Bus, forms and contract calls](#bus-forms-and-contract-calls)).
+- Plan limits are on the `contract:kumikit.usage@1/limits` bus topic
+  ([Bus, forms and contract calls](#bus-forms-and-contract-calls)).
 
 ### Plugin topics
 
 `plugin:<id>/<name>` (core-scoped) and `plugin:<id>/<name>/<workspace>` (workspace-scoped)
 carry live JSON events published by an enabled core plugin (since 0.15;
-[ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md)):
-
-| Kind | Data |
-|---|---|
-| `plugin.topic` | `{ plugin, kind, data }`: `plugin` is the plugin id, `kind` is the plugin-defined event kind, `data` is its JSON payload |
+[ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md)). They are bus
+topics: every event is a `bus.message` ([Bus, forms and contract calls](#bus-forms-and-contract-calls)).
 
 - Every topic must be declared under `[contributes] topics` in the plugin's manifest;
   subscribing to an undeclared topic or disabled plugin fails with `not_found`, and a
@@ -673,11 +672,9 @@ carry live JSON events published by an enabled core plugin (since 0.15;
   with `invalid_params`.
 - Like workspace and usage topics, plugin topics have no log: `after` must be 0
   (otherwise `invalid_params`), `head` is 0, and `seq` counts from 1 within the
-  subscription. Late subscribers read current state through a plugin method.
+  subscription. Retained values are replayed first.
 - Workspace-scoped topics deliver only events published for that workspace; an unknown
   workspace gives `not_found`.
-- Plugin topics are now part of the bus, with retained values and contract topics, and
-  deliver as `bus.message` ([Bus, forms and contract calls](#bus-forms-and-contract-calls)).
 
 The rules below are for thread topics.
 
@@ -697,13 +694,10 @@ Event kinds are listed in [03-kernel.md](03-kernel.md#thread-events).
 ## Bus, forms and contract calls
 
 > **Since protocol 0.25 ([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)).**
-> C3 removes, in one major change, what this replaces: `usage.limits`, `usage.refresh`,
-> the `usage.limits` kind of the usage topic, `ProviderInfo.readsLimits`, the
-> `plugin.topic` kind and the `questions` and `answers` fields.
 
 **Bus topics.** Clients subscribe with `events.subscribe { topic, after: 0 }` to:
 
-- `plugin:<plugin id>/<name>[/<workspace>]`, as today;
+- `plugin:<plugin id>/<name>[/<workspace>]` ([plugin topics](#plugin-topics));
 - `contract:<contract id>/<name>[/<workspace>]`, for example
   `contract:kumikit.usage@1/limits`.
 
@@ -747,5 +741,7 @@ Every message arrives as one kind:
 - The method table and event kinds are versioned together as the protocol version.
 - Adding a method, an optional field or an event kind is a minor change.
 - Removing or changing anything is a major change and needs an ADR.
+- Before 1.0 the major version stays 0: a removal or change, with its ADR, bumps the
+  minor version, and there is no deprecation period (as in 0.26).
 - Contract tests in `kumikit-protocol` replay recorded message fixtures; a change that
   breaks a fixture is a breaking change.

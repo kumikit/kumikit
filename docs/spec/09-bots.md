@@ -13,27 +13,22 @@ in the UI, the plugin API is missing it.
 package kumikit:bot@0.1.0;
 
 interface bot {
-  use kumikit:host/types@0.2.0.{error};
+  use kumikit:host/types@0.6.0.{error};
   run: func() -> result<_, error>;   // long-running; returns when stopped
 }
 
-world plugin {
-  import kumikit:host/log@0.2.0;
-  import kumikit:host/kv@0.2.0;
-  import kumikit:host/secrets@0.2.0;
-  import kumikit:host/settings@0.2.0;
-  import kumikit:host/client@0.2.0;   // the protocol surface, within the bot's grant
+world bot-plugin {
+  include kumikit:plugin/plugin@0.6.0;  // host imports (core.request is the protocol
+                                         // surface, within the bot's grant), rpc, subscriber
   import wasi:http/outgoing-handler@0.2.0;
-  export kumikit:plugin/lifecycle@0.2.0;
-  export kumikit:plugin/commands@0.2.0;
   export bot;
 }
 ```
 
 `run` starts on its own instance when the bot is enabled (`activation.on = ["startup"]`)
 and restarts with the host's backoff if it fails. It long-polls the chat service through
-`wasi:http` ([04](04-plugin-host.md#outgoing-http)) and waits on that request and its
-kernel subscriptions at once (`wasi:io/poll`). The client interface
+`wasi:http` ([04](04-plugin-host.md#outgoing-http)) and gets its thread and workspace subscriptions at
+`subscriber.on-event`. The client interface
 ([03](03-kernel.md#client-interface)) is shared with other plugins that act as clients.
 
 ## Permissions
@@ -56,7 +51,7 @@ workspaces = "linked"      # only the workspaces the user links to this bot
 ## Telegram
 
 A Telegram bot is planned for a milestone after M5. The client interface it needs
-(`kumikit:host/client`, linked workspaces, `from` and `plugin` in the log) is built; the bot
+(`core.request`, linked workspaces, `from` and `plugin` in the log) is built; the bot
 world above is not yet.
 
 ## Webhooks

@@ -200,8 +200,8 @@ describe('pressing a button', () => {
       topic: 'plugin:acme.core/counts/w1',
       seq: 1,
       time: '2026-11-29T10:00:00.000Z',
-      kind: 'plugin.topic',
-      data: { plugin: 'acme.core', kind: 'count', data: { text: '7 PRs', tooltip: '7 open pull requests' } },
+      kind: 'bus.message',
+      data: { publisher: 'acme.core', kind: 'count', data: { text: '7 PRs', tooltip: '7 open pull requests' } },
     });
     flushSync();
     expect(b.textContent?.replace(/\s+/g, ' ').trim()).toBe('7 PRs (Pull requests)');

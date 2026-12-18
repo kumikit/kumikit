@@ -229,7 +229,6 @@ impl Kernel {
             kind: kind.to_owned(),
             summary,
             detail: Some(detail),
-            questions: Vec::new(),
             form: None,
             status: ApprovalStatus::Pending,
         };

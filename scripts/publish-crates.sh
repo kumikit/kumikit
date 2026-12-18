@@ -4,7 +4,7 @@
 # a token from crates.io trusted publishing in CARGO_REGISTRY_TOKEN. Extra arguments go to
 # `cargo publish` (for example `--dry-run`).
 set -eu
-for entry in kumikit-plugin:sdk/rust kumikit-provider:sdk/rust-provider kumikit-tool:sdk/rust-tool; do
+for entry in kumikit-plugin:sdk/rust kumikit-provider:sdk/rust-provider; do
   name=${entry%%:*}
   version=$(sed -n 's/^version = "\(.*\)"/\1/p' "${entry#*:}/Cargo.toml")
   status=$(curl -s -o /dev/null -w '%{http_code}' -A 'kumikit-release (https://github.com/kumikit/kumikit)' \

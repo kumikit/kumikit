@@ -1,6 +1,6 @@
 [package]
 name = "kumikit-test-pty"
-description = "Test plugin: exercises kumikit:host@0.4.0 pty.open"
+description = "Test plugin: exercises pty.open"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

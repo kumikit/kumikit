@@ -1,6 +1,6 @@
 [package]
 name = "kumikit-test-files"
-description = "Test plugin: exercises kumikit:host@0.3.0 files, topics and confirm"
+description = "Test plugin: exercises files, bus topics and events.ask"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -12,7 +12,7 @@ Rules for these files:
   write no relative links. Point to another topic as `kumikit plugin docs <topic>`.
 - Versions come from placeholders the build fills in, so they cannot go stale:
   `{{plugin_api_range}}`, `{{plugin_sdk_req}}`, `{{provider_sdk_req}}`,
-  `{{tool_sdk_req}}`, `{{ui_sdk_version}}`, `{{ui_api_range}}` and `{{wit.<package>}}`
+  `{{ui_sdk_version}}`, `{{ui_api_range}}` and `{{wit.<package>}}`
   (the newest current version of a WIT package). A test fails on an unknown one.
 - Keep each topic short: an agent reads it to do one thing. Detail belongs to the
   machine-readable sources the topic appends (schemas, slots, tokens, WIT).

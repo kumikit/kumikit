@@ -185,7 +185,7 @@ id = "test.acp-retry"
 name = "ACP retry"
 version = "0.1.0"
 kind = ["provider"]
-api = "^0.2"
+api = "^0.6"
 [permissions]
 spawn = ["fake-acp-agent"]
 [contributes]
@@ -332,7 +332,7 @@ id = "test.acp-cl"
 name = "ACP commands and limits"
 version = "0.1.0"
 kind = ["provider"]
-api = "^0.2"
+api = "^0.6"
 [permissions]
 spawn = ["fake-acp-agent"]
 [contributes]

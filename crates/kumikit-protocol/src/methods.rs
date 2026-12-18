@@ -8,8 +8,8 @@ use ts_rs::TS;
 
 use crate::event::{EventNotification, QueueEntry, QueueHold, QueueTrigger};
 use crate::model::{
-    Approval, ApprovalId, Decision, PermissionMode, ProviderLimits, QuestionAnswer, QueueEntryId,
-    Thread, ThreadId, Timestamp, Turn, TurnId, UserInput, Workspace, WorkspaceId,
+    Approval, ApprovalId, Decision, PermissionMode, QueueEntryId, Thread, ThreadId, Timestamp,
+    Turn, TurnId, UserInput, Workspace, WorkspaceId,
 };
 
 /// A request method: name, params and result.
@@ -115,10 +115,6 @@ methods! {
         ProviderList = "provider.list" (Empty) -> ProviderListResult;
         /// `provider.models`: a provider's models; activates its plugin.
         ProviderModels = "provider.models" (ProviderModelsParams) -> ProviderModelsResult;
-        /// `usage.limits`: the latest plan limits each provider reported (since 0.12).
-        UsageLimitsGet = "usage.limits" (UsageLimitsParams) -> UsageLimitsResult;
-        /// `usage.refresh`: asks a provider to read its plan limits now (since 0.12).
-        UsageRefresh = "usage.refresh" (UsageRefreshParams) -> ProviderLimits;
         /// `usage.summary`: token usage and cost of the turns this core ran (since 0.12).
         UsageSummaryGet = "usage.summary" (UsageSummaryParams) -> UsageSummary;
         /// `workspace.list`: open workspaces.
@@ -1032,38 +1028,7 @@ pub struct ProviderInfo {
     /// (since 0.11).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
-    /// Present and true when the provider can read its plan limits on demand, through
-    /// `usage.refresh` (since 0.12).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reads_limits: Option<bool>,
 }
-
-/// Params of `usage.limits`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(optional_fields)]
-pub struct UsageLimitsParams {
-    /// Only this provider (qualified id); every available provider when absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provider: Option<String>,
-}
-
-/// Result of `usage.limits`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageLimitsResult {
-    /// One entry per available provider, in `provider.list` order.
-    pub providers: Vec<ProviderLimits>,
-}
-
-/// Params of `usage.refresh`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageRefreshParams {
-    /// Qualified provider id.
-    pub provider: String,
-}
-
 /// Params of `usage.summary`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -1595,10 +1560,6 @@ pub struct RespondApprovalParams {
     pub approval: ApprovalId,
     /// The answer.
     pub decision: Decision,
-    /// Answers to the approval's questions (ADR 0047): required with `allow` when it has
-    /// questions, refused otherwise.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub answers: Option<Vec<QuestionAnswer>>,
     /// Values for the approval's form (ADR 0052): required with `allow` when it has a
     /// form, refused otherwise and with `allow_always`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

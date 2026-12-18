@@ -66,11 +66,10 @@ description = "Run Claude Code as a Kumikit provider."
 license = "MIT"
 repository = "https://github.com/kumikit/provider-claude"
 kind = ["provider"]                    # provider | tool | bot | integration | ui | theme
-api = "^0.2"                           # kernel plugin API it targets
+api = "^0.6"                           # kernel plugin API it targets
 
 [runtime]
 wasm = "plugin.wasm"                   # or: sidecar = { command = "node", args = ["main.js"] }
-worlds = ["kumikit:provider/plugin@0.2.0"]
 
 [activation]                           # extra triggers; contributions activate implicitly
 on = ["startup"]
@@ -115,8 +114,7 @@ tools = [{ name = "status", title = "Status", description = "…", input = "stat
 
 The manifest is validated at install against the JSON Schema published with the SDK
 (`sdk/schema/plugin-manifest.schema.json`), then checked for what a schema cannot express:
-the `api` range is satisfied by the kernel, every world is one the host supports, the
-runtime file exists in the package, provider ids are unique within the plugin, provider
+the `api` range is satisfied by the kernel, the runtime file exists in the package, provider ids are unique within the plugin, provider
 icons exist in the package as `.svg` or `.png` files of at most 32 KiB, `spawn`
 entries are bare program names (no path separators), limits are within the caps, and
 activation triggers are well formed, names (commands, methods, tools) are unique and well
@@ -124,43 +122,47 @@ formed, files they name exist, a `schedule:` trigger comes with `schedules = tru
 settings field's `x-secret` names a secret in `permissions.secrets`.
 
 `[runtime]` is optional: a plugin without one contributes only delegated providers
-(below). Plugin API 0.6 adds `contributes.contracts`, `permissions.uses` and
-`permissions.subscribe`, and drops `runtime.worlds` ([Plugin API 0.6](#plugin-api-06),
-[ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)); pre-0.6
-manifests (`api = "^0.2"`) remain accepted through adapters until C3 removes them.
+(below). A plugin with providers of its own, provider backends or tools needs a
+component. `contributes.contracts`, `permissions.uses` and `permissions.subscribe` are
+described under [Plugin API 0.6](#plugin-api-06).
+
+A core runs plugin API 0.6 only
+([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)). A manifest
+whose `api` range excludes 0.6, or that still has `runtime.worlds` (an earlier API's
+field), is refused at install and when an installed plugin is read, with what to do:
+update the plugin (`kumikit plugin update`), or rebuild it with the 0.6 SDK. An
+installed plugin refused this way is listed as failed with that message.
 
 ## Interfaces (WIT)
 
 WIT packages live in `wit/`, one directory per published version
-(`wit/kumikit-host@0.2.0/`). They are versioned independently. A published version is
-never changed in place; changes ship as a new version. From 1.0 the host supports the
-previous major version for at least one kernel major release; before 1.0 it links only the
-current 0.x versions (0.2.0 since M5; 0.1.0 plugins must be rebuilt,
-[ADR 0022](../decisions/0022-wit-0-2-and-dropping-0-1.md)). `wit/PUBLISHED` records a hash of
-each published directory, and a test fails if one changes. The packages stay `0.x`
-through M5 and freeze at 1.0.0 after it, before the official registry opens to third
-parties ([ADR 0020](../decisions/0020-interface-freeze-after-m5.md)).
-Every package in the table below is replaced by `kumikit:host@0.6.0` and
-`kumikit:plugin@0.6.0` ([Plugin API 0.6](#plugin-api-06),
-[ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)) and kept through
-adapters until C3 deletes them.
+(`wit/kumikit-host@0.6.0/`). A published version is never changed in place; changes ship
+as a new version. `wit/PUBLISHED` records a hash of each published directory, and a test
+fails if one changes. Before 1.0 the host links only the current version: plugin API 0.6
+is `kumikit:host@0.6.0` (imports) and `kumikit:plugin@0.6.0` (exports and worlds),
+described under [Plugin API 0.6](#plugin-api-06). A component that imports or exports an
+earlier `kumikit:` package is refused at enable with what to do (rebuild it with the 0.6
+SDK). The packages freeze at 1.0.0, before the official registry opens to third parties
+([ADR 0020](../decisions/0020-interface-freeze-after-m5.md)); from 1.0 the host supports
+the previous major version for at least one kernel major release.
 
-Rust guests use one SDK crate per world: `kumikit-plugin` (`sdk/rust`, the base world)
-and `kumikit-provider` (`sdk/rust-provider`, the provider world, sharing the base crate's
-types). A component imports only the interfaces its code calls.
+The host tells the world from the component's exports: one that exports
+`kumikit:plugin/provider@0.6.0` is a `provider-plugin`, any other a `plugin`. A component
+imports only the interfaces its code calls.
 
 ### Rust SDK
 
-The SDK crates are published on crates.io: `kumikit-plugin`, `kumikit-provider` and
-`kumikit-tool` (`sdk/rust-tool`, the tool world). A plugin depends on one of them by
-version (`kumikit-provider = "0.1"`) and builds for `wasm32-wasip2`
+The SDK crates are published on crates.io: `kumikit-plugin` (`sdk/rust`, the `plugin`
+world) and `kumikit-provider` (`sdk/rust-provider`, the `provider-plugin` world, sharing
+the base crate's types). A plugin depends on one of them by version
+(`kumikit-provider = "0.2"`) and builds for `wasm32-wasip2`
 ([ADR 0048](../decisions/0048-publishing-the-plugin-sdks.md)).
 
 - **Versions.** Each crate has its own version, independent of the application. Until
   1.0, a change that can break a plugin bumps the minor version and an additive change the
   patch version. A change to a crate bumps its version in the same commit.
 - **WIT copies.** A crate carries the WIT packages its bindings use in its own `wit/`
-  folder (`sdk/rust/wit/kumikit-host@0.2.0/`, …), because a published crate cannot read
+  folder (`sdk/rust/wit/kumikit-host@0.6.0/`, …), because a published crate cannot read
   the repository's `wit/`. A test fails when a copy differs from `wit/`, a used package
   is missing or an unused one is left; `KUMIKIT_BLESS=1 cargo test -p kumikit-plugin-host
   --test integration sdk_wit` rewrites them.
@@ -168,26 +170,12 @@ version (`kumikit-provider = "0.1"`) and builds for `wasm32-wasip2`
   whose version is not on crates.io yet (`scripts/publish-crates.sh`). CI's
   `sdk-packages` job runs `cargo package` on pull requests that touch them.
 
-| Package | What it is |
-|---|---|
-| `kumikit:host@0.2.0` | Host imports, each gated by permissions: `types`, `log`, `kv`, `secrets`, `events`, `process` (as in 0.1.0), and `settings` (own settings), `timers` (`permissions.schedules`), `client` (`permissions.client` and `workspaces`). |
-| `kumikit:host@0.3.0` | Additive host imports linked for every plugin world ([ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md)): `topics` (publish to declared plugin topics), `files` (gated by `permissions.files`: `list` with `.gitignore`, `stat`, ranged `read`, `write`, `rename`, `remove`, `create-dir`, debounced `watch` with `forward`), and `confirm` (`ask` outside a turn). |
-| `kumikit:host@0.4.0` | Additive host import linked for every plugin world ([ADR 0041](../decisions/0041-kernel-owned-pty-sessions.md)): `pty` (`open`, gated by `permissions.pty`). |
-| `kumikit:host@0.5.0` | Additive host import linked for every plugin world ([ADR 0050](../decisions/0050-checkout-context-and-workspace-search.md)): `search` (`text` content search and `names` fuzzy file search, gated by `permissions.files`). |
-| `kumikit:plugin@0.2.0` | Exports every plugin world has: `lifecycle` (`activate`, `deactivate`), `rpc` (`handle`), `commands` (`run`) and `timers` (`fire`). The Rust SDK's `Plugin` trait answers `not-found` for the ones a plugin does not implement. |
-| `kumikit:provider@0.2.0` | The provider world ([05](05-providers.md)) |
-| `kumikit:models@0.1.0` | Additive provider import (`options.set-options`) for per-model settings during `list-models` ([05](05-providers.md#model-settings), [ADR 0033](../decisions/0033-model-settings-and-provider-icons.md)) |
-| `kumikit:usage@0.1.0` | Plan limits and usage by model ([05](05-providers.md#usage-and-limits), [ADR 0035](../decisions/0035-usage-statistics-and-plan-limits.md)): the `report` import (`emit-limits`, `emit-turn-usage`), linked for every provider, and the `probe` export (`read-limits`) of the `reader` world, which a manifest lists next to `kumikit:provider/plugin@0.2.0` or `kumikit:plugin/plugin@0.2.0` |
-| `kumikit:ask@0.1.0` | Structured questions on approvals ([05](05-providers.md#questions), [ADR 0047](../decisions/0047-structured-questions-on-approvals.md)): the `questions` import (`ask`), linked for every provider |
-| `kumikit:tool@0.1.0` | Tool contribution: `tool.call` ([03](03-kernel.md#tool-gateway)) |
-| `kumikit:threads@0.1.0` | Additive client import for threads: `defer`, `list-queue`, `remove-queued`, `read-events`, `suggest-title` ([ADR 0030](../decisions/0030-thread-agent-tools-plugin.md)) |
-| `kumikit:threads@0.2.0` | 0.1.0 plus `list-models` and `create-thread` with model settings and a bounded permission mode ([03](03-kernel.md#client-interface), [ADR 0034](../decisions/0034-agents-start-threads.md)); the Rust SDK uses it, and the host links both |
-| `kumikit:bot` | The bot world ([09](09-bots.md)), planned for after M5 |
+The bot world ([09](09-bots.md)) is planned for after M5.
 
 Shape of the host interface (abridged; `wit/` is the source):
 
 ```wit
-package kumikit:host@0.2.0;
+package kumikit:host@0.6.0;
 
 interface types {
   enum error-code { permission-denied, not-found, invalid-argument, conflict, cancelled, limit, io, internal }
@@ -268,7 +256,7 @@ host to a loopback test server after the checks; release builds ignore it.
   `process.spawn` needs an acting workspace (its working directory must be inside the
   acting root).
 - Something that must reach a plugin during a call does so through the host import it is
-  blocked in: approval answers return from `events.request-approval`; a cancel makes the
+  blocked in: approval answers return from `events.ask`; a cancel makes the
   blocked import return `cancelled` once.
 - wasmtime runs with async support, the pooling allocator, epoch interruption and a
   `ResourceLimiter`. Defaults: 64 MB linear memory per instance and 10 s per call of
@@ -280,12 +268,12 @@ host to a loopback test server after the checks; release builds ignore it.
   another instance fails with `plugin_failed`.
 - **Compile at enable.** Enabling a plugin compiles its component into the core's
   compilation cache and checks that its imports can be satisfied and its exports match
-  its declared worlds. Activation loads compiled code from the cache. Management
+  the world it exports. Activation loads compiled code from the cache. Management
   operations (install, enable, disable, update, removal) run one at a time, but the
   compile happens before an enable takes its turn, so a slow compile does not hold up
   other operations, such as a user's install while the core seeds its bundled plugins.
 - WASI 0.2 has no native async; long-running work is host-driven: a plugin blocks inside
-  host imports (`read-stdout`, `request-approval`), which are async on the host side.
+  host imports (`read-stdout`, `events.ask`), which are async on the host side.
 - A trap or limit breach fails the current call, marks the plugin `failed`, terminates its
   processes, discards all its instances (their sessions resume on the next turn) and logs
   a warning with the plugin id. The kernel restarts it on the next activation trigger,
@@ -356,17 +344,15 @@ The core keeps each plugin's recent log lines in memory, for `plugin.logs`
   so at install and in the plugin's detail page.
 - `network` is enforced on every outgoing request (above).
 - `tools` lets a provider's sessions get the tool gateway; without it they get none.
-- `client` lists the operations of `kumikit:host/client` (and `kumikit:turn/client`) the
-  plugin may use: `workspaces.list`, `threads.read` (list, get, subscribe),
-  `threads.create`, `threads.send`, `threads.steer`, `threads.cancel`,
-  `approvals.respond`. `workspaces` limits where:
-  `none`, `linked` (the workspaces the user linked to it) or `all`. In plugin API 0.6 the
-  same operations gate protocol methods called through `core.request`
+- `client` lists the protocol operations the plugin may call through `core.request`:
+  `workspaces.list`, `threads.read` (list, get, subscribe), `threads.create`,
+  `threads.send`, `threads.steer`, `threads.cancel`, `approvals.respond`. `workspaces` limits where:
+  `none`, `linked` (the workspaces the user linked to it) or `all`
   ([Plugin API 0.6](#plugin-api-06)).
 - `schedules` lets a plugin run on a schedule (manifest triggers and `timers`).
-- `files` (`read-workspace` or `workspace`) gates `kumikit:host/files@0.3.0`
+- `files` (`read-workspace` or `workspace`) gates `kumikit:host/files`
   ([ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md)) and
-  `kumikit:host/search@0.5.0`
+  `kumikit:host/search`
   ([ADR 0050](../decisions/0050-checkout-context-and-workspace-search.md)):
   `read-workspace` allows `files.list` (with optional `.gitignore` filtering), `stat`, ranged
   `read` (capped at 4 MiB), debounced `watch`, and `search.text` / `search.names`;
@@ -375,10 +361,10 @@ The core keeps each plugin's recent log lines in memory, for `plugin.logs`
   context is set, otherwise the workspace root); paths must be relative to that root (`..`,
   absolute paths, drive prefixes and symlinks that resolve outside the root are refused).
   All filesystem I/O runs on `spawn_blocking`.
-- `topics` (`kumikit:host/topics@0.3.0`) and `confirm` (`kumikit:host/confirm@0.3.0`) need
-  no grant: a plugin can only publish to topics declared under its own id, and `confirm`
-  only asks the user on the calling connection.
-- `pty` (list of bare program names or `"$SHELL"`) gates `kumikit:host/pty@0.4.0.open`
+- `bus.publish` and `events.ask` need no grant: a plugin can only publish to its own
+  `plugin:` topics and to contract topics it provides, and `ask` outside a turn only asks
+  the user on the calling connection.
+- `pty` (list of bare program names or `"$SHELL"`) gates `kumikit:host/pty.open`
   ([ADR 0041](../decisions/0041-kernel-owned-pty-sessions.md)). Shown at install as
   `"can run an interactive shell (\`<program>\`), which runs with your full user access,
   outside the sandbox"`. Opening a PTY requires an acting workspace (`cwd` must stay inside
@@ -387,23 +373,21 @@ The core keeps each plugin's recent log lines in memory, for `plugin.logs`
 
 ### Topics
 
-A plugin publishes live JSON events on topics declared under `[contributes] topics` via
-`topics.publish(name, workspace, kind, data)` (payload capped at 1 MiB). A `watcher`
-resource from `files.watch` can also call `forward(topic)` so debounced batches publish
-directly as kind `"files.changed"` without blocking guest execution. The bus replaces
-these topics, with retained values and subscriptions between plugins
-([Plugin API 0.6](#plugin-api-06)).
+A plugin publishes live JSON events on topics declared under `[contributes] topics`
+(`plugin:<plugin id>/<name>`) with `bus.publish` ([Bus](#bus)). A `watcher` resource from
+`files.watch` can also call `forward(topic)` so debounced batches publish directly as
+kind `"files.changed"` without blocking guest execution.
 
 ### Files
 
-`kumikit:host/files@0.3.0` is the primary way core plugins read and modify workspace files.
+`kumikit:host/files` is the primary way core plugins read and modify workspace files.
 A `watcher` resource from `files.watch` stays owned by the plugin's instance until dropped,
 keeping the instance loaded across idle sweeps and closing OS watch handles automatically
 when dropped, disabled or shut down.
 
 ### Search
 
-`kumikit:host/search@0.5.0` provides two operations, both gated by `permissions.files`
+`kumikit:host/search` provides two operations, both gated by `permissions.files`
 (`read-workspace` or `workspace`) and running on `spawn_blocking`:
 
 - `text(path, options)`: searches files under `path` (`""` or `"."` for the acting checkout
@@ -438,12 +422,9 @@ provider-backends = [{ key = "acp", schema = "acp.schema.json" }]
 
 ## Plugin API 0.6
 
-> **Landed next to pre-0.6 adapters ([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)).**
-> C3 removes the pre-0.6 packages and adapters above and records `kumikit:host@0.6.0` and
-> `kumikit:plugin@0.6.0` in `wit/PUBLISHED`.
-
-Plugin API 0.6 replaces every WIT package above with two, `kumikit:host@0.6.0` and
-`kumikit:plugin@0.6.0`, and adds generic ways for plugins to share data the kernel does
+Decided in [ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md).
+Plugin API 0.6 is two WIT packages, `kumikit:host@0.6.0` and `kumikit:plugin@0.6.0`. It
+replaced every earlier package, and adds generic ways for plugins to share data the kernel does
 not understand: **contracts**, a **bus**, **plugin calls**, **`core.request`** and
 **forms**. Before 1.0 there is no backward compatibility: old interfaces are deleted in
 the release that replaces them, and `wit/PUBLISHED` still forbids editing a published
@@ -463,7 +444,7 @@ payloads are JSON and within the caps.
 ### Manifest
 
 ```toml
-api = "^0.6"                           # no runtime.worlds: the host reads the component's exports
+api = "^0.6"                           # the host reads the world from the component's exports
 
 [contributes]
 contracts = [{ id = "kumikit.usage@1", topics = ["limits"], methods = ["read-limits"] }]
@@ -504,8 +485,7 @@ workspaces = "linked"
 - **Call context.** `call-context` has the `caller` (`kernel`, `client` or
   `plugin(<id>)`, stamped by the host), the acting `workspace`, the `thread` and, for a
   call routed for a provider, the `provider`.
-- One Rust crate per world: `kumikit-plugin` (it absorbs `kumikit-tool`) and
-  `kumikit-provider`.
+- One Rust crate per world: `kumikit-plugin` and `kumikit-provider`.
 
 ### Bus
 

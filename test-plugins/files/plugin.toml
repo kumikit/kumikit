@@ -1,4 +1,4 @@
-# Test plugin exercising kumikit:host@0.3.0 (files, topics, confirm).
+# Test plugin exercising files, bus topics and events.ask.
 id = "test.files"
 name = "Files test"
 version = "0.1.0"

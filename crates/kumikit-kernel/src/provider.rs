@@ -19,8 +19,8 @@ use kumikit_protocol::event::{
 };
 pub use kumikit_protocol::methods::{ModelOption, ModelOptionValue};
 use kumikit_protocol::model::{
-    Approval, ApprovalId, ApprovalStatus, Decision, ModelUsage, ProviderLimits, Question,
-    QuestionAnswer, SlashCommand, ThreadId, Timestamp, TurnId, UsageLimits, UserInput,
+    Approval, ApprovalId, ApprovalStatus, Decision, ModelUsage, SlashCommand, ThreadId, Timestamp,
+    TurnId, UserInput,
 };
 use serde_json::Value;
 use tokio::sync::Notify;
@@ -153,19 +153,6 @@ pub trait Provider: Send + Sync + fmt::Debug {
         approval: ApprovalId,
         decision: Decision,
     ) -> BoxFuture<'_, ProviderResult<()>>;
-    /// Delivers the answers to an approval the provider asked with
-    /// [`EventSink::request_questions`] (ADR 0047), already checked against its questions.
-    /// Like [`Provider::respond_approval`], this can arrive early. Defaults to delivering
-    /// a plain `allow`, for providers that never ask questions.
-    fn respond_answers(
-        &self,
-        session: String,
-        approval: ApprovalId,
-        answers: Vec<QuestionAnswer>,
-    ) -> BoxFuture<'_, ProviderResult<()>> {
-        let _ = answers;
-        self.respond_approval(session, approval, Decision::Allow)
-    }
     /// Delivers the validated form values to an approval asked with
     /// [`EventSink::request_form`] (ADR 0052 §7). Defaults to delivering a plain `allow`.
     fn respond_form(
@@ -182,20 +169,6 @@ pub trait Provider: Send + Sync + fmt::Debug {
     fn cancel(&self, session: String) -> BoxFuture<'_, ()>;
     /// Ends a session.
     fn end_session(&self, session: String) -> BoxFuture<'_, ()>;
-    /// Whether [`Provider::read_limits`] can read the account's plan limits on demand
-    /// (ADR 0035). Defaults to false.
-    fn reads_limits(&self) -> bool {
-        false
-    }
-    /// Reads the account's plan limits now; `None` when the provider has none to show.
-    /// Called only when the user asks (`usage.refresh`).
-    fn read_limits(&self) -> BoxFuture<'_, ProviderResult<Option<UsageLimits>>> {
-        Box::pin(async {
-            Err(ProviderError::new(
-                "this provider cannot read its plan limits",
-            ))
-        })
-    }
 }
 
 /// An event a provider may emit. Kernel-only kinds are not representable.
@@ -503,29 +476,6 @@ impl EventSink {
         self.kernel.append(&self.thread, event).await
     }
 
-    /// Reports the account's plan limits, seen during this turn (ADR 0035). They are
-    /// stored for the provider that runs the turn, replacing its earlier snapshot.
-    // C3: remove
-    pub async fn report_limits(&self, limits: UsageLimits) -> KernelResult<ProviderLimits> {
-        self.check_open()?;
-        let turn = self.turn.clone();
-        let thread = self.thread.clone();
-        let provider = self
-            .kernel
-            .inner
-            .store
-            .read(move |c| {
-                Ok::<_, KernelError>(c.query_row(
-                    "SELECT coalesce(t.provider, th.provider) FROM turns t
-                     JOIN threads th ON th.id = t.thread WHERE t.id = ?1 AND t.thread = ?2",
-                    [turn.as_str(), thread.as_str()],
-                    |r| r.get::<_, String>(0),
-                )?)
-            })
-            .await?;
-        self.kernel.report_limits(&provider, Some(limits)).await
-    }
-
     /// Asks for an approval. The kernel assigns its id and appends
     /// `approval.requested`; the answer arrives through [`Provider::respond_approval`].
     pub async fn request_approval(
@@ -534,30 +484,7 @@ impl EventSink {
         summary: impl Into<String>,
         detail: Option<Value>,
     ) -> KernelResult<ApprovalId> {
-        self.request(kind.into(), summary.into(), detail, Vec::new(), None)
-            .await
-    }
-
-    /// Asks the person questions, as an approval with a form (ADR 0047). The questions
-    /// must pass [`crate::questions::check_questions`] (`invalid_params` otherwise) and
-    /// there must be at least one. Answers arrive through [`Provider::respond_answers`]; a
-    /// decline arrives through [`Provider::respond_approval`] as `deny`.
-    // C3: remove
-    pub async fn request_questions(
-        &self,
-        kind: impl Into<String>,
-        summary: impl Into<String>,
-        detail: Option<Value>,
-        questions: Vec<Question>,
-    ) -> KernelResult<ApprovalId> {
-        if questions.is_empty() {
-            return Err(KernelError::InvalidParams(
-                "ask at least one question".into(),
-            ));
-        }
-        crate::questions::check_questions(&questions)?;
-        let form = crate::forms::questions_to_form(&questions);
-        self.request(kind.into(), summary.into(), detail, questions, form)
+        self.request(kind.into(), summary.into(), detail, None)
             .await
     }
 
@@ -573,7 +500,7 @@ impl EventSink {
         form: Value,
     ) -> KernelResult<ApprovalId> {
         crate::forms::check_form(&form)?;
-        self.request(kind.into(), summary.into(), detail, Vec::new(), Some(form))
+        self.request(kind.into(), summary.into(), detail, Some(form))
             .await
     }
 
@@ -582,7 +509,6 @@ impl EventSink {
         kind: String,
         summary: String,
         detail: Option<Value>,
-        questions: Vec<Question>,
         form: Option<Value>,
     ) -> KernelResult<ApprovalId> {
         self.check_open()?;
@@ -594,7 +520,6 @@ impl EventSink {
             kind,
             summary,
             detail,
-            questions,
             form,
             status: ApprovalStatus::Pending,
         };

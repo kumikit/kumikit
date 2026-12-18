@@ -1,16 +1,16 @@
 //! Paths to the test plugins, built for `wasm32-wasip2` by this crate's build script.
 //! A dev-dependency only; nothing shipped depends on it.
 
-/// The smallest plugin (`test-plugins/hello`): implements `kumikit:plugin/plugin` and
-/// logs on activation.
+/// The smallest plugin (`test-plugins/hello`): implements `kumikit:plugin/plugin@0.6.0`
+/// and logs on activation.
 pub const HELLO_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_TEST_HELLO");
 
 /// A deterministic provider (`test-plugins/probe`): implements
-/// `kumikit:provider/plugin`; the model selects a scenario.
+/// `kumikit:plugin/provider-plugin@0.6.0`; the model selects a scenario.
 pub const PROBE_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_TEST_PROBE");
 
-/// A declarative provider's plan limits reader (`test-plugins/limits`): a base-world
-/// component that also exports `kumikit:usage/probe` (ADR 0035).
+/// A declarative provider's plan limits reader (`test-plugins/limits`): a plugin that
+/// answers the `kumikit.usage@1` contract's `read-limits`.
 pub const LIMITS_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_TEST_LIMITS");
 
 /// The limits test plugin's manifest.
@@ -22,13 +22,13 @@ pub const CLIENT_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_TEST_CLIENT");
 /// The client test plugin's manifest.
 pub const CLIENT_MANIFEST: &str = include_str!("../../client/plugin.toml");
 
-/// A plugin that exercises `kumikit:host@0.3.0` (`files`, `topics`, `confirm`; ADR 0040).
+/// A plugin that exercises `files`, bus topics and `events.ask` (ADR 0040).
 pub const FILES_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_TEST_FILES");
 
 /// The files test plugin's manifest.
 pub const FILES_MANIFEST: &str = include_str!("../../files/plugin.toml");
 
-/// A plugin that exercises `kumikit:host@0.4.0` (`pty.open`; ADR 0041).
+/// A plugin that exercises `pty.open` (ADR 0041).
 pub const PTY_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_TEST_PTY");
 
 /// The PTY test plugin's manifest.
@@ -39,15 +39,6 @@ pub const TOOL_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_TEST_TOOL");
 
 /// The tool test plugin's directory (manifest and schemas).
 pub const TOOL_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tool");
-
-/// A pre-0.6 provider component (`test-plugins/legacy`) exercising the C2 adapters
-/// (`usage`, `session`, `ask`).
-// C3: remove
-pub const LEGACY_WASM: &str = env!("KUMIKIT_TEST_WASM_KUMIKIT_TEST_LEGACY");
-
-/// The pre-0.6 legacy test plugin's manifest.
-// C3: remove
-pub const LEGACY_MANIFEST: &str = include_str!("../../legacy/plugin.toml");
 
 /// The fake agent program (`test-plugins/fake-acp-agent`), built for the host.
 pub const FAKE_ACP_AGENT: &str = env!("KUMIKIT_TEST_BIN_FAKE_ACP_AGENT");

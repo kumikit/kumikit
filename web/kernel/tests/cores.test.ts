@@ -121,11 +121,11 @@ describe('several cores', () => {
     await kernel.commands.run('approval.respond', {
       approval: 'a2',
       decision: 'allow',
-      answers: [{ question: 'auth', values: ['OAuth'] }],
+      values: { auth: 'OAuth' },
     });
     expect(devbox.requests.at(-1)).toMatchObject({
       method: 'thread.respondApproval',
-      params: { approval: 'a2', decision: 'allow', answers: [{ question: 'auth', values: ['OAuth'] }] },
+      params: { approval: 'a2', decision: 'allow', values: { auth: 'OAuth' } },
     });
     devbox.handle('thread.send', () => ({ turn: 'u2', queued: false }));
     await kernel.commands.run('thread.send', { address: { connection: 'devbox', workspace: 'w1', thread: 't1' }, text: 'hi' });

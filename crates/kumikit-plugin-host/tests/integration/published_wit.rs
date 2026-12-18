@@ -111,7 +111,7 @@ fn hash_sees_a_change() {
 
 /// The SDK crates, which carry copies of the WIT packages their bindings use so they
 /// package and publish on their own (`docs/spec/04-plugin-host.md#rust-sdk`).
-const SDK_CRATES: &[&str] = &["sdk/rust", "sdk/rust-provider", "sdk/rust-tool"];
+const SDK_CRATES: &[&str] = &["sdk/rust", "sdk/rust-provider"];
 
 /// The `wit/<package>` paths a crate's sources give to `wit_bindgen::generate!`.
 fn referenced_packages(src: &Path) -> Vec<String> {

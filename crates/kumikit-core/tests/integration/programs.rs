@@ -10,7 +10,7 @@ fn err_code(r: &Value) -> &str {
     r["error"]["data"]["code"].as_str().unwrap_or("")
 }
 
-const MANIFEST: &str = "id = \"test.programs\"\nname = \"Programs\"\nversion = \"0.1.0\"\nkind = [\"provider\"]\napi = \"^0.2\"\n\
+const MANIFEST: &str = "id = \"test.programs\"\nname = \"Programs\"\nversion = \"0.1.0\"\nkind = [\"provider\"]\napi = \"^0.6\"\n\
     [permissions]\nspawn = [\"kk-missing-agent\"]\n\
     [contributes]\nproviders = [{ id = \"agent\", name = \"Agent\", acp = { command = \"kk-missing-agent\" } }]\n";
 

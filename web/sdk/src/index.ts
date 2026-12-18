@@ -15,9 +15,6 @@ import type {
   PermissionMode,
   ProviderInfo,
   ProviderModel,
-  Question,
-  QuestionAnswer,
-  QuestionOption,
   QueueEntry,
   QueueHold,
   QueueTrigger,
@@ -36,9 +33,6 @@ export type {
   PermissionMode,
   ProviderInfo,
   ProviderModel,
-  Question,
-  QuestionAnswer,
-  QuestionOption,
   QueueEntry,
   QueueHold,
   QueueTrigger,
@@ -50,7 +44,7 @@ import type { Slot, TokenName } from './generated';
 
 export type { Slot, TokenName, TokenType } from './generated';
 export { CONTRAST_PAIRS, SDK_VERSION, SLOTS, TOKENS } from './generated';
-export { formValuesToAnswers, isComposing, questionsToForm, tokenVar } from './helpers';
+export { isComposing, tokenVar } from './helpers';
 
 /** Undoes a registration or a mount. */
 export type Dispose = () => void;
@@ -93,7 +87,6 @@ export type TranscriptItem =
       kind: 'approval';
       approval: Approval;
       resolution?: Resolution;
-      answers?: QuestionAnswer[];
       /** Submitted values when the approval carried a JSON Schema `form` (ADR 0052). */
       values?: Record<string, unknown>;
     }
@@ -185,7 +178,7 @@ export interface RendererProps {
   /** The thread the item belongs to. */
   address: ThreadAddress;
   /** Runs a kernel or plugin command, for example `approval.respond` with
-   * `{ approval, decision, answers? }`. */
+   * `{ approval, decision, values? }`. */
   run(command: string, args?: unknown): Promise<unknown>;
 }
 

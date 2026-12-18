@@ -8,7 +8,7 @@ kumikit plugin logs <id> -n 50         # recent log lines (needs a running core)
 ```
 
 - **`check <folder>`** reads only the folder and reports everything `pack` and install
-  would refuse: manifest (core or UI) against its schema and rules, worlds, the files it
+  would refuse: manifest (core or UI) against its schema and rules, the plugin API it targets, the files it
   names, the settings schema and the package layout. Run it after every manifest change.
 - **`add <folder|file.kkp>`** packs a folder (unsigned) and installs it: a core plugin into
   the core (the running one, or the data directory when none runs), a UI plugin into this

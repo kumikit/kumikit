@@ -12,6 +12,16 @@ is about the code.
   `#![allow(clippy::unwrap_used, clippy::expect_used)]`.
 - **Toolchain pin.** `rust-toolchain.toml` pins the version CI uses. It only applies under
   rustup; a system `cargo` earlier on `PATH` ignores it.
+- **Heavy commands go through `scripts/limited.sh`.** A plain workspace build starts one
+  `rustc` per hardware thread. `test-plugins/kumikit-test-plugins/build.rs` runs a second
+  `cargo` (guests and helper programs, release mode) that drops the outer build's jobserver
+  and `CARGO_*` variables, so it adds as many again and ignores `-j` and
+  `CARGO_BUILD_JOBS`. Linkers start their own threads on top, and large debug binaries keep
+  the disk busy. On a 16-thread machine this reached a load of 75 and froze the desktop.
+  `nice` does not prevent it: Linux applies it within a session or control group, not
+  between the build and the desktop. The script sets a CPU affinity mask, which every child
+  process inherits and sizes its pools by. `scripts/desktop/run.sh` passes the mask on to
+  its container, which would not inherit it.
 - **Licences.** `deny.toml` is the enforced allowlist (AGENTS.md list plus `Unicode-3.0`).
   Run `cargo deny check licenses bans sources` after adding a dependency.
 
@@ -130,15 +140,17 @@ is about the code.
 - **`send` runs in its own task**, so the kernel dropping its future on cancel never
   interrupts the guest; the session's `busy` flag tells the grace-period timer whether
   to discard it.
-- **One set of bindings per WIT version.** `runtime/bindings.rs` generates the shared host
-  interfaces once, in `base`, and maps them into `provider` with `with:`; a new world does
-  the same, so one `HostState` impl serves all. `tests/integration/activation.rs` has its own bindgen
-  of the base world, with stubs for the imports hello does not use.
-- **Every world exports `rpc`, `commands` and `timers`.** WIT has no optional exports,
-  so the SDK's `export_plugin!`/`export_provider!` generate a private exports type that
-  forwards to the plugin's `Plugin` impl (`__forward_plugin_exports!`), whose defaults
-  answer `not-found`. `Instance::handle_rpc`/`run_command` set the acting workspace in the
-  store for that one call (`act_for`) and restore it after.
+- **One set of bindings for plugin API 0.6.** `runtime/bindings.rs` generates the host
+  interfaces once, in `plugin`, and maps them into `provider` with `with:`, so one
+  `HostState` impl serves both worlds. `runtime::retired_packages` refuses a component
+  that imports or exports an earlier `kumikit:` package before linking, so the error
+  says what to do instead of naming a missing import.
+- **Every world exports `lifecycle`, `rpc` and `subscriber`.** WIT has no optional
+  exports, so the SDK's `export_plugin!`/`export_provider!` generate a private exports type
+  that forwards to the plugin's `Plugin` impl (`__forward_plugin_exports!`), whose defaults
+  answer `not-found`. Commands, timers and tools arrive through `rpc.handle`
+  (`command/<id>`, `timer/<key>`, `tool/<name>`). `Instance::handle_rpc` sets the acting
+  workspace in the store for that one call (`act_for`) and restores it after.
 - **Outgoing HTTP** (`runtime/outbound.rs`): the policy (`check_target`, `is_public`) is
   pure and unit-tested; `send` resolves, checks every address, then connects (TLS with
   the OS roots, loaded once). `is_supported_scheme` keeps its default so plain `http`
@@ -148,18 +160,16 @@ is about the code.
   limit is per plugin across instances (a process-wide map).
 - **Guest HTTP** is `kumikit_plugin::http` over the `wasip2` crate (wasm32 only); natively
   every call fails, so plugin logic stays testable without it.
-- **The client interface** (`runtime/client.rs`) clones what it checks against
-  (`Access`) out of the store before awaiting: `HostState` is not `Sync`, so a `&self`
-  held across an await makes the host future not `Send`. Its subscription is a
-  `wasmtime_wasi::p2::Pollable` that fills a buffer in `ready`; `next` only drains it and
-  re-checks the workspace. The base world imports `wasi:io/poll` through it, so the base
-  linker adds Kumikit's interfaces one by one (`add_base_imports`) next to wasmtime-wasi's.
-- **`wit/kumikit-host@0.2.0/deps/io.wit`** is WASI's `wasi:io@0.2.12`, copied from
+- **`core.request`** (`runtime/core_request.rs`, checks in `runtime/client.rs`) clones
+  what it checks against (`Access`) out of the store before awaiting: `HostState` is not
+  `Sync`, so a `&self` held across an await makes the host future not `Send`. The linker
+  adds Kumikit's interfaces one by one (`add_imports`) so `wasi:io/poll` (used by file
+  watchers) stays linked once, by wasmtime-wasi.
+- **`wit/kumikit-host@0.6.0/deps/io.wit`** is WASI's `wasi:io@0.2.12`, copied from
   wasmtime-wasi; the published-WIT hash covers `deps/` too.
-- **Additive WIT packages (`kumikit:turn@0.1.0`, `kumikit:threads@0.1.0`,
-  `kumikit:session@0.1.0`):** new host capabilities are added as separate WIT packages
-  imported alongside `0.2.0` rather than modifying published packages in place. Each has its
-  own hash entry in `wit/PUBLISHED`.
+- **A WIT change is a new version.** A published package is never edited in place (its
+  hash is in `wit/PUBLISHED`); before 1.0 the new version replaces the old one in the same
+  release, with no adapters left behind (ADR 0052).
 - **Schedules** (`kumikit-kernel/src/schedule/`): `schedule_tick(now)` holds every timing
   rule and takes the time as an argument, so kernel tests use explicit times and install
   the fake runner with `set_schedule_runner` (without spawning the wall-clock task, which

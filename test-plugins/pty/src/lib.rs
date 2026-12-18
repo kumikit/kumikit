@@ -1,4 +1,4 @@
-//! Test plugin exercising `kumikit:host@0.4.0` (`pty.open`; ADR 0041).
+//! Test plugin exercising `pty.open` (ADR 0041).
 
 use kumikit_plugin::{CallContext, Error, ErrorCode, Plugin, export_plugin, pty};
 use serde_json::{Value, json};
