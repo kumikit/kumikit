@@ -76,3 +76,4 @@ Small, local choices do not need one; a clear commit message is enough.
 | [0050](0050-checkout-context-and-workspace-search.md) | Checkout context and workspace search for core plugins | Accepted |
 | [0051](0051-client-tools-and-webview-automation.md) | Client tools and webview automation | Accepted |
 | [0052](0052-plugin-contracts-bus-and-plugin-calls.md) | Plugin contracts, bus and plugin calls | Accepted |
+| [0053](0053-core-and-client-release-independently.md) | The core and the client release independently | Accepted |
