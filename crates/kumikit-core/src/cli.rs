@@ -954,66 +954,138 @@ pub async fn mcp(target: &Target) -> Result<()> {
     copy_lines(core_read, core_write).await
 }
 
+/// How `kumikit bridge --start` starts a core when none answers: the `kumikit serve`
+/// options a client may pass through (`docs/spec/02-protocol.md#starting-a-core`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StartOptions {
+    /// `--bundled-plugins` for the started core; `None` lets it look next to the binary.
+    pub bundled_plugins: Option<PathBuf>,
+    /// `--exit-when-idle-ms` for the started core; `None` keeps it running.
+    pub exit_when_idle_ms: Option<u64>,
+}
+
 /// `kumikit bridge`: copies JSON-RPC lines between stdin/stdout and the core on this
-/// machine (`docs/spec/02-protocol.md#stdio-over-ssh`). The desktop app runs it over SSH.
-/// When `start` is true and no core is running, starts `kumikit serve` detached first.
-pub async fn bridge(target: &Target, start: bool) -> Result<()> {
+/// machine (`docs/spec/02-protocol.md#stdio-over-ssh`). Clients run it locally and over
+/// SSH. With `start` and no core running, it starts `kumikit serve` detached first and
+/// waits for its `ready` line; when the core refuses to start, its `error` line becomes
+/// the bridge's error.
+pub async fn bridge(target: &Target, start: Option<&StartOptions>) -> Result<()> {
     let stream = match crate::transport::connect(&target.address).await {
         Ok(stream) => stream,
-        Err(_) if start => {
-            let exe = std::env::current_exe().context("locating the kumikit binary")?;
-            let mut child = spawn_detached_serve(&exe, target).context("starting kumikit serve")?;
-            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-            loop {
-                if let Ok(stream) = crate::transport::connect(&target.address).await {
-                    break stream;
-                }
-                if let Ok(Some(status)) = child.try_wait() {
-                    // A concurrent `bridge --start` may have won the data-dir lock and still be
-                    // binding the socket; give it a moment before failing.
-                    for _ in 0..40 {
-                        if let Ok(stream) = crate::transport::connect(&target.address).await {
-                            let (core_read, core_write) = tokio::io::split(stream);
-                            return copy_lines(core_read, core_write).await;
-                        }
-                        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-                    }
-                    bail!(
-                        "the core exited before accepting connections at {} ({status})",
-                        target.address
-                    );
-                }
-                if tokio::time::Instant::now() >= deadline {
-                    bail!(
-                        "started the core, but it did not accept connections at {} within 10 s",
-                        target.address
-                    );
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            }
-        }
-        Err(_) => bail!("no core is running on this machine (at {})", target.address),
+        Err(_) => match start {
+            Some(options) => start_core(target, options).await?,
+            None => bail!("no core is running on this machine (at {})", target.address),
+        },
     };
     let (core_read, core_write) = tokio::io::split(stream);
     copy_lines(core_read, core_write).await
 }
 
-fn spawn_detached_serve(exe: &Path, target: &Target) -> std::io::Result<std::process::Child> {
+/// How long a started core may take to print `ready`.
+const START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Starts `kumikit serve` detached, waits for its first `ready` or `error` line, and
+/// connects to it.
+async fn start_core(target: &Target, options: &StartOptions) -> Result<crate::transport::Stream> {
+    let exe = std::env::current_exe().context("locating the kumikit binary")?;
+    let mut child =
+        spawn_detached_serve(&exe, target, options).context("starting kumikit serve")?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| anyhow!("the started core has no stdout"))?;
+    let address = target.address.clone();
+    let read = tokio::task::spawn_blocking(move || {
+        let line = startup_line(std::io::BufReader::new(stdout), &address);
+        // Reap the core whenever it exits, so it never lingers as a zombie of the bridge.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        line
+    });
+    let started = match tokio::time::timeout(START_TIMEOUT, read).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(e)) => Err(anyhow!("waiting for the core: {e}")),
+        Err(_) => Err(anyhow!(
+            "started the core, but it was not ready within {} s",
+            START_TIMEOUT.as_secs()
+        )),
+    };
+    if let Err(why) = started {
+        // A concurrent `bridge --start` may have won the data-directory lock (ours then
+        // fails on it) and still be binding the socket; use that core if it answers.
+        for _ in 0..40 {
+            if let Ok(stream) = crate::transport::connect(&target.address).await {
+                return Ok(stream);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        return Err(why);
+    }
+    crate::transport::connect(&target.address)
+        .await
+        .with_context(|| format!("cannot connect to the core at {}", target.address))
+}
+
+/// Reads a starting core's stdout until `ready <address>` (started) or `error <message>`
+/// (refused, with the reason) (`docs/spec/02-protocol.md#readiness`).
+fn startup_line(mut out: impl BufRead, address: &str) -> Result<()> {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if out
+            .read_line(&mut line)
+            .context("reading the core's output")?
+            == 0
+        {
+            bail!("the core exited before it was ready");
+        }
+        let text = line.trim_end();
+        if let Some(bound) = text.strip_prefix("ready ") {
+            if bound == address {
+                return Ok(());
+            }
+            bail!("the core is listening at {bound}, not {address}");
+        }
+        if let Some(message) = text.strip_prefix("error ") {
+            let message = message.trim();
+            if message.is_empty() {
+                bail!("the core exited before it was ready");
+            }
+            bail!("{message}");
+        }
+        // `remote <url> <fingerprint>` and anything else come before `ready`.
+    }
+}
+
+fn spawn_detached_serve(
+    exe: &Path,
+    target: &Target,
+    options: &StartOptions,
+) -> std::io::Result<std::process::Child> {
     use std::process::{Command, Stdio};
     let mut cmd = Command::new(exe);
     cmd.arg("serve")
         .arg("--socket")
         .arg(&target.address)
         .arg("--data-dir")
-        .arg(&target.data_dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .arg(&target.data_dir);
+    if let Some(dir) = &options.bundled_plugins {
+        cmd.arg("--bundled-plugins").arg(dir);
+    }
+    if let Some(ms) = options.exit_when_idle_ms {
+        cmd.arg("--exit-when-idle-ms").arg(ms.to_string());
+    }
+    // stdout only until `ready`; logs are not kept (a closed stderr would make the core's
+    // log writes fail once the bridge is gone).
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        // Start a new session so closing the SSH channel (SIGHUP) never stops the core,
-        // and no stdio pipe stays open to keep ssh waiting.
+        // Start a new session so closing the SSH channel (SIGHUP) or the client's process
+        // group never stops the core.
         // SAFETY: `setsid(2)` is async-signal-safe (POSIX) and makes no allocations.
         #[allow(unsafe_code)]
         unsafe {
@@ -1030,6 +1102,9 @@ fn spawn_detached_serve(exe: &Path, target: &Target) -> std::io::Result<std::pro
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        // Leave the client's job object if there is one (a terminal or a test runner), so
+        // closing the client does not kill the core. A job that forbids breaking away
+        // refuses the flag; start inside it then.
         let base = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
         match cmd.creation_flags(base | CREATE_BREAKAWAY_FROM_JOB).spawn() {
             Ok(c) => Ok(c),
@@ -1089,5 +1164,25 @@ where
     tokio::select! {
         r = up => r,
         r = down => r,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_started_core_says_ready_or_why_not() {
+        let read = |text: &str| startup_line(text.as_bytes(), "/tmp/s.sock");
+        assert!(read("ready /tmp/s.sock\n").is_ok());
+        assert!(read("remote wss://127.0.0.1:7463/rpc ab:cd\nready /tmp/s.sock\n").is_ok());
+        let err = |text: &str| read(text).unwrap_err().to_string();
+        assert_eq!(
+            err("error kumikit serve: the data was written by a newer Kumikit\n"),
+            "kumikit serve: the data was written by a newer Kumikit"
+        );
+        assert_eq!(err("error \n"), "the core exited before it was ready");
+        assert_eq!(err(""), "the core exited before it was ready");
+        assert!(err("ready /other.sock\n").contains("/other.sock"));
     }
 }

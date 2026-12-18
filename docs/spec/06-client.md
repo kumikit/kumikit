@@ -29,21 +29,20 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   **Window buttons** setting (`auto` / `show` / `hide`) in Settings → General lets users
   override detection. On undecorated Linux stacking desktops, thin edge strips call
   `startResizeDragging` while not maximized.
-- **Local core.** Looks for the core on the local address ([02](02-protocol.md#local-transport-details)).
-  If an older core is already running and completely idle, the shell sends
-  `core.shutdown { ifIdle: true }` and waits until it releases its socket, data-directory
-  lock and executable before starting the matching bundled core binary and upgrading
-  bundled plugins (busy cores are left running). If no core answers, it starts
-  the core binary bundled with it (never one from `PATH`) as
-  `kumikit serve --bundled-plugins <dir> --exit-when-idle-ms 2000`, detached so running
-  agent turns keep going when the window closes, and waits for its `ready` line; an `error`
-  line instead is shown as why the core did not start. Once all
-  clients disconnect (after the grace window, so page reloads and quick reconnects reuse
-  the core) and no agent turns or ready queued messages remain, the desktop-started core
-  exits cleanly; standalone `kumikit serve`, `--listen`, and SSH-started cores stay up
-  without an idle exit. On app exit the shell closes its bridge connections cleanly. If
-  two windows start a core at once, the second core fails on the data-directory lock and
-  its window connects to the first.
+- **Local core.** The shell reaches the local core the way it reaches an SSH core: it runs
+  the core binary bundled with it (never one from `PATH`) as `kumikit bridge --start
+  --socket <address> --bundled-plugins <dir> --exit-when-idle-ms 2000`, without a window,
+  and the connection is the bridge's stdio ([02](02-protocol.md#starting-a-core)). The
+  bridge starts the core detached when none answers, so running agent turns keep going
+  when the window closes. When the core refuses to start, the connection closes with the
+  bridge's message as the reason. The shell does not compare versions: a running core on
+  another protocol shows as `mismatch` ([State per connection](#state-per-connection)), and nothing else
+  replaces a running core ([ADR 0053](../decisions/0053-core-and-client-release-independently.md)).
+  Once all clients disconnect (after the grace window, so page reloads and quick
+  reconnects reuse the core) and no agent turns or ready queued messages remain, the
+  desktop-started core exits cleanly; standalone `kumikit serve`, `--listen`, and
+  SSH-started cores stay up without an idle exit. On app exit the shell closes its bridge
+  connections cleanly. If two windows start a core at once, both reach the same core.
 - **Connection bridge:** `bridge_connect(profile, channel)` returns a connection id,
   `bridge_send(connection, line)` sends one JSON-RPC message, and `bridge_close(connection)`
   closes it. Incoming messages arrive in order on the channel, followed by a `closed`

@@ -13,6 +13,13 @@ mod windows;
 #[cfg(windows)]
 pub use windows::{Listener, connect};
 
+/// A client connection to a local core.
+#[cfg(unix)]
+pub type Stream = tokio::net::UnixStream;
+/// A client connection to a local core.
+#[cfg(windows)]
+pub type Stream = tokio::net::windows::named_pipe::NamedPipeClient;
+
 /// The current user id (Unix) or 0 (Windows, where it is not used).
 #[cfg(windows)]
 pub fn current_uid() -> u32 {

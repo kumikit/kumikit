@@ -161,7 +161,7 @@ async fn bridge_connect(
         shell.conn_profiles().insert(id.clone(), profile);
         return Ok(id);
     }
-    let (stream, found) = shell
+    let started = shell
         .local_gate
         .connect_or_start(&shell.local)
         .await
@@ -176,12 +176,16 @@ async fn bridge_connect(
     {
         #[allow(clippy::print_stdout)]
         {
-            println!("ui-connected {found:?}");
+            println!("ui-connected");
         }
     }
-    #[cfg(not(feature = "test-hooks"))]
-    let _ = found;
-    let id = shell.bridge.attach(stream, sink);
+    let stderr = started.stderr;
+    let id = shell.bridge.attach_halves(
+        started.stdout,
+        started.stdin,
+        sink,
+        move |reason| async move { stderr.explain_local(reason).await },
+    );
     shell.conn_profiles().insert(id.clone(), LOCAL.to_owned());
     Ok(id)
 }

@@ -1,20 +1,20 @@
-//! The local core: where it listens, and starting it when no core answers
-//! (`docs/spec/06-client.md#shell-rust-kumikit-shell`).
+//! The local core: where it listens, and reaching it (`docs/spec/06-client.md#shell-rust-kumikit-shell`).
 //!
-//! The shell starts only the core binary bundled with it, by absolute path, detached so
-//! it keeps running when the window closes (ADR 0013).
+//! The shell reaches the local core the way it reaches an SSH core: it runs `kumikit
+//! bridge --start` and talks over the bridge's stdio. The bridge starts the core when none
+//! answers (ADR 0053). The shell runs only the core binary bundled with it, by absolute
+//! path (ADR 0013); the core it starts keeps running when the window closes.
 
-use std::io::{self, BufRead, BufReader};
+use std::ffi::OsString;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use kumikit_protocol::local::{Env, Platform, default_address};
-use kumikit_protocol::{APP_VERSION, PROTOCOL_VERSION};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
-use crate::transport::{self, Stream};
+use crate::ssh::{self, SshStream};
+use crate::transport;
 
 /// The core binary's file name.
 pub const CORE_BIN: &str = if cfg!(windows) {
@@ -116,32 +116,15 @@ pub fn host_name() -> String {
     }
 }
 
-/// How a connection to the local core came about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Found {
-    /// A core was already running.
-    Running,
-    /// This call started the core.
-    Started,
-}
-
-/// Errors finding or starting the local core.
+/// Errors reaching the local core.
 #[derive(Debug, thiserror::Error)]
 pub enum LocalError {
     /// The bundled core binary is missing.
     #[error("the core program is missing: {0}")]
     MissingBinary(PathBuf),
-    /// The core could not be started or exited before it was ready.
+    /// `kumikit bridge` could not be started.
     #[error("the core did not start: {0}")]
     Start(String),
-    /// Connecting failed after the core reported it was ready.
-    #[error("cannot connect to the core at {address}: {source}")]
-    Connect {
-        /// The address tried.
-        address: String,
-        /// Why.
-        source: io::Error,
-    },
     /// An application update is shutting down the local core; do not restart it.
     #[error("an update is being installed")]
     Updating,
@@ -162,7 +145,7 @@ impl LocalConnectGate {
     }
 
     /// Connects to or starts the local core unless an update shutdown is active.
-    pub async fn connect_or_start(&self, core: &LocalCore) -> Result<(Stream, Found), LocalError> {
+    pub async fn connect_or_start(&self, core: &LocalCore) -> Result<SshStream, LocalError> {
         if self.is_blocked() {
             return Err(LocalError::Updating);
         }
@@ -211,145 +194,41 @@ impl Drop for LocalShutdownGuard<'_> {
     }
 }
 
-/// Connects to the local core, starting it first if nothing answers.
+impl LocalCore {
+    /// The arguments of `kumikit bridge --start` for this core, exactly.
+    pub fn bridge_args(&self) -> Vec<OsString> {
+        let mut args: Vec<OsString> = vec![
+            "bridge".into(),
+            "--start".into(),
+            "--socket".into(),
+            self.address.clone().into(),
+        ];
+        if let Some(dir) = &self.data_dir {
+            args.extend(["--data-dir".into(), dir.clone().into_os_string()]);
+        }
+        if let Some(dir) = &self.bundled_plugins {
+            args.extend(["--bundled-plugins".into(), dir.clone().into_os_string()]);
+        }
+        if let Some(ms) = self.idle_exit_ms {
+            args.extend(["--exit-when-idle-ms".into(), ms.to_string().into()]);
+        }
+        args
+    }
+}
+
+/// Connects to the local core through `kumikit bridge --start`, which starts the core
+/// first if nothing answers. The connection is the bridge's stdio; why it closed (for
+/// example a core that refused to start) is the bridge's stderr.
 ///
-/// If an older local core is already running and completely idle, it is asked to shut down
-/// (`core.shutdown { ifIdle: true }`) so the app starts its matching bundled core binary and
-/// upgrades bundled plugins. Busy cores (with active turns or ready queued messages) are left
-/// untouched.
-pub async fn connect_or_start(core: &LocalCore) -> Result<(Stream, Found), LocalError> {
-    if let Ok(stream) = transport::connect(&core.address).await {
-        if core.core_bin.is_file() && maybe_restart_older_idle_core(stream, core).await {
-            // The older idle core shut down; fall through to start the bundled binary.
-        } else if let Ok(fresh) = transport::connect(&core.address).await {
-            return Ok((fresh, Found::Running));
-        }
+/// Whether the core speaks this client's protocol is decided by `core.hello` alone: a
+/// core on another protocol shows as `mismatch` in the UI, and no app versions are
+/// compared (ADR 0053).
+pub async fn connect_or_start(core: &LocalCore) -> Result<SshStream, LocalError> {
+    if !core.core_bin.is_file() {
+        return Err(LocalError::MissingBinary(core.core_bin.clone()));
     }
-    let started = {
-        let core = core.clone();
-        tokio::task::spawn_blocking(move || start(&core))
-            .await
-            .map_err(|e| LocalError::Start(e.to_string()))?
-    };
-    match started {
-        Ok(()) => {}
-        // Another window may have started a core at the same moment; ours then fails on
-        // the data-directory lock or the socket. Use theirs if it answers.
-        // The other core holds the lock before it binds, so give it a moment to bind.
-        Err(e) => {
-            for _ in 0..40 {
-                if let Ok(stream) = transport::connect(&core.address).await {
-                    return Ok((stream, Found::Running));
-                }
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            return Err(e);
-        }
-    }
-    transport::connect(&core.address)
-        .await
-        .map(|s| (s, Found::Started))
-        .map_err(|source| LocalError::Connect {
-            address: core.address.clone(),
-            source,
-        })
-}
-
-/// Returns `true` if `running` is a strictly older version than `bundled` (milestone
-/// numbers compare as numbers, see `compare_versions`).
-fn is_older_version(running: &str, bundled: &str) -> bool {
-    let parse = |s: &str| semver::Version::parse(s.trim().trim_start_matches('v')).ok();
-    match (parse(running), parse(bundled)) {
-        (Some(r), Some(b)) => {
-            kumikit_registry::release::compare_versions(&r, &b) == std::cmp::Ordering::Less
-        }
-        _ => false,
-    }
-}
-
-/// Probes an already-running local core via `core.hello`. If it reports an older version than
-/// this desktop build, requests `core.shutdown { ifIdle: true }` and waits for it to stop.
-/// Returns `true` only when the old core accepted shutdown and stopped.
-async fn maybe_restart_older_idle_core(stream: Stream, core: &LocalCore) -> bool {
-    let (read, mut write) = tokio::io::split(stream);
-    let mut lines = tokio::io::BufReader::new(read).lines();
-    let hello = serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "core.hello",
-        "params": {
-            "protocol": PROTOCOL_VERSION.to_string(),
-            "client": { "name": "kumikit-desktop", "version": APP_VERSION }
-        }
-    });
-    if write
-        .write_all(format!("{hello}\n").as_bytes())
-        .await
-        .is_err()
-        || write.flush().await.is_err()
-    {
-        return false;
-    }
-    let Ok(Ok(Some(line))) = tokio::time::timeout(Duration::from_secs(2), lines.next_line()).await
-    else {
-        return false;
-    };
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
-        return false;
-    };
-    let Some(running_ver) = v["result"]["core"]["version"].as_str() else {
-        return false;
-    };
-    if !is_older_version(running_ver, APP_VERSION) {
-        return false;
-    }
-    let shutdown = serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "core.shutdown",
-        "params": { "ifIdle": true }
-    });
-    if write
-        .write_all(format!("{shutdown}\n").as_bytes())
-        .await
-        .is_err()
-        || write.flush().await.is_err()
-    {
-        return false;
-    }
-    let mut accepted = false;
-    while let Ok(Ok(Some(reply))) =
-        tokio::time::timeout(Duration::from_secs(2), lines.next_line()).await
-    {
-        let Ok(msg) = serde_json::from_str::<serde_json::Value>(&reply) else {
-            continue;
-        };
-        if msg["id"] != 2 {
-            continue;
-        }
-        accepted = msg.get("error").is_none();
-        break;
-    }
-    if !accepted {
-        return false;
-    }
-    // Wait for the core to close this connection, then drop our handle and wait until the
-    // transport, `core.lock`, and (on Windows) executable image lock are released.
-    let _ = tokio::time::timeout(Duration::from_secs(2), lines.next_line()).await;
-    drop(write);
-    drop(lines);
-    let data_dir = core.effective_data_dir(Platform::current(), &process_env);
-    wait_until_stopped(
-        &core.address,
-        data_dir.as_deref(),
-        Some(&core.core_bin),
-        Duration::from_secs(5),
-    )
-    .await
-}
-
-fn process_env(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
+    ssh::spawn_args(&core.core_bin, core.bridge_args())
+        .map_err(|e| LocalError::Start(e.to_string()))
 }
 
 /// Waits until the local core has completely exited: its transport no longer accepts
@@ -439,91 +318,6 @@ fn core_binary_is_unlocked(_core_bin: Option<&Path>) -> bool {
     true
 }
 
-/// Starts the core detached and waits for its `ready <address>` line. Blocking.
-fn start(core: &LocalCore) -> Result<(), LocalError> {
-    if !core.core_bin.is_file() {
-        return Err(LocalError::MissingBinary(core.core_bin.clone()));
-    }
-    let mut command = Command::new(&core.core_bin);
-    command.arg("serve").arg("--socket").arg(&core.address);
-    if let Some(dir) = &core.data_dir {
-        command.arg("--data-dir").arg(dir);
-    }
-    if let Some(dir) = &core.bundled_plugins {
-        command.arg("--bundled-plugins").arg(dir);
-    }
-    if let Some(ms) = core.idle_exit_ms {
-        command.arg("--exit-when-idle-ms").arg(ms.to_string());
-    }
-    // stdout only until `ready`; logs are not kept (a closed stderr would make the core's
-    // log writes fail once the shell is gone).
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = spawn_detached(&mut command).map_err(|e| LocalError::Start(e.to_string()))?;
-    let Some(stdout) = child.stdout.take() else {
-        return Err(LocalError::Start("no stdout".into()));
-    };
-    let mut line = String::new();
-    let read = BufReader::new(stdout).read_line(&mut line);
-    // Reap the core whenever it exits, so it never lingers as a zombie of the shell.
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    match read {
-        Ok(n) if n > 0 => startup_line(&line, &core.address),
-        Ok(_) => Err(LocalError::Start(
-            "the core exited before it was ready".into(),
-        )),
-        Err(e) => Err(LocalError::Start(e.to_string())),
-    }
-}
-
-/// Reads the core's first stdout line: `ready <address>`, or `error <message>` when it
-/// could not start (`docs/spec/02-protocol.md`, Readiness).
-fn startup_line(line: &str, address: &str) -> Result<(), LocalError> {
-    let line = line.trim_end();
-    if line == format!("ready {address}") {
-        return Ok(());
-    }
-    match line.strip_prefix("error ") {
-        Some(message) if !message.trim().is_empty() => {
-            Err(LocalError::Start(message.trim().to_owned()))
-        }
-        _ => Err(LocalError::Start(
-            "the core exited before it was ready".into(),
-        )),
-    }
-}
-
-#[cfg(unix)]
-fn spawn_detached(command: &mut Command) -> io::Result<std::process::Child> {
-    use std::os::unix::process::CommandExt;
-    // Its own process group: signals to the shell's group (a terminal's Ctrl+C) do not
-    // reach the core.
-    command.process_group(0).spawn()
-}
-
-#[cfg(windows)]
-fn spawn_detached(command: &mut Command) -> io::Result<std::process::Child> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-    // Leave the shell's job object if there is one (a terminal or a test runner), so
-    // closing the shell does not kill the core. A job that forbids breaking away refuses
-    // the flag; start inside it then.
-    let base = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
-    match command
-        .creation_flags(base | CREATE_BREAKAWAY_FROM_JOB)
-        .spawn()
-    {
-        Ok(child) => Ok(child),
-        Err(_) => command.creation_flags(base).spawn(),
-    }
-}
-
 pub use kumikit_protocol::local::client_data_dir;
 
 /// The current user id (Unix); 0 elsewhere, where the address does not use it.
@@ -553,21 +347,40 @@ mod tests {
     }
 
     #[test]
-    fn the_first_line_says_ready_or_why_not() {
-        assert!(startup_line("ready /tmp/s.sock\n", "/tmp/s.sock").is_ok());
-        let err = |line: &str| match startup_line(line, "/tmp/s.sock") {
-            Err(LocalError::Start(m)) => m,
-            other => panic!("{other:?}"),
+    fn the_bridge_arguments_are_exact() {
+        let core = LocalCore {
+            address: "/tmp/s.sock".into(),
+            core_bin: "/b/kumikit".into(),
+            data_dir: Some("/d".into()),
+            bundled_plugins: Some("/r".into()),
+            idle_exit_ms: Some(2_000),
         };
         assert_eq!(
-            err("error kumikit serve: the data was written by a newer Kumikit\n"),
-            "kumikit serve: the data was written by a newer Kumikit"
+            core.bridge_args(),
+            [
+                "bridge",
+                "--start",
+                "--socket",
+                "/tmp/s.sock",
+                "--data-dir",
+                "/d",
+                "--bundled-plugins",
+                "/r",
+                "--exit-when-idle-ms",
+                "2000"
+            ]
+            .map(OsString::from)
         );
+        let bare = LocalCore {
+            data_dir: None,
+            bundled_plugins: None,
+            idle_exit_ms: None,
+            ..core
+        };
         assert_eq!(
-            err("ready /other.sock\n"),
-            "the core exited before it was ready"
+            bare.bridge_args(),
+            ["bridge", "--start", "--socket", "/tmp/s.sock"].map(OsString::from)
         );
-        assert_eq!(err("error \n"), "the core exited before it was ready");
     }
 
     #[test]
@@ -593,20 +406,6 @@ mod tests {
                 idle_exit_ms: Some(LOCAL_IDLE_EXIT_MS),
             }
         );
-    }
-
-    #[test]
-    fn older_version_comparison() {
-        assert!(is_older_version("0.1.0-m7", "0.1.0-m8"));
-        assert!(is_older_version("0.1.0-m8", "0.1.0-m8.1"));
-        assert!(is_older_version("0.1.0-m8.1", "0.1.0"));
-        assert!(is_older_version("v0.1.0-m8", "0.1.0-m8.1"));
-        assert!(!is_older_version("0.1.0-m8.1", "0.1.0-m8.1"));
-        assert!(!is_older_version("0.1.0-m9", "0.1.0-m8.1"));
-        // An m9 core is older than an m10 desktop app (milestones compare as numbers).
-        assert!(is_older_version("0.1.0-m9.3", "0.1.0-m10.1"));
-        assert!(!is_older_version("0.1.0-m10.1", "0.1.0-m9.3"));
-        assert!(!is_older_version("not-a-version", "0.1.0-m8.1"));
     }
 
     #[test]

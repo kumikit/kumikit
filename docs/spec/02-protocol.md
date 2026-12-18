@@ -86,10 +86,31 @@ Decided in [ADR 0016](../decisions/0016-remote-transport-and-pairing.md).
 
 `kumikit bridge` connects to the local socket (or pipe) of the machine it runs on and
 copies newline-delimited messages between it and its stdin and stdout, with the 8 MiB
-limit. With `--start`, if no core is running on that socket, it starts `kumikit serve`
-detached in its own session (`setsid` on Unix, detached process flags on Windows, `/dev/null`
-stdio so SSH never hangs) and waits until the socket answers before bridging. The desktop
-shell runs it through the system `ssh`; the core sees an ordinary local connection.
+limit. The bridge ends when either side does: the client closed stdin, or the core closed
+the connection (the client then sees stdout end). Clients run it through the system `ssh`
+for SSH cores, and directly for the core on their own machine; either way the core sees an
+ordinary local connection.
+
+#### Starting a core
+
+With `--start`, if no core answers on that socket, the bridge starts `kumikit serve`
+detached in its own session (`setsid` on Unix, detached process flags on Windows; no stdio
+shared with the bridge's caller, so SSH never hangs), waits for its readiness line, then
+bridges. This is how every client starts a core, local or remote
+([ADR 0053](../decisions/0053-core-and-client-release-independently.md)). These options
+pass through to the started `serve`:
+
+| `bridge` option | `serve` option |
+|---|---|
+| `--socket <address>` | `--socket <address>` |
+| `--data-dir <dir>` | `--data-dir <dir>` (default: per platform) |
+| `--bundled-plugins <dir>` | `--bundled-plugins <dir>` (default: next to the binary) |
+| `--exit-when-idle-ms <ms>` | `--exit-when-idle-ms <ms>` |
+
+When the core prints `error <message>` instead of `ready`, the bridge exits with that
+message on stderr, so the client can show why (for example data written by a newer core).
+If another bridge started a core at the same moment, ours fails on the data-directory
+lock and connects to that one.
 
 ### Pairing
 

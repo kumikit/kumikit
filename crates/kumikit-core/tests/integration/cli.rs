@@ -515,6 +515,84 @@ async fn bridge_with_start_launches_a_detached_core_and_reuses_it() {
     .await;
 }
 
+/// What clients rely on when they start a core through the bridge: the serve options
+/// pass through, the bridge ends when the core closes the connection (so the client sees
+/// it), and a core that refuses to start says why on the bridge's stderr.
+#[tokio::test(flavor = "multi_thread")]
+async fn bridge_start_passes_options_ends_with_the_core_and_explains_refusals() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    within(async {
+        let dirs = Dirs::new();
+        let bundled = dirs.data().with_file_name("bundled");
+        std::fs::create_dir_all(&bundled).unwrap();
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_kumikit"))
+            .args(["bridge", "--start", "--socket", &dirs.address, "--data-dir"])
+            .arg(dirs.data())
+            .arg("--bundled-plugins")
+            .arg(&bundled)
+            .args(["--exit-when-idle-ms", "60000"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        stdin
+            .write_all(format!("{}\n", hello_line()).as_bytes())
+            .await
+            .unwrap();
+        let hello: serde_json::Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        assert_eq!(hello["result"]["protocol"], PROTOCOL_VERSION.to_string());
+        stdin
+            .write_all(
+                b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"core.shutdown\",\"params\":{}}\n",
+            )
+            .await
+            .unwrap();
+        let reply: serde_json::Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        assert_eq!(reply["result"], json!({}), "{reply}");
+        // Stdin stays open: the bridge still ends, because the core closed.
+        assert_eq!(lines.next_line().await.unwrap(), None);
+        assert!(child.wait().await.unwrap().success());
+        drop(stdin);
+        while kumikit_core::transport::connect(&dirs.address)
+            .await
+            .is_ok()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        // Wait until the stopped core has released its data, then make it unreadable.
+        let db = loop {
+            let db = rusqlite::Connection::open(dirs.data().join("core.sqlite")).unwrap();
+            if db.pragma_update(None, "user_version", 999).is_ok() {
+                break db;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        };
+        drop(db);
+        let data = dirs.data();
+        let r = kumikit_raw(&[
+            "bridge",
+            "--start",
+            "--socket",
+            &dirs.address,
+            "--data-dir",
+            data.to_str().unwrap(),
+        ])
+        .await;
+        assert!(!r.ok);
+        assert!(
+            r.stderr.contains("newer Kumikit (data schema 999;"),
+            "{}",
+            r.stderr
+        );
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn theme_check_explains_problems_for_files_and_directories() {
     within(async {

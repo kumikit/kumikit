@@ -88,8 +88,8 @@ enum Command {
         #[command(subcommand)]
         action: DevicesAction,
     },
-    /// Copy JSON-RPC lines between stdin/stdout and the core on this machine (what the
-    /// desktop app runs over SSH).
+    /// Copy JSON-RPC lines between stdin/stdout and the core on this machine (what clients
+    /// run to reach a core, locally and over SSH).
     Bridge {
         /// The core's socket (Linux, macOS) or pipe (Windows). Default: per platform.
         #[arg(long)]
@@ -100,6 +100,12 @@ enum Command {
         /// Start the core detached if none is running on this machine, then bridge to it.
         #[arg(long)]
         start: bool,
+        /// With --start: the started core's --bundled-plugins.
+        #[arg(long, requires = "start")]
+        bundled_plugins: Option<PathBuf>,
+        /// With --start: the started core's --exit-when-idle-ms.
+        #[arg(long, value_name = "MS", requires = "start")]
+        exit_when_idle_ms: Option<u64>,
     },
     /// Serve the tool gateway to an agent over stdin/stdout (agents start it; it needs
     /// KUMIKIT_MCP_TOKEN).
@@ -467,7 +473,22 @@ fn main() -> Result<()> {
             socket,
             data_dir,
             start,
-        } => runtime.block_on(async { cli::bridge(&target(socket, data_dir)?, start).await }),
+            bundled_plugins,
+            exit_when_idle_ms,
+        } => {
+            let result = runtime.block_on(async {
+                let options = start.then_some(cli::StartOptions {
+                    bundled_plugins,
+                    exit_when_idle_ms,
+                });
+                cli::bridge(&target(socket, data_dir)?, options.as_ref()).await
+            });
+            // Stdin is read on a blocking thread that only returns with the next line or
+            // the end of input. When the core closed the connection, waiting for it would
+            // keep stdout open and the client would never see the connection end.
+            runtime.shutdown_background();
+            result
+        }
         Command::Mcp { socket } => {
             runtime.block_on(async { cli::mcp(&target(socket, None)?).await })
         }
