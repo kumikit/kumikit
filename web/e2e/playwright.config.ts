@@ -2,7 +2,9 @@ import { defineConfig, devices } from '@playwright/test';
 
 // The browser-test build against a real core through test-plugins/web-relay (M2 plan,
 // Tests). Before running: `node scripts/bundle.mjs` and
-// `cargo build -p kumikit-core -p kumikit-web-relay` (from the repository root).
+// `cargo build -p kumikit-core` and
+// `cargo build --manifest-path crates/kumikit-shell/Cargo.toml -p kumikit-web-relay`
+// (from the repository root).
 export default defineConfig({
   testDir: './tests',
   fullyParallel: true,

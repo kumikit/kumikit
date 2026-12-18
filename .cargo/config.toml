@@ -1,0 +1,6 @@
+# The core workspace (./Cargo.toml) and the client workspace (crates/kumikit-shell) share one
+# target directory, so build outputs keep their paths (target/debug/kumikit-desktop) and
+# common dependencies are compiled once. A relative path here is relative to the repository
+# root. CARGO_TARGET_DIR still overrides it.
+[build]
+target-dir = "target"

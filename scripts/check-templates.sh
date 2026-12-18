@@ -20,7 +20,8 @@ trap cleanup EXIT
 rm -rf "$work"
 mkdir -p "$work"
 if [ "${KUMIKIT_SKIP_BUILD:-0}" != "1" ]; then
-  cargo build -q -p kumikit-core -p kumikit-test-client-store
+  cargo build -q -p kumikit-core
+  cargo build -q --manifest-path crates/kumikit-shell/Cargo.toml -p kumikit-test-client-store
 fi
 kumikit="$root/target/debug/kumikit"
 

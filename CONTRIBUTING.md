@@ -61,8 +61,12 @@ moves the issue to `status: ready`.
 3. Run the checks that apply. The usual ones:
    ```sh
    sh scripts/check-docs.sh
+   # the core workspace (root)
    cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings
    cargo test --workspace
+   # the client workspace (the desktop shell), after the core is built
+   (cd crates/kumikit-shell && cargo fmt --all --check &&
+     cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace)
    npm run check && npm test
    ```
    [AGENTS.md → Verify](AGENTS.md#verify) has the full list, including the end-to-end and

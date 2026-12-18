@@ -2,6 +2,8 @@
 name = "kumikit-test-client-store"
 description = "Test only: installs UI plugin and theme packages into a client plugin store, with the shell's own store code"
 version.workspace = true
+# A member of the client workspace (crates/kumikit-shell): it is built on the shell.
+workspace = "../../crates/kumikit-shell"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -16,4 +18,4 @@ name = "client-store"
 path = "src/main.rs"
 
 [dependencies]
-kumikit-shell = { path = "../../crates/kumikit-shell" }
+kumikit-shell.workspace = true

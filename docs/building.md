@@ -24,6 +24,11 @@ The core alone (`cargo build -p kumikit-core`) needs only Rust and a C compiler.
 needed for the desktop app, the browser client and anything that runs
 `node scripts/bundle.mjs`.
 
+The repository has two Cargo workspaces: the core at the root, and the client (the desktop
+shell) in `crates/kumikit-shell`, with its own `Cargo.lock`. Cargo commands for the shell
+take `--manifest-path crates/kumikit-shell/Cargo.toml` (or run in that directory); both
+workspaces build into `target/` ([01-architecture](spec/01-architecture.md#cargo-workspaces)).
+
 ### Linux
 
 The desktop shell uses the system's WebKitGTK 4.1. On Debian or Ubuntu 22.04 and newer
@@ -116,12 +121,13 @@ Build the core and the shell, then start the shell with the bundle's directories
 installed app finds them next to itself):
 
 ```sh
-cargo build -p kumikit-core -p kumikit-shell
+cargo build -p kumikit-core
+cargo build --manifest-path crates/kumikit-shell/Cargo.toml
 KUMIKIT_UI_DIR="$PWD/target/bundle/ui" \
 KUMIKIT_BUNDLED_UI_PLUGINS="$PWD/target/bundle/ui-plugins" \
 KUMIKIT_BUNDLED_CORE_PLUGINS="$PWD/target/bundle/core-plugins" \
 KUMIKIT_CORE_BIN="$PWD/target/debug/kumikit" \
-  cargo run -p kumikit-shell
+  cargo run --manifest-path crates/kumikit-shell/Cargo.toml -p kumikit-shell
 ```
 
 On Windows the core binary is `target/debug/kumikit.exe`. The app connects to a running
@@ -212,12 +218,14 @@ subsequent steps.
 The full list of checks, with when each applies, is [AGENTS.md → Verify](../AGENTS.md#verify).
 The ones that need more setup:
 
-- **Rust tests:** `cargo test --workspace` (builds the test plugins for `wasm32-wasip2`).
+- **Rust tests:** `cargo test --workspace` for the core (builds the test plugins for
+  `wasm32-wasip2`), then `cargo test --workspace` in `crates/kumikit-shell` for the client
+  (its integration tests start `target/debug/kumikit`, so build the core first).
 - **Web:** `npm run check` and `npm test`.
 - **Browser end-to-end (Playwright, pinned to 1.63.0):** once, `npx playwright install
   chromium webkit` in `web/e2e`; then `node scripts/bundle.mjs && cargo build -p
-  kumikit-core -p kumikit-web-relay -p kumikit-test-registry-fixture -p
-  kumikit-test-plugins` and `npx playwright test` in `web/e2e`.
+  kumikit-core -p kumikit-test-registry-fixture -p kumikit-test-plugins && cargo build
+  --manifest-path crates/kumikit-shell/Cargo.toml -p kumikit-web-relay` and `npx playwright test` in `web/e2e`.
 - **Desktop end-to-end:** Linux, in the container: `sh scripts/desktop/run.sh sh
   scripts/desktop/e2e.sh` after `node scripts/bundle.mjs`. Windows runs it in CI.
 - **Footprint:** `sh scripts/footprint.sh` (release build; core budgets, Linux numbers are

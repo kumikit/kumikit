@@ -8,7 +8,7 @@ set -eu
 budget_kb=$((60 * 1024))
 target=${CARGO_TARGET_DIR:-target}
 cargo build -q --release -p kumikit-core
-cargo build -q --release -p kumikit-shell --features test-hooks
+cargo build -q --release --manifest-path crates/kumikit-shell/Cargo.toml -p kumikit-shell --features test-hooks
 work=$(mktemp -d /tmp/kkfXXXX)
 chmod 700 "$work"
 # The shell leaves its core running; stop the cores and wait for them to exit before
