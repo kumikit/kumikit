@@ -24,7 +24,8 @@ test('the main screens have no axe violations, light and dark', async ({ page, k
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await kk.pick(kk.project);
   await page.getByRole('navigation', { name: 'Workspaces', exact: true }).getByRole('button', { name: 'Open folder…' }).click();
-  await expect(modelButton(page)).toBeVisible();
+  // The model list shows once the core has enabled its bundled agent backend.
+  await expect(modelButton(page)).toBeVisible({ timeout: SEEDING_TIMEOUT });
   await page.getByLabel('Message').fill('Say hello');
   await page.getByLabel('Message').press('Enter');
   await expect(page.getByRole('log', { name: 'Transcript' })).toContainText(' out');
