@@ -68,6 +68,7 @@ import { SlotRegistry } from './slots/registry.svelte';
 import { ThemeEngine, variantKey, type ThemeVariant } from './theme/engine.svelte';
 import { parseThemeFile, parseThemeObject } from './theme/file';
 import { ThreadStore } from './threads/store.svelte';
+import { CoreUpdates } from './updates/core-updates.svelte';
 import { UpdateManager } from './updates/updates.svelte';
 import { pushRecent } from './ui/model-picker';
 
@@ -176,6 +177,8 @@ export class Kernel {
   readonly corePlugins: CorePlugins;
   readonly registries: Registries;
   readonly updates: UpdateManager;
+  /** Each core's own updates (`core.update.*`). */
+  readonly coreUpdates = new CoreUpdates();
   main = $state.raw<MainView>({ kind: 'tab' });
   /** Core plugins' commands for the active tab's core. */
   readonly coreCommands: CoreCommands;

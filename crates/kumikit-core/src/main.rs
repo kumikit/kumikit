@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use kumikit_core::paths::{self, Platform};
-use kumikit_core::serve::{Ready, RemoteOptions, ServeOptions, serve};
+use kumikit_core::serve::{Exit, Ready, RemoteOptions, ServeOptions, serve};
 use kumikit_core::{cli, transport};
 
 /// Kumikit core: a headless server for working with coding agents.
@@ -52,6 +52,10 @@ enum Command {
         /// incompatible with --listen.
         #[arg(long, value_name = "MS", conflicts_with = "listen")]
         exit_when_idle_ms: Option<u64>,
+        /// Never replace this binary through `core.update.apply`: the core is updated
+        /// together with the app that bundles it.
+        #[arg(long)]
+        no_self_update: bool,
         /// Test only: milliseconds to authenticate a remote connection.
         #[arg(long, hide = true)]
         pre_auth_ms: Option<u64>,
@@ -106,6 +110,9 @@ enum Command {
         /// With --start: the started core's --exit-when-idle-ms.
         #[arg(long, value_name = "MS", requires = "start")]
         exit_when_idle_ms: Option<u64>,
+        /// With --start: the started core's --no-self-update.
+        #[arg(long, requires = "start")]
+        no_self_update: bool,
     },
     /// Serve the tool gateway to an agent over stdin/stdout (agents start it; it needs
     /// KUMIKIT_MCP_TOKEN).
@@ -399,6 +406,7 @@ fn main() -> Result<()> {
             tls_key,
             web,
             exit_when_idle_ms,
+            no_self_update,
             pre_auth_ms,
             keepalive_ping_ms,
             keepalive_idle_ms,
@@ -433,6 +441,7 @@ fn main() -> Result<()> {
                 bundled_plugins,
                 remote,
                 exit_when_idle_ms.map(std::time::Duration::from_millis),
+                no_self_update,
             ))
         }
         Command::Plugin {
@@ -475,11 +484,13 @@ fn main() -> Result<()> {
             start,
             bundled_plugins,
             exit_when_idle_ms,
+            no_self_update,
         } => {
             let result = runtime.block_on(async {
                 let options = start.then_some(cli::StartOptions {
                     bundled_plugins,
                     exit_when_idle_ms,
+                    no_self_update,
                 });
                 cli::bridge(&target(socket, data_dir)?, options.as_ref()).await
             });
@@ -693,6 +704,7 @@ async fn run_serve(
     bundled_plugins: Option<PathBuf>,
     remote: Option<RemoteOptions>,
     exit_when_idle: Option<std::time::Duration>,
+    no_self_update: bool,
 ) -> Result<()> {
     let platform = Platform::current();
     let data_dir = match data_dir {
@@ -709,6 +721,7 @@ async fn run_serve(
         bundled_plugins,
         remote,
         exit_when_idle,
+        no_self_update,
     };
     let ready = std::cell::Cell::new(false);
     let result = serve(
@@ -726,7 +739,11 @@ async fn run_serve(
     {
         announce_error(e);
     }
-    result
+    match result? {
+        Exit::Stopped => Ok(()),
+        Exit::Restart(exe) => kumikit_core::update::spawn_restarted(&exe)
+            .with_context(|| format!("restarting into {}", exe.display())),
+    }
 }
 
 /// Prints `error <message>` instead of `ready` when startup fails, so whoever started the

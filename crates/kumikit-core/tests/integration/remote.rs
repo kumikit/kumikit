@@ -376,6 +376,36 @@ async fn revoking_a_device_closes_its_connections() {
     .await;
 }
 
+/// Binary replacement stays off the network (ADR 0032 point 4, ADR 0053): a paired device
+/// sees that the core updates itself but gets `permission_denied` for `core.update.apply`,
+/// whatever it asks for, and nothing is checked or downloaded first.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paired_device_cannot_apply_a_core_update() {
+    within(async {
+        let dirs = Dirs::new();
+        let (core, info) = Core::start_remote(&dirs, &[], false).await;
+        let (token, _) = pair(&dirs, &info, "laptop").await;
+        let mut r = Remote::login(&info, &token).await;
+        let hello = r.hello().await;
+        assert!(
+            hello["capabilities"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("updates")),
+            "{hello}"
+        );
+        for params in [
+            json!({"version": "99.0.0"}),
+            json!({"version": "0.0.1", "ifIdle": false, "allowDowngrade": true}),
+        ] {
+            let res = r.request("core.update.apply", params).await;
+            assert_eq!(err_code(&res), "permission_denied", "{res}");
+        }
+        core.stop().await;
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn browsers_wrong_paths_and_old_tls_are_refused() {
     within(async {

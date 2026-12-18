@@ -360,9 +360,11 @@ placeholders filled in at build time.
   remote access on.
 - `kumikit devices list` and `kumikit devices revoke <id>` manage paired devices, through
   the running core or, when none runs, on the data directory.
-- `kumikit bridge [--start]` copies JSON-RPC lines between stdin/stdout and the local
-  core; the desktop app runs it over SSH. `--start` starts `kumikit serve` detached first
-  when no core is running.
+- `kumikit bridge [--start [--bundled-plugins <dir>] [--exit-when-idle-ms <ms>]
+  [--no-self-update]]` copies JSON-RPC lines between stdin/stdout and the local core;
+  clients run it locally and over SSH. `--start` starts `kumikit serve` detached first
+  when no core is running, passing those options on
+  ([02](02-protocol.md#starting-a-core)).
 
 All take `--socket` (and `devices` and `bridge` take `--data-dir`).
 
@@ -490,6 +492,18 @@ Kumikit publishes a signed `release.json` manifest (with a sibling `release.json
   exists. When invoked through
   AppImage CLI forwarding (`APPIMAGE` set and the running binary lives under `APPDIR`),
   `kumikit update` verifies and atomically replaces the AppImage file itself.
+- **Core updates.** A serving core updates itself through the protocol
+  (`core.update.check`, `core.update.apply`, [02](02-protocol.md#core-updates)), with the
+  same code as `kumikit update`: the same signed channel and verification, the same
+  downgrade rule (it knows its own data schema), the same idle gate as
+  `core.shutdown { ifIdle }`, and the same atomic replacement of the binary and bundled
+  plugins. Then it restarts into the new binary with the same arguments, and clients
+  reconnect. Any client shows the check for any core it is connected to (the desktop's
+  **Cores** view, per connection); only local and SSH connections install. A core started
+  with `kumikit serve --no-self-update` refuses to install: the desktop starts its bundled
+  core that way, because the desktop app updates it (until the desktop only seeds a core,
+  [ADR 0053](../decisions/0053-core-and-client-release-independently.md)). So does a core
+  in an AppImage or in a directory it cannot write (a system package).
 - **SSH remote sync.** When connecting over SSH to a machine where `kumikit` is missing or on a
   different version ([ADR 0032](../decisions/0032-ssh-remote-core-sync.md)), the desktop app can
   download and verify the matching `kumikit` archive locally and stream it over `ssh` into

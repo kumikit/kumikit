@@ -14,6 +14,8 @@ mod client_api;
 mod client_interface;
 mod commands;
 mod contracts_e2e;
+#[cfg(unix)]
+mod core_update;
 mod defer;
 mod dev_loop;
 mod exit_m4;

@@ -31,7 +31,7 @@ pub use registry::{
     add_by_id, is_package_path, lock_export, lock_import, registry_add, registry_list,
     registry_remove, search, update,
 };
-pub use update::{UpdateOptions, replace_binary, self_update};
+pub use update::{UpdateOptions, self_update};
 
 /// Where the core is.
 #[derive(Debug, Clone)]
@@ -962,6 +962,8 @@ pub struct StartOptions {
     pub bundled_plugins: Option<PathBuf>,
     /// `--exit-when-idle-ms` for the started core; `None` keeps it running.
     pub exit_when_idle_ms: Option<u64>,
+    /// `--no-self-update` for the started core.
+    pub no_self_update: bool,
 }
 
 /// `kumikit bridge`: copies JSON-RPC lines between stdin/stdout and the core on this
@@ -1076,41 +1078,15 @@ fn spawn_detached_serve(
     if let Some(ms) = options.exit_when_idle_ms {
         cmd.arg("--exit-when-idle-ms").arg(ms.to_string());
     }
+    if options.no_self_update {
+        cmd.arg("--no-self-update");
+    }
     // stdout only until `ready`; logs are not kept (a closed stderr would make the core's
     // log writes fail once the bridge is gone).
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // Start a new session so closing the SSH channel (SIGHUP) or the client's process
-        // group never stops the core.
-        // SAFETY: `setsid(2)` is async-signal-safe (POSIX) and makes no allocations.
-        #[allow(unsafe_code)]
-        unsafe {
-            cmd.pre_exec(|| {
-                rustix::process::setsid().map_err(std::io::Error::from)?;
-                Ok(())
-            });
-        }
-        cmd.spawn()
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-        // Leave the client's job object if there is one (a terminal or a test runner), so
-        // closing the client does not kill the core. A job that forbids breaking away
-        // refuses the flag; start inside it then.
-        let base = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
-        match cmd.creation_flags(base | CREATE_BREAKAWAY_FROM_JOB).spawn() {
-            Ok(c) => Ok(c),
-            Err(_) => cmd.creation_flags(base).spawn(),
-        }
-    }
+    crate::detach::spawn(&mut cmd)
 }
 
 /// Copies lines between stdin/stdout and a core connection until either side ends.

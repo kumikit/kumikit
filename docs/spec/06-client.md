@@ -409,6 +409,13 @@ one tab opens in the right place.
   one.
 - A tab or link naming a removed profile shows that the core was removed and opens
   nothing.
+- **Core updates.** In the Cores view, each connected core whose `core.hello` lists
+  `updates` has **Check for core update** (`core.update.check`). When a newer release is
+  available and the check says `canApply`, **Update core to <version>** installs it
+  (`core.update.apply`, [02](02-protocol.md#core-updates)); the row shows the
+  `core.update.progress` phases, then the new version once the connection is back.
+  Otherwise it shows the core's `reason` (for the desktop's own core: it is updated with
+  the app). A busy core keeps the update available and says why.
 
 ## Browser client
 

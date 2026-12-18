@@ -34,6 +34,19 @@ pub struct ServeOptions {
     /// disconnected for this grace period and no agent turns or ready queued messages
     /// remain. Used by the desktop app so the local core stops when the last window closes.
     pub exit_when_idle: Option<Duration>,
+    /// `--no-self-update`: the core is updated with the app that bundles it, so
+    /// `core.update.apply` refuses (`docs/spec/10-distribution.md#core-updates`).
+    pub no_self_update: bool,
+}
+
+/// How `serve` ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Exit {
+    /// Stopped: a signal, `core.shutdown`, or the idle exit.
+    Stopped,
+    /// `core.update.apply` installed a new binary: start it (with the same arguments) now
+    /// that this core has released its socket and data directory.
+    Restart(PathBuf),
 }
 
 /// Remote access settings for one run (`docs/spec/02-protocol.md#remote-transport`).
@@ -62,12 +75,13 @@ pub struct Ready {
 pub const DATABASE: &str = "core.sqlite";
 
 /// Runs the core. Calls `on_ready` once connections are accepted, and returns after
-/// `shutdown` resolves (or a client calls `core.shutdown`) and the kernel has closed.
+/// `shutdown` resolves (or a client calls `core.shutdown` or `core.update.apply`) and the
+/// kernel has closed.
 pub async fn serve(
     options: ServeOptions,
     on_ready: impl FnOnce(&Ready),
     shutdown: impl Future<Output = ()>,
-) -> io::Result<()> {
+) -> io::Result<Exit> {
     crate::stats::mark_start();
     prepare_data_dir(&options.data_dir)?;
     // A second core on this data directory fails here, before it binds or touches the
@@ -102,6 +116,9 @@ pub async fn serve(
     info.registry = Some(Arc::new(crate::registry::CoreRegistry::new(
         &options.data_dir,
         &crate::paths::process_env,
+    )));
+    info.updates = Some(Arc::new(crate::update::CoreUpdates::current(
+        options.no_self_update,
     )));
     let remote_task = remote.map(|(tcp, tls, state)| {
         let state = Arc::new(state);
@@ -193,7 +210,11 @@ pub async fn serve(
     let _ = stop_tx.send(true);
     kernel.close().await;
     wait_clients_closed(&info, Duration::from_millis(500)).await;
-    Ok(())
+    Ok(info
+        .updates
+        .as_ref()
+        .and_then(|u| u.take_restart())
+        .map_or(Exit::Stopped, Exit::Restart))
 }
 
 /// Waits briefly for active RPC connection tasks to finish dropping their transport handles

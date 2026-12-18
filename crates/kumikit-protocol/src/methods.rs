@@ -111,6 +111,12 @@ methods! {
         CoreStats = "core.stats" (Empty) -> CoreStatsResult;
         /// `core.shutdown`: stop the core; with `ifIdle: true`, refuses while agents are busy.
         CoreShutdown = "core.shutdown" (ShutdownParams) -> Empty;
+        /// `core.update.check`: the core checks its signed release channel for a newer
+        /// release of itself (since 0.27; capability `updates`).
+        CoreUpdateCheck = "core.update.check" (CoreUpdateCheckParams) -> CoreUpdateCheckResult;
+        /// `core.update.apply`: the core installs a release of itself, then restarts into
+        /// it. Local connections only (since 0.27; capability `updates`).
+        CoreUpdateApply = "core.update.apply" (CoreUpdateApplyParams) -> CoreUpdateApplyResult;
         /// `provider.list`: available providers, from manifests, without activating any.
         ProviderList = "provider.list" (Empty) -> ProviderListResult;
         /// `provider.models`: a provider's models; activates its plugin.
@@ -289,6 +295,9 @@ methods! {
         /// `core.pluginsChanged`: the enabled plugins or their available contributions
         /// changed; the full new list.
         CorePluginsChanged = "core.pluginsChanged" (PluginsChanged);
+        /// `core.update.progress`: a `core.update.apply` is downloading, installing or
+        /// restarting the core, or failed; sent to every client (since 0.27).
+        CoreUpdateProgress = "core.update.progress" (CoreUpdateProgressParams);
         /// `confirm.requested`: a plugin method or command on this connection asks the
         /// user to confirm an action (since 0.15).
         ConfirmRequested = "confirm.requested" (ConfirmRequest);
@@ -356,6 +365,129 @@ pub struct ShutdownParams {
     /// any unpaused queued message is ready to start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub if_idle: Option<bool>,
+}
+
+/// A release channel the core follows for its own updates (since 0.27).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateChannel {
+    /// Tested releases (`X.Y.Z`).
+    Stable,
+    /// Daily builds of `main` (`X.Y.Z-nightly.YYYYMMDD`).
+    Nightly,
+}
+
+/// Params of `core.update.check` (since 0.27).
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct CoreUpdateCheckParams {
+    /// The channel to check. Default: the channel of the running core's version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<UpdateChannel>,
+}
+
+/// Whether the core can move back to an older stable release (since 0.27).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct CoreDowngradeOffer {
+    /// True when the release reads the core's data and has a binary for its platform.
+    pub allowed: bool,
+    /// Why not, when not allowed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Result of `core.update.check` (since 0.27).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct CoreUpdateCheckResult {
+    /// The running core's version.
+    pub current_version: String,
+    /// The latest signed release on `channel`.
+    pub latest_version: String,
+    /// True when `latestVersion` is newer than `currentVersion`.
+    pub update_available: bool,
+    /// The channel that was checked.
+    pub channel: UpdateChannel,
+    /// Release tag, for example `v0.2.0`.
+    pub tag: String,
+    /// Publication time (RFC 3339).
+    pub published_at: String,
+    /// Link to the release notes.
+    pub notes_url: String,
+    /// Short summary of the release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    /// Whether this connection may install it with `core.update.apply`: a local
+    /// connection to a core that can replace its own binary.
+    pub can_apply: bool,
+    /// Why not, when `canApply` is false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Present when a nightly core checked stable and stable is older: moving back to it
+    /// (`core.update.apply { allowDowngrade }`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub downgrade: Option<CoreDowngradeOffer>,
+}
+
+/// Params of `core.update.apply` (since 0.27).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct CoreUpdateApplyParams {
+    /// The version to install: the `latestVersion` a check returned. The core checks
+    /// again and refuses if the channel's latest release is another one.
+    pub version: String,
+    /// The channel it came from. Default: the channel of the running core's version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<UpdateChannel>,
+    /// When true (the default), fail with `conflict` while any turn is active or an
+    /// unpaused queued message is ready to start, as `core.shutdown { ifIdle }` does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub if_idle: Option<bool>,
+    /// Install `version` even though it is older: a nightly moving back to stable, when
+    /// that release reads the core's data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_downgrade: Option<bool>,
+}
+
+/// Result of `core.update.apply`, sent before the core restarts (since 0.27).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreUpdateApplyResult {
+    /// The version installed; the core runs it once clients reconnect.
+    pub version: String,
+}
+
+/// What a `core.update.apply` is doing (since 0.27).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CoreUpdatePhase {
+    /// Downloading and verifying the signed release archive.
+    Downloading,
+    /// Replacing the core's binary and bundled plugins.
+    Installing,
+    /// Installed; the core is closing every connection and restarting.
+    Restarting,
+    /// The update stopped; the core keeps running the old version.
+    Failed,
+}
+
+/// Params of `core.update.progress` (since 0.27).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct CoreUpdateProgressParams {
+    /// The phase.
+    pub phase: CoreUpdatePhase,
+    /// The version being installed.
+    pub version: String,
+    /// Why, when `phase` is `failed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 /// Params of `auth.pair`.

@@ -195,11 +195,14 @@ impl Drop for LocalShutdownGuard<'_> {
 }
 
 impl LocalCore {
-    /// The arguments of `kumikit bridge --start` for this core, exactly.
+    /// The arguments of `kumikit bridge --start` for this core, exactly. The core is
+    /// started with `--no-self-update`: it is bundled with the app and updated with it,
+    /// until the app only seeds a core (#131).
     pub fn bridge_args(&self) -> Vec<OsString> {
         let mut args: Vec<OsString> = vec![
             "bridge".into(),
             "--start".into(),
+            "--no-self-update".into(),
             "--socket".into(),
             self.address.clone().into(),
         ];
@@ -360,6 +363,7 @@ mod tests {
             [
                 "bridge",
                 "--start",
+                "--no-self-update",
                 "--socket",
                 "/tmp/s.sock",
                 "--data-dir",
@@ -379,7 +383,8 @@ mod tests {
         };
         assert_eq!(
             bare.bridge_args(),
-            ["bridge", "--start", "--socket", "/tmp/s.sock"].map(OsString::from)
+            ["bridge", "--start", "--no-self-update", "--socket", "/tmp/s.sock"]
+                .map(OsString::from)
         );
     }
 
