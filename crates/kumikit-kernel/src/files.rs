@@ -1,5 +1,5 @@
 //! Shared workspace file listing and fuzzy path ranking used by both
-//! `workspace.files.list` and `kumikit:host@0.5.0/search.names` (ADR 0050).
+//! `workspace.files.list` and `kumikit:host/search.names` (ADR 0050).
 
 use std::path::{Path, PathBuf};
 

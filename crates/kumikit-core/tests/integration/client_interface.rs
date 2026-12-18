@@ -233,7 +233,7 @@ async fn a_client_plugin_acts_only_where_it_may_and_is_recorded() {
     .await;
 }
 
-/// `kumikit:threads@0.2.0` (ADR 0034): models with settings, threads created with
+/// Starting threads through `core.request` (ADR 0034): models with settings, threads created with
 /// settings, and permission modes bounded by `full_access` and the origin thread.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_plugin_creates_threads_with_settings_and_bounded_modes() {

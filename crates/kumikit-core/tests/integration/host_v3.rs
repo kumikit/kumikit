@@ -1,6 +1,6 @@
-//! End-to-end tests for `kumikit:host@0.3.0`: workspace files (permissions, path escapes,
+//! End-to-end tests for workspace files (permissions, path escapes,
 //! `.gitignore`, ranged reads, writes, watches), plugin topics (workspace filtering) and
-//! confirmations outside a turn (`ADR 0040`).
+//! confirmations outside a turn (`events.ask`; ADR 0040).
 
 use std::fs;
 use std::path::Path;

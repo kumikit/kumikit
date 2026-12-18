@@ -1,4 +1,4 @@
-# Test plugin exercising kumikit:host@0.4.0 (pty.open; ADR 0041).
+# Test plugin exercising pty.open (ADR 0041).
 id = "test.pty"
 name = "PTY test"
 version = "0.1.0"

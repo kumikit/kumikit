@@ -1,5 +1,5 @@
 //! End-to-end tests for checkout context (`thread` on workspace-scoped plugin calls and
-//! `command.run`) and `kumikit:host@0.5.0` (`search.text`, `search.names`, denied path;
+//! `command.run`) and `kumikit:host/search` (`search.text`, `search.names`, denied path;
 //! ADR 0050).
 
 use std::fs;

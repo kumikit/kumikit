@@ -60,8 +60,8 @@ Approval  { id, thread, turn, kind, summary, detail, status }
 | `tool.output` | `turn`, `call`, `chunk` | provider, or the kernel |
 | `tool.finished` | `turn`, `call`, `ok`, `result?` | provider, or the kernel |
 | `file.changed` | `turn`, `path`, `diff?` | provider |
-| `approval.requested` | `approval` (with optional `questions` for structured forms, [ADR 0047](../decisions/0047-structured-questions-on-approvals.md)) | provider, or the kernel for gateway calls (kind `tool`) |
-| `approval.resolved` | `approval`, `decision` (`allow`, `allow_always`, `deny`, `cancelled`), `by?` (the paired device that answered; absent for local and SSH connections and for cancellations), `plugin?` (the plugin that answered through the client interface), `answers?` (for an `allow` on an approval with `questions`) | kernel |
+| `approval.requested` | `approval` (with an optional `form`, [Forms](#forms)) | provider, or the kernel for gateway calls (kind `tool`) |
+| `approval.resolved` | `approval`, `decision` (`allow`, `allow_always`, `deny`, `cancelled`), `by?` (the paired device that answered; absent for local and SSH connections and for cancellations), `plugin?` (the plugin that answered through `core.request`), `values?` (for an `allow` on an approval with a `form`) | kernel |
 | `usage` | `turn`, `inputTokens` (including cached input), `outputTokens`, `cost?`, `cachedInputTokens?`, `models?` (the same usage by model: `{ model, inputTokens, outputTokens, cachedInputTokens?, cost? }`; the totals are their sums). The turn's total so far: a later one replaces an earlier one. | provider |
 | `turn.ended` | `turn`, `outcome` (`done`, `cancelled`, `failed`), `error?` | kernel |
 | `plugin.event` | `plugin`, `kind`, `data` | any plugin, namespaced |
@@ -139,20 +139,11 @@ Decided in [ADR 0035](../decisions/0035-usage-statistics-and-plan-limits.md).
 - **Summary.** `usage.summary` adds up the rows whose turn started in the period. A row
   with a breakdown counts per model, and a row without one counts under its own model.
   `daily` groups by the client's local days, from its UTC offset.
-- **Limits.** The kernel keeps each provider's latest plan limits snapshot
-  (`provider_limits`), from a provider's report during a turn or from a refresh, and
-  announces each one on the `usage` topic. A snapshot is tidied before it is stored:
-  - percentages are clamped to 0–100, and a NaN is refused;
-  - there are at most 32 windows;
-  - texts are cut to 200 bytes;
-  - reset times must be RFC 3339;
-  - an account URL is kept only if it is `https`.
-- **Refresh.** `usage.refresh` calls the provider's reader at most once per 60 s
-  (concurrent calls wait for one read). Nothing reads limits on a timer.
-- Plan limits live in the `kumikit.usage@1` contract and the bundled `kumikit.usage`
-  plugin ([Bus, plugin calls and `core.request`](#bus-plugin-calls-and-corerequest),
-  [ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)); the kernel
-  limits methods stay only until C3 removes them.
+- **Plan limits** are not the kernel's: they live in the `kumikit.usage@1` contract and
+  the bundled `kumikit.usage` plugin ([Bus, plugin calls and `core.request`](#bus-plugin-calls-and-corerequest),
+  [ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)). The kernel's
+  earlier `provider_limits` snapshots were moved into the bus's retained store, and data
+  schema 23 drops the table.
 
 ## Storage
 
@@ -264,7 +255,7 @@ Decided in [ADR 0035](../decisions/0035-usage-statistics-and-plan-limits.md).
 - Every refused spawn is logged with the plugin id and the reason.
 - **PTY sessions** ([ADR 0041](../decisions/0041-kernel-owned-pty-sessions.md)): the
   supervisor also opens interactive pseudo-terminal sessions via `portable-pty` (Unix PTYs
-  and Windows ConPTY) when a plugin calls `kumikit:host/pty@0.4.0.open`. Each session is
+  and Windows ConPTY) when a plugin calls `kumikit:host/pty.open`. Each session is
   checked against `permissions.pty` (`"$SHELL"` for the user's login shell or a bare
   program name) and the acting workspace, builds its environment from the supervisor
   allow-list plus `TERM` (default `xterm-256color`), `COLORTERM`, the search `PATH`, and plugin-supplied
@@ -277,25 +268,20 @@ Decided in [ADR 0035](../decisions/0035-usage-statistics-and-plan-limits.md).
 ## Client interface
 
 A plugin granted `permissions.client` operations can act like a client through
-`kumikit:host/client` (and `kumikit:turn/client` for `threads.steer`): list workspaces,
-read, create, send to and steer threads, cancel turns and answer approvals. The kernel checks each call against the
+`core.request` ([below](#corerequest)): list workspaces, read, create, send to and steer
+threads, cancel turns and answer approvals. The kernel checks each call against the
 operations granted and against `permissions.workspaces`: `none`, `linked` (only the
 workspaces the user linked to the plugin with `plugin.setWorkspaces`) or `all`. Messages a
 plugin sends carry `from { plugin }` in `turn.started`; approvals it answers carry
-`plugin` in `approval.resolved`; it cannot answer `allow_always`. Subscriptions are
-resources with a `wasi:io` pollable, so a plugin can wait on several things at once.
-`core.request` replaces this interface, with the same grants
-([Bus, plugin calls and `core.request`](#bus-plugin-calls-and-corerequest)); pre-0.6
-adapters route the legacy imports through it until C3 removes them.
+`plugin` in `approval.resolved`; it cannot answer `allow_always`. Thread and workspace
+subscriptions deliver to the plugin's `subscriber.on-event`.
 
-`kumikit:threads@0.2.0` adds to this:
+Starting threads (`threads.create`):
 
-- `list-models(provider)` (`threads.create`): the provider's models and their settings,
-  as in `provider.models`.
-- `create-thread(request)` (`threads.create`): a thread with `provider`, `model`,
-  `title`, model settings (`options`, checked against the model as in `thread.create`)
-  and `permission-mode`. All are optional. The permission mode is bounded
-  ([ADR 0034](../decisions/0034-agents-start-threads.md),
+- `provider.models` gives the provider's models and their settings.
+- `thread.create` makes a thread with `provider`, `model`, `title`, model settings
+  (`options`, checked against the model) and `permissionMode`. All are optional. The
+  permission mode is bounded ([ADR 0034](../decisions/0034-agents-start-threads.md),
   [ADR 0038](../decisions/0038-spawned-threads-ux-and-defaults.md)):
   - `origin` names the thread the plugin acts for. During a gateway `tool.call` it is
     always the calling thread: left out, it is that thread, and naming any other thread
@@ -331,7 +317,7 @@ Decided in [ADR 0024](../decisions/0024-schedules.md).
 - Schedules are rows in the core database with their next run, so a restart needs no
   replay. One scheduler task sleeps until the earliest enabled next run and wakes on
   changes; with no enabled schedule it arms no timer.
-- When one is due the kernel activates the plugin and calls `kumikit:plugin/timers.fire`.
+- When one is due the kernel activates the plugin and calls `rpc.handle("timer/<key>")`.
   It does not fire while its previous call is still running (`skipped`). A time skipped
   by a DST change runs as if the clocks had not moved (02:30 becomes 03:30); a repeated
   hour runs once, at its first occurrence.
@@ -349,7 +335,7 @@ Decided in [ADR 0025](../decisions/0025-tool-gateway.md).
 
 - Plugins contribute tools in their manifest (`[[contributes.tools]]`: `name`, `title`,
   `description`, `input` schema file, `effect = "read" | "write"`, default `write`) and
-  serve them with the `kumikit:tool/tool.call` export. Listing tools activates nothing.
+  serve them in `rpc.handle` as `tool/<name>`. Listing tools activates nothing.
   A tool's MCP name is `<plugin id with "." and "-" as "_">__<name>`, at most 64
   characters.
 - A provider session gets an MCP server only if its plugin (the contributing plugin, for a
@@ -420,26 +406,22 @@ proxy, which dials loopback, can reach.
 Decided in [ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md).
 
 - Outside an agent turn, a plugin method (`<plugin>/<method>`) or command (`command.run`)
-  can call `kumikit:host/confirm.ask(summary, detail)` to ask the user before performing a
+  can call `events.ask(kind, summary, detail, form?)` to ask the user before performing a
   destructive action (for example deleting a file or merging a pull request).
 - No manifest permission is needed because the call only asks the user.
-- The core sends a `confirm.requested` notification (`{ id, plugin, summary, detail? }`)
-  on the client connection that started the call and waits for `confirm.respond { id,
-  confirmed }` on that same connection. Plugin method and command calls run concurrently
+- The core sends a `confirm.requested` notification (`{ id, plugin, summary, detail?,
+  form? }`) on the client connection that started the call and waits for
+  `confirm.respond { id, confirmed, values? }` on that same connection. Plugin method and command calls run concurrently
   with the connection's read loop so `confirm.respond` and other RPCs are never blocked.
 - The UI kernel shows a confirmation dialog naming the plugin, `summary` and optional
   `detail`. Answering Confirm sends `confirmed: true`; cancelling sends `confirmed: false`.
 - When called with no client attached (for example from a schedule) or when the calling
-  connection closes before answering, `confirm.ask` fails with `cancelled`.
-- `events.ask` replaces `confirm.ask`, with an optional form
-  ([Bus, plugin calls and `core.request`](#bus-plugin-calls-and-corerequest)); the
-  pre-0.6 `confirm.ask` adapter routes through the same dialog path until C3 removes it.
+  connection closes before answering, `ask` fails with `cancelled`.
+- With a form, Confirm sends its values ([Forms](#forms)).
 
 ## Bus, plugin calls and `core.request`
 
 > **Since plugin API 0.6 ([ADR 0052](../decisions/0052-plugin-contracts-bus-and-plugin-calls.md)).**
-> Replaces the kernel's plan limits, the client interface and confirmations above; C3
-> removes the superseded pre-0.6 paths and adapters.
 
 The kernel routes and stores data it does not understand. It names no contract
 ([04](04-plugin-host.md#plugin-api-06)).
@@ -473,8 +455,8 @@ The kernel routes and stores data it does not understand. It names no contract
   | `kernel:turn.finished` | `turn.ended` is appended | `{ thread, turn, outcome, error? }` |
   | `kernel:usage` | a `usage` event updates its turn's row in `usage_records` | `{ thread, turn, provider, model, inputTokens, outputTokens, cachedInputTokens?, cost?, models? }`, the turn's total so far |
 
-  Usage statistics stay in the kernel ([Usage](#usage)); plan limits move to the
-  `kumikit.usage@1` contract and the bundled `kumikit.usage` plugin, which also keeps the
+  Usage statistics stay in the kernel ([Usage](#usage)); plan limits are the
+  `kumikit.usage@1` contract's and the bundled `kumikit.usage` plugin, which also keeps the
   60 s refresh interval.
 
 ### Plugin calls
@@ -495,8 +477,8 @@ The kernel routes and stores data it does not understand. It names no contract
 
 ### `core.request`
 
-`core.request(method, params)` calls a protocol method as the plugin. It replaces the
-[client interface](#client-interface); each method needs one of today's
+`core.request(method, params)` calls a protocol method as the plugin, for the
+[client interface](#client-interface); each method needs one of the
 `permissions.client` operations and acts only in the workspaces `permissions.workspaces`
 allows:
 
@@ -523,8 +505,8 @@ allows:
 
 ### Forms
 
-`events.ask(kind, summary, detail, form?)` replaces `request-approval`, `questions.ask`
-and `confirm.ask`.
+`events.ask(kind, summary, detail, form?)` asks the user for an approval, answers to
+questions, or a confirmation.
 
 - **Inside a turn** it is an approval with the lifecycle above: `approval.requested` with
   an optional `form`, first answer wins, cancelled with the turn. Without a form the
@@ -539,9 +521,10 @@ and `confirm.ask`.
   unique options) or boolean, with `title`, Markdown `description`, `default` and
   `x-other` (accept a written answer). At most 16 options per field and 4096 bytes per
   text; other keywords are refused. Values are an object keyed by field; the kernel
-  checks them against the form and leaves the request pending when they fail. The
-  questions of [ADR 0047](../decisions/0047-structured-questions-on-approvals.md) map
-  onto this one to one.
+  checks them against the form and leaves the request pending when they fail. Upgrading
+  to data schema 23 turns the structured questions an earlier core stored
+  ([ADR 0047](../decisions/0047-structured-questions-on-approvals.md)) into forms, and
+  their answers into values.
 
 ## Remote directory browsing
 

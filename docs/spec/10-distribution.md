@@ -270,7 +270,7 @@ The authoring loop ([ADR 0049](../decisions/0049-plugin-authoring-workflow.md)):
   binary) or one from a registry is never replaced. `add` never trusts inline code: the
   app asks for trust before it runs. The app then picks up the new files with **Reload**.
 - `check <folder>` reports every problem `pack` and install would find, all at once: the
-  manifest (core or UI) against its JSON Schema and rules, the worlds, the files it names
+  manifest (core or UI) against its JSON Schema and rules, the plugin API it targets, the files it names
   (component, icons, entry, settings schema, which must describe an object) and the
   package layout. It exits non-zero when there is any. It reads only the folder.
 - `logs <id> [-n <lines>]` prints the plugin's recent log lines from the running core
@@ -345,7 +345,7 @@ placeholders filled in at build time.
   stays in the CLI, so the plugin needs no file access.
 - CI keeps this true: unit tests check that every topic resolves with no placeholder
   left, that embedded versions equal the SDK crates' and `@kumikit/ui-sdk`'s, that the
-  templates depend on those versions and name current worlds and real tokens;
+  templates depend on those versions and name the current plugin API and real tokens;
   `scripts/check-docs.sh` checks that every topic has a guide; and
   `scripts/check-templates.sh` runs `init`, `check`, the project's `build.sh` (build and
   pack, signed) and install for every template kind.

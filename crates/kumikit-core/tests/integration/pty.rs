@@ -1,4 +1,4 @@
-//! Integration tests for M10 Phase C (`kumikit:host@0.4.0` `pty.open`, `pty.*` protocol
+//! Integration tests for M10 Phase C (`kumikit:host/pty.open`, `pty.*` protocol
 //! methods, `pty:<id>` scrollback reattach, disable cleanup, and remote-access opt-in;
 //! ADR 0041).
 

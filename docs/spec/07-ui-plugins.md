@@ -43,7 +43,7 @@ it is in, whose `placement` says which (since 0.1.9).
 
 ## Versions
 
-The UI SDK is at **0.1.15** (0.1.0 plus sandboxed panels in 0.1.1, `CommandResult`
+The UI SDK is at **0.1.17** (0.1.0 plus sandboxed panels in 0.1.1, `CommandResult`
 and `x-secret` secret names in 0.1.2, the thread queue in `ThreadView` in 0.1.3,
 steering transcript items plus `ThreadView.notSteered` in 0.1.4, per-turn attribution,
 `ThreadView.switches` plus `handoff` transcript items in 0.1.5, `ctx.ui.pickModel`
@@ -54,12 +54,15 @@ with Move to…, declarative `composer.button`/`statusbar.button` for panels, an
 `ctx.ui.openExternal` in 0.1.9, `PanelButton.topic` live text updates in 0.1.10,
 `ViewHandle.setCaptureKeys` with `Ctrl+Shift+Escape` release in 0.1.11,
 `ctx.ui.webview` and `ctx.ui.openPort` with the `[ui] webview` and `ports` grants in
-0.1.12, `answers` on approval transcript items with `Question`/`QuestionOption`/`QuestionAnswer`
-re-exports in 0.1.13, and `ctx.composer` (`insert`/`register`), panel bridge `thread`
+0.1.12, `answers` on approval transcript items with the `Question` types in 0.1.13 (removed
+in 0.1.17), and `ctx.composer` (`insert`/`register`), panel bridge `thread`
 injection and `composer.insert` for `inspector.tab`/`sidebar.section`/`view` panels, and
 `ViewProps.thread` in 0.1.14, and [client tools](#client-tools) (`ctx.tools.handle`,
 `[[contributes.tools]]`), page automation on `WebviewHandle` with the `[ui] automate`
-grant, and `ctx.ui.listPorts` in 0.1.15) and freezes at 1.0 after M5,
+grant, and `ctx.ui.listPorts` in 0.1.15, forms, contract calls and contract topics in
+0.1.16, and in 0.1.17 the removal of `answers`, the `Question` types,
+`questionsToForm` and `formValuesToAnswers`: approvals carry a `form` and are answered
+with `values`) and freezes at 1.0 after M5,
 before the official registry opens to third parties
 ([ADR 0014](../decisions/0014-ui-sdk-versioning.md),
 [ADR 0020](../decisions/0020-interface-freeze-after-m5.md)). A UI plugin's `api` is a
@@ -173,7 +176,7 @@ Decided in [ADR 0019](../decisions/0019-sandboxed-panels.md).
 - **Buttons.** A button entry has `id`, `title` (its accessible name and the title of what
   it opens), an optional `icon` (an `.svg` in the package, drawn in the text color as a
   mask), `text` (next to the icon, up to 40 characters), `tooltip`, an optional `topic`
-  (`{ plugin, name, scope? }`, where `plugin` is in `requires.core`; `plugin.topic` events
+  (`{ plugin, name, scope? }`, where `plugin` is in `requires.core`; `bus.message` events
   whose `data` carries `{ text?, tooltip? }` update the button's text and tooltip live),
   and `opens`:
   `{ in = "popover" }` (next to the button), `{ in = "dialog", size = "small" }` (or

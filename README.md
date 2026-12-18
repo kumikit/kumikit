@@ -20,9 +20,8 @@ The name comes from *kumiko*, Japanese woodwork in which a lattice is assembled 
 small pieces without nails.
 
 > **Status:** `v0.1.0` (early, pre-1.0). Milestones M0–M10 are done: the core,
-> WebAssembly plugins (WIT 0.2.0, `kumikit:host@0.4.0`, `kumikit:tool@0.1.0`,
-> `kumikit:turn@0.1.0`, `kumikit:threads@0.2.0`, `kumikit:usage@0.1.0`,
-> `kumikit:session@0.1.0` and the MCP tool gateway), schedules, durable queues, steering,
+> WebAssembly plugins (plugin API 0.6: `kumikit:host@0.6.0` and `kumikit:plugin@0.6.0`,
+> with contracts, a bus, plugin calls and forms, and the MCP tool gateway), schedules, durable queues, steering,
 > provider handoff, deferred and repeating messages, forks and agent-started side threads,
 > usage statistics and plan limits, plugin view tabs, placements, popovers/dialogs, files,
 > PTY terminals, native child browser webviews and local port proxy, login-shell `PATH` and

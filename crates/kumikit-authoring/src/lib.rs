@@ -98,7 +98,7 @@ pub fn version(name: &str) -> Option<&'static str> {
         .map(|(_, v)| *v)
 }
 
-/// The current WIT package directories (`kumikit-host@0.2.0`, …): those the SDK crates
+/// The current WIT package directories (`kumikit-host@0.6.0`, …): those the SDK crates
 /// carry.
 pub fn wit_packages() -> Vec<&'static str> {
     let mut out: Vec<&str> = embedded::FILES

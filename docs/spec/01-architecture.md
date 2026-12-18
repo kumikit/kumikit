@@ -48,7 +48,7 @@ crates/
   kumikit-plugin-host/   # wasmtime component host, WIT bindings, sidecar host (later)
   kumikit-core/          # the `kumikit` binary: transports, auth, CLI
   kumikit-shell/         # Tauri desktop shell: window, bridge, updater, SSH sync, client plugin store
-wit/                     # WIT packages: kumikit:host, kumikit:plugin, kumikit:provider, kumikit:tool, kumikit:turn, kumikit:threads, kumikit:session, kumikit:models, kumikit:usage
+wit/                     # WIT packages of plugin API 0.6: kumikit:host, kumikit:plugin
 web/
   kernel/                # Svelte 5 UI kernel
   sdk/                   # @kumikit/ui-sdk: types and helpers for UI plugin authors
@@ -58,7 +58,6 @@ web/
 sdk/
   rust/                  # kumikit-plugin crate: guest bindings for the base world, helpers
   rust-provider/         # kumikit-provider crate: the provider world, on top of kumikit-plugin
-  rust-tool/             # kumikit-tool crate: the tool world (tool gateway), on top of kumikit-plugin
   schema/                # JSON Schema of plugin.toml
 docs/plugin-authoring/   # the guides `kumikit plugin docs` prints
 plugins/                 # preinstalled first-party plugins, built with the public SDKs only
