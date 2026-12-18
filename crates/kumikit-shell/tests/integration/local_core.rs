@@ -327,6 +327,14 @@ async fn desktop_started_core_exits_when_last_client_disconnects() {
     tokio::time::timeout(DEADLINE, async {
         let mut d = dirs();
         d.core.idle_exit_ms = Some(150);
+        // On Windows a running program locks its executable, and `wait_until_stopped`
+        // counts that lock as a running core. Other tests run cores from the shared
+        // target/debug/kumikit.exe at the same time, so this core runs from its own copy.
+        if cfg!(windows) {
+            let own = d._root.path().join(CORE_BIN);
+            std::fs::copy(&d.core.core_bin, &own).unwrap();
+            d.core.core_bin = own;
+        }
         let (stream, found) = connect_or_start(&d.core).await.unwrap();
         assert_eq!(found, Found::Started);
         let first = hello(stream).await;
