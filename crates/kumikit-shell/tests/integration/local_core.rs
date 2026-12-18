@@ -23,7 +23,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 /// Generous; only reached if something hangs.
 const DEADLINE: Duration = Duration::from_secs(60);
 
-/// The core binary built next to this test (`cargo test --workspace` builds it).
+/// The core binary next to this test: built in the core workspace, which shares `target/`.
 pub(crate) fn core_bin() -> PathBuf {
     // Tests run from somewhere under the profile directory (`deps/` or `build/…`); the
     // binaries sit in the profile directory itself.
@@ -34,7 +34,7 @@ pub(crate) fn core_bin() -> PathBuf {
         .find(|p| p.is_file())
         .unwrap_or_else(|| {
             panic!(
-                "no {CORE_BIN} above {}; run `cargo build -p kumikit-core` (or `cargo test --workspace`)",
+                "no {CORE_BIN} above {}; run `cargo build -p kumikit-core` in the core workspace (the repository root)",
                 exe.display()
             )
         })

@@ -256,10 +256,11 @@ List or revoke paired devices on the second core with:
 
 ```sh
 # TLS pinning, pairing, token login, revocation, keepalive, and mock SSH
-cargo test -p kumikit-shell --test remote
+# (the client workspace; build the core first: cargo build -p kumikit-core)
+cargo test --manifest-path crates/kumikit-shell/Cargo.toml --test remote
 
 # Live SSH against localhost (requires key-based `ssh localhost` and `kumikit` on PATH)
-KK_SSH_DEST=localhost cargo test -p kumikit-shell --test remote -- --ignored
+KK_SSH_DEST=localhost cargo test --manifest-path crates/kumikit-shell/Cargo.toml --test remote -- --ignored
 ```
 
 ## See also

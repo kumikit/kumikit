@@ -2,6 +2,8 @@
 name = "kumikit-web-relay"
 description = "Test only: serves the browser-test UI bundle and relays its bridge to a real core"
 version.workspace = true
+# A member of the client workspace (crates/kumikit-shell): it is built on the shell.
+workspace = "../../crates/kumikit-shell"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -14,7 +16,7 @@ workspace = true
 [dependencies]
 anyhow = "1.0.104"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
-kumikit-shell = { path = "../../crates/kumikit-shell" }
+kumikit-shell.workspace = true
 kumikit-test-net-cut = { version = "0.1.0", path = "../net-cut" }
 kumikit-test-plugins.workspace = true
 serde = { version = "1.0.229", features = ["derive"] }

@@ -60,13 +60,21 @@ Keep the computer usable. These commands can take every core and lock up the des
   After an interrupted run, check that nothing is left (`pgrep -af 'cargo|rustc'`).
 - While working, check only the crate you changed (`cargo check -p …`, `cargo test -p …`).
   Run the whole workspace once, at the end.
+- There are two Cargo workspaces ([ADR 0053](docs/decisions/0053-core-and-client-release-independently.md)):
+  the **core** at the root, and the **client** (`kumikit-shell`, `kumikit-web-relay`,
+  `kumikit-test-client-store`) in `crates/kumikit-shell` with its own `Cargo.lock`. Cargo
+  commands below run in the core workspace; for the client, add `--manifest-path
+  crates/kumikit-shell/Cargo.toml` or run them in that directory. Both build into `target/`.
 
 Now:
 - `sh scripts/check-docs.sh`: AGENTS.md size, and every relative Markdown link resolves.
 - `sh scripts/check-no-keys.sh`: no PEM private key in a tracked file.
-- `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`
-- `cargo test --workspace` (builds the test plugins for `wasm32-wasip2`; the target comes
-  with `rust-toolchain.toml` under rustup, or a distribution's Rust WASM package)
+- Core: `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`
+- Core: `cargo test --workspace` (builds the test plugins for `wasm32-wasip2`; the target
+  comes with `rust-toolchain.toml` under rustup, or a distribution's Rust WASM package)
+- Client, in `crates/kumikit-shell`: `cargo fmt --all --check && cargo clippy --workspace
+  --all-targets -- -D warnings`, then `cargo test --workspace`. Its integration tests start
+  `target/debug/kumikit`: build the core first (`cargo build -p kumikit-core`).
 - `cargo clippy --target wasm32-wasip2 -p kumikit-plugin -p kumikit-provider -p kumikit-test-hello -p kumikit-test-probe -p kumikit-test-limits -p kumikit-test-client -p kumikit-test-files -p kumikit-test-pty -p kumikit-test-tool -p kumikit-provider-acp -p kumikit-threads -p kumikit-plugin-dev -p kumikit-usage -- -D warnings`
 - `sh scripts/check-plugin-names.sh`: no plugin id, provider id or backend key in
   `crates/*/src`
@@ -74,7 +82,8 @@ Now:
   bundled themes pass the theme checks
 - `sh scripts/check-templates.sh`: the plugin templates build, pack, sign, install and
   run (needs the `wasm32-wasip2` target and `npm ci`)
-- `cargo deny check licenses bans sources` (CI runs it; locally when dependencies change)
+- `cargo deny check licenses bans sources`, and again with `--manifest-path
+  crates/kumikit-shell/Cargo.toml` (CI runs both; locally when dependencies change)
 - `cargo test -p kumikit-core --test exit_m1 -- --ignored`: live smoke test of provider-acp
   with real Claude Code (needs `claude-agent-acp` and a Claude login; manual)
 - `cargo test -p kumikit-protocol` also fails when generated TypeScript is stale;
@@ -85,7 +94,7 @@ Now:
   ([ADR 0048](docs/decisions/0048-publishing-the-plugin-sdks.md)).
 - `sh scripts/footprint.sh`: core cold start and idle memory against the budgets, with
   remote access off and on (release build; CI runs it on Linux).
-- `cargo test -p kumikit-shell --test remote -- --ignored`: live SSH profile through the
+- `cargo test --manifest-path crates/kumikit-shell/Cargo.toml --test remote -- --ignored`: live SSH profile through the
   real `ssh` (needs `ssh` access to `KK_SSH_DEST`, default `localhost`, where `kumikit`
   is on the `PATH` and a core runs; manual)
 
@@ -93,7 +102,8 @@ From M2 (npm commands run at the repository root, an npm workspace):
 - `npm ci`, then `npm run check` (svelte-check + tsc) and `npm test` (Vitest)
 - `node scripts/check-npm-licenses.mjs` when npm dependencies change
 - Browser end-to-end: `node scripts/bundle.mjs && cargo build -p kumikit-core -p
-  kumikit-web-relay -p kumikit-test-registry-fixture -p kumikit-test-plugins`, then
+  kumikit-test-registry-fixture -p kumikit-test-plugins && cargo build --manifest-path
+  crates/kumikit-shell/Cargo.toml -p kumikit-web-relay`, then
   `npx playwright test` in `web/e2e` (the relay suites, two cores behind a cuttable
   network, the browser client served by a core, a fixture registry, sandboxed panels,
   the tool gateway)

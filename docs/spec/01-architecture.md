@@ -47,7 +47,8 @@ crates/
   kumikit-kernel/        # domain model, event log, storage, secrets, processes, permissions
   kumikit-plugin-host/   # wasmtime component host, WIT bindings, sidecar host (later)
   kumikit-core/          # the `kumikit` binary: transports, auth, CLI
-  kumikit-shell/         # Tauri desktop shell: window, bridge, updater, SSH sync, client plugin store
+  kumikit-shell/         # Tauri desktop shell: window, bridge, updater, SSH sync, client plugin store;
+                         #   the client Cargo workspace (own Cargo.lock)
 wit/                     # WIT packages of plugin API 0.6: kumikit:host, kumikit:plugin
 web/
   kernel/                # Svelte 5 UI kernel
@@ -73,7 +74,32 @@ test-plugins/            # plugins and helper programs used only by tests
 docs/
   spec/                  # this specification
   decisions/             # architecture decision records
+Cargo.toml, Cargo.lock   # the core Cargo workspace
+.cargo/config.toml       # one target/ directory for both Cargo workspaces
 ```
+
+### Cargo workspaces
+
+The core and the client build as two Cargo workspaces, so a change on one side does not
+compile the other ([ADR 0053](../decisions/0053-core-and-client-release-independently.md)):
+
+- **Core** (`Cargo.toml` at the root, `Cargo.lock`): every crate under `crates/` except
+  `kumikit-shell`, the Rust SDKs (`sdk/rust*`), the Rust plugins under `plugins/` and the
+  test plugins and helper programs under `test-plugins/`.
+- **Client** (`crates/kumikit-shell/Cargo.toml`, `crates/kumikit-shell/Cargo.lock`):
+  `kumikit-shell` and the two test programs built on it, `test-plugins/web-relay` and
+  `test-plugins/client-store` (members through `package.workspace`). It uses the crates
+  it shares with the core (`kumikit-protocol`, `kumikit-assets`, `kumikit-package`,
+  `kumikit-registry`, and `kumikit-test-plugins` for tests) as path dependencies, built
+  with the client's lockfile.
+
+Both build into the root `target/` (`.cargo/config.toml`), so outputs have one path
+whichever workspace built them, for example `target/debug/kumikit` and
+`target/debug/kumikit-desktop`. Each workspace carries its own copy of the shared package
+fields, lints and release profile; they are kept the same. CI runs the core jobs when core
+sources change and the client jobs when the shell, `web/` or a shared crate changes. Client
+jobs on a pull request use the latest nightly's core binary when the core sources are those
+of that nightly (`scripts/nightly-core.sh`), and build it otherwise.
 
 ## Dependency rules
 

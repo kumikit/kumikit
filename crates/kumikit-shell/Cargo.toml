@@ -1,3 +1,46 @@
+# The client workspace (ADR 0053): the desktop shell and the test programs built on it. It
+# has its own Cargo.lock and shares ./target with the core workspace (the root Cargo.toml)
+# through .cargo/config.toml. The shared crates are path dependencies. Keep
+# [workspace.package], the lints and the release profile in step with the root Cargo.toml.
+[workspace]
+resolver = "3"
+members = [".", "../../test-plugins/web-relay", "../../test-plugins/client-store"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/kumikit/kumikit"
+publish = false
+
+[workspace.dependencies]
+kumikit-protocol = { path = "../kumikit-protocol" }
+kumikit-package = { path = "../kumikit-package" }
+kumikit-assets = { path = "../kumikit-assets" }
+kumikit-registry = { path = "../kumikit-registry" }
+kumikit-shell = { path = "." }
+kumikit-test-plugins = { path = "../../test-plugins/kumikit-test-plugins" }
+
+[workspace.lints.rust]
+# Denied, not forbidden: the Windows named-pipe ACL module needs FFI and allows it locally.
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
 [package]
 name = "kumikit-shell"
 description = "The Kumikit desktop shell: window, local core discovery, connection bridge"
@@ -79,7 +122,7 @@ tauri-build = { version = "2.7.5", default-features = false, features = [] }
 
 [dev-dependencies]
 flate2 = "1"
-kumikit-test-plugins = { path = "../../test-plugins/kumikit-test-plugins" }
+kumikit-test-plugins.workspace = true
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 tar = "0.4.46"
 tempfile = "3.27.0"

@@ -209,7 +209,7 @@ function startRelay(
   return new Promise((ok, fail) => {
     const lines = createInterface({ input: child.stdout! });
     lines.once('line', (l) => (l.startsWith('ready ') ? ok({ child, url: l.slice(6) }) : fail(new Error(l))));
-    child.once('exit', (code) => fail(new Error(`the relay exited (${code}); run node scripts/bundle.mjs and build kumikit-web-relay`)));
+    child.once('exit', (code) => fail(new Error(`the relay exited (${code}); run node scripts/bundle.mjs and build kumikit-web-relay (crates/kumikit-shell workspace)`)));
   });
 }
 

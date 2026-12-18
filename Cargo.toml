@@ -1,5 +1,10 @@
+# The core workspace (ADR 0053). The desktop shell and its test programs are the client
+# workspace in crates/kumikit-shell, with its own Cargo.lock; both build into ./target
+# (.cargo/config.toml). Keep [workspace.package], the lints and the release profile in step
+# with crates/kumikit-shell/Cargo.toml.
 [workspace]
 resolver = "3"
+exclude = ["crates/kumikit-shell"]
 members = [
   "crates/kumikit-protocol",
   "crates/kumikit-kernel",
@@ -11,7 +16,6 @@ members = [
   "crates/kumikit-theme",
   "crates/kumikit-plugin-host",
   "crates/kumikit-core",
-  "crates/kumikit-shell",
   "sdk/rust",
   "sdk/rust-provider",
   "plugins/provider-acp",
@@ -21,7 +25,6 @@ members = [
   "test-plugins/fake-acp-agent",
   "test-plugins/fake-ssh",
   "test-plugins/net-cut",
-  "test-plugins/client-store",
   "test-plugins/registry-fixture",
   "test-plugins/hello",
   "test-plugins/probe",
@@ -31,7 +34,6 @@ members = [
   "test-plugins/pty",
   "test-plugins/tool",
   "test-plugins/kumikit-test-plugins",
-  "test-plugins/web-relay",
 ]
 
 [workspace.package]
