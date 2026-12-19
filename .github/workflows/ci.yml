@@ -767,8 +767,7 @@ jobs:
       # glibc than ubuntu-22.04 has. The core workspace only; the shell builds uncached.
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ci-installers
-          key: ${{ matrix.os }}
+          shared-key: ci-installers-${{ matrix.os }}
           save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'chore/build-speed-binary-size' }}
       - uses: actions/setup-node@v4
         with:
