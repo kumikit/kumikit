@@ -68,7 +68,7 @@ fn spec_examples_are_valid() {
     assert_eq!(table["command"], "gemini");
     let m = Manifest::parse(PROVIDER).unwrap();
     assert_eq!(m.memory_limit(), 128 << 20);
-    assert_eq!(m.call_timeout(), crate::engine::DEFAULT_CALL_TIMEOUT);
+    assert_eq!(m.call_timeout(), crate::limits::DEFAULT_CALL_TIMEOUT);
     let g = m.permissions.to_grants();
     assert!(g.may_spawn("claude") && g.may_read_secret("anthropic-api-key"));
     assert_eq!(g.files, FilesGrant::Workspace);

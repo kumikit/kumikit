@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
@@ -13,7 +14,7 @@ macro_rules! id_type {
         ///
         /// On the wire a ULID string. This crate does not validate the format; the kernel
         /// generates ids and looks up the ones it receives.
-        #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
+        #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS, JsonSchema)]
         #[serde(transparent)]
         pub struct $name(pub String);
 
@@ -67,7 +68,9 @@ id_type!(
 
 /// An RFC 3339 UTC timestamp, for example `2026-11-15T10:00:00.000Z`. Assigned by the
 /// kernel.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS, JsonSchema,
+)]
 #[serde(transparent)]
 pub struct Timestamp(pub String);
 
@@ -79,7 +82,9 @@ impl fmt::Display for Timestamp {
 
 /// Whether a workspace represents a user project folder (tasks) or the core's
 /// folderless chat space (chats).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceKind {
     /// A user-chosen project folder; threads in it are tasks.
@@ -109,7 +114,7 @@ impl WorkspaceKind {
 }
 
 /// A project directory (or core-managed chat workspace) known to a core.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
     /// Workspace id.
@@ -125,7 +130,7 @@ pub struct Workspace {
 }
 
 /// Where a thread is in its lifecycle. Derived from the log, except `archived`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadStatus {
     /// No turn is running.
@@ -171,7 +176,9 @@ impl ThreadStatus {
 }
 
 /// How aggressively an agent provider asks for approval before acting.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionMode {
     /// Ask before edits and commands (default).
@@ -210,7 +217,7 @@ impl PermissionMode {
 }
 
 /// Who set a thread's title (ADR 0030, since 0.9).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TitleSource {
     /// Derived automatically from the first prompt.
@@ -243,7 +250,7 @@ impl TitleSource {
 }
 
 /// A slash command reported by an agent provider (since 0.9).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct SlashCommand {
@@ -258,7 +265,7 @@ pub struct SlashCommand {
 }
 
 /// Where a forked thread branched from (since 0.9).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ThreadForkInfo {
@@ -270,7 +277,7 @@ pub struct ThreadForkInfo {
 }
 
 /// A conversation with an agent inside a workspace.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct Thread {
@@ -316,7 +323,7 @@ pub struct Thread {
 }
 
 /// How a turn ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnOutcome {
     /// The provider finished the turn.
@@ -350,7 +357,7 @@ impl TurnOutcome {
 }
 
 /// Why a special-purpose turn was started by the kernel (since 0.9).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnPurpose {
     /// A summary turn run on the outgoing provider before switching providers (ADR 0029).
@@ -375,7 +382,9 @@ impl TurnPurpose {
 }
 
 /// How conversation history is carried forward when switching providers (ADR 0029, since 0.9).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum HandoffMode {
     /// Pass the bounded text transcript of earlier turns (default).
@@ -386,7 +395,7 @@ pub enum HandoffMode {
 }
 
 /// A provider and model pair (used in handoff events, since 0.9).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderModel {
     /// Qualified provider id.
@@ -396,7 +405,7 @@ pub struct ProviderModel {
 }
 
 /// One user message and the agent's work on it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct Turn {
@@ -424,7 +433,7 @@ pub struct Turn {
 }
 
 /// Where an approval is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalStatus {
     /// Waiting for an answer.
@@ -438,7 +447,7 @@ pub enum ApprovalStatus {
 }
 
 /// An answer to an approval request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Decision {
     /// Allow this once.
@@ -450,7 +459,7 @@ pub enum Decision {
 }
 
 /// How an approval was resolved: a [`Decision`], or cancelled by the kernel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Resolution {
     /// Allowed once.
@@ -485,7 +494,7 @@ impl Resolution {
 }
 
 /// A request from the agent that a person (or bot) must answer.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct Approval {
@@ -511,7 +520,7 @@ pub struct Approval {
 }
 
 /// A file or image attached to a user message.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct Attachment {
@@ -530,7 +539,7 @@ pub struct Attachment {
 }
 
 /// A user message.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UserInput {
     /// The message text.
@@ -552,7 +561,7 @@ impl UserInput {
 }
 
 /// Tokens one model used in a turn (since 0.12, ADR 0035).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ModelUsage {
@@ -571,7 +580,7 @@ pub struct ModelUsage {
 }
 
 /// One limit window of an account's plan, such as "5 hours" or "Weekly" (since 0.12).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct LimitWindow {
@@ -594,7 +603,7 @@ pub struct LimitWindow {
 }
 
 /// A snapshot of an account's plan limits, as a provider reported it (since 0.12).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct UsageLimits {
@@ -613,7 +622,7 @@ pub struct UsageLimits {
 
 /// A provider's plan limits, as the built-in plan-limits contract carries them on its
 /// `limits` bus topic and returns them from `refresh` (ADR 0052).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ProviderLimits {

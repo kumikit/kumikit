@@ -450,6 +450,52 @@ profiles, the file pickers, plugin URLs). Tests use a test-only adapter that spe
 bridge's line protocol over a WebSocket to a relay in front of real cores; it is never part
 of the desktop or browser bundle.
 
+## Alternative clients
+
+The desktop app and the browser client are not the only possible clients: anything that
+speaks the protocol is one ([ADR 0053](../decisions/0053-core-and-client-release-independently.md)).
+There are two levels, depending on how much of this client to reuse.
+
+**(a) A new shell around the UI kernel.** The UI kernel never calls Tauri or the browser
+directly: everything outside the page goes through the `Platform` interface in
+`web/kernel/src/platform/index.ts` (connections, profiles, file pickers, plugin URLs, and
+optional parts such as `window`, `updates`, `registry` and `webviews`). The existing
+adapters are the examples:
+
+| Adapter | Shell | How it connects |
+|---|---|---|
+| `tauri.ts` | the desktop app | shell commands that bridge raw lines to local, paired and SSH cores |
+| `browser.ts` | a browser served by a core | a WebSocket to the serving core, paired with a cookie |
+| `relay.ts` | tests only | the bridge's line protocol over a WebSocket to a test relay |
+
+A new shell, such as a mobile app's webview or another desktop toolkit, adds an adapter
+that implements `Platform`, a value for `kind`, and a Vite mode that selects it
+(`__KK_PLATFORM__`). It then gets every view, UI plugin and theme as they are, and serves
+the kernel and UI plugins with the CSP and scheme rules of the [shell](#shell-rust-kumikit-shell).
+Optional parts it does not provide are hidden. `connect` must deliver whole lines of
+JSON-RPC to and from a core: through `kumikit bridge` where it can run programs, or a
+paired TLS WebSocket ([02](02-protocol.md#remote-transport)) where it cannot.
+
+**(b) A native client.** A client with its own UI (SwiftUI, Jetpack Compose, a terminal)
+speaks the protocol itself and reuses no web code:
+
+- Types come from the JSON Schema ([02](02-protocol.md#schema)); the connection is
+  `kumikit bridge` on stdio, the local socket or pipe, or a paired TLS WebSocket.
+- It shows threads, approvals and events from the protocol, and core plugins' UI from
+  their declarative contributions: settings from `settings.schema`, commands from
+  `command.list`, and views (`list`, `tree`, `table`, `markdown`, `key-value`, `form`,
+  `progress`) from `command.run` results ([07](07-ui-plugins.md#level-1-declarative-contributions)).
+- UI plugins (levels 2 and 3, [07](07-ui-plugins.md)) are web code and need a webview, so
+  a native client runs them only if it embeds one; otherwise it lists them as
+  unsupported. Themes are JSON token files ([08](08-themes.md)) a native client can map
+  to its own styles.
+
+Both levels test against a real core with the **conformance kit**, attached to every
+release ([10](10-distribution.md#release-assets)): a test build of `kumikit`, an agent that
+replays recorded transcripts, the schema, the recorded protocol fixtures and a small
+example client. Its guide is [docs/conformance-kit.md](../conformance-kit.md). Until
+protocol 1.0 a client must speak the same `0.MINOR` as the core it connects to.
+
 ## UI rules
 
 - Input is never gated on motion, plugins or the network. Every animated surface has an

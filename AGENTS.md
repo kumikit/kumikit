@@ -86,8 +86,8 @@ Now:
   crates/kumikit-shell/Cargo.toml` (CI runs both; locally when dependencies change)
 - `cargo test -p kumikit-core --test exit_m1 -- --ignored`: live smoke test of provider-acp
   with real Claude Code (needs `claude-agent-acp` and a Claude login; manual)
-- `cargo test -p kumikit-protocol` also fails when generated TypeScript is stale;
-  `KUMIKIT_BLESS=1 cargo test -p kumikit-protocol` regenerates `web/protocol/`.
+- `cargo test -p kumikit-protocol` also fails when the generated TypeScript or JSON Schema
+  is stale; `KUMIKIT_BLESS=1 cargo test -p kumikit-protocol` regenerates `web/protocol/`.
 - `npx -p typescript@7.0.2 tsc --noEmit -p web/protocol` when protocol types change.
 - `cargo package --locked -p kumikit-plugin -p kumikit-provider` and
   `node scripts/npm-packages.mjs check` when the SDKs change: they package as published

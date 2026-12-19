@@ -44,6 +44,7 @@ crates/
   kumikit-registry/      # registry index, signed release manifests, fetching, resolution, install-time checks, the client plugin store
   kumikit-registry-tool/ # `kumikit-registry check | build-index | release-manifest`, run by CI
   kumikit-theme/         # theme checks (token types, contrast) for `kumikit theme check`
+  kumikit-manifest/      # plugin.toml: parsing and checks, contracts, grants, cron, limits; no runtime
   kumikit-kernel/        # domain model, event log, storage, secrets, processes, permissions
   kumikit-plugin-host/   # wasmtime component host, WIT bindings, sidecar host (later)
   kumikit-core/          # the `kumikit` binary: transports, auth, CLI
@@ -99,16 +100,19 @@ whichever workspace built them, for example `target/debug/kumikit` and
 fields, lints and release profile; they are kept the same. CI runs the core jobs when core
 sources change and the client jobs when the shell, `web/` or a shared crate changes. Client
 jobs on a pull request use the latest nightly's core binary when the core sources are those
-of that nightly (`scripts/nightly-core.sh`), and build it otherwise.
+of that nightly (`scripts/nightly-core.sh`), and build it otherwise. So do the browser and
+desktop end-to-end jobs: besides the core they build only the shell, the relay, the test
+plugins and the registry fixture, none of which compile the kernel or wasmtime.
 
 ## Dependency rules
 
 ```
-kumikit-protocol  ←  kumikit-kernel  ←  kumikit-plugin-host  ←  kumikit-core
+kumikit-protocol  ←  kumikit-manifest  ←  kumikit-kernel  ←  kumikit-plugin-host  ←  kumikit-core
 kumikit-protocol  ←  kumikit-shell
 kumikit-package   ←  kumikit-plugin-host, kumikit-registry, kumikit-core, kumikit-shell
 kumikit-registry  ←  kumikit-core, kumikit-shell, kumikit-registry-tool
-kumikit-plugin-host ← kumikit-registry-tool (to validate core manifests as install does)
+kumikit-manifest  ←  kumikit-registry-tool (to validate core manifests as install does)
+kumikit-kernel    ←  kumikit-registry-tool's binary only (feature `cli`: the data schema)
 kumikit-registry-tool ← kumikit-core (`kumikit plugin registry-entry`)
 kumikit-authoring ←  kumikit-core, plugins/plugin-dev
 kumikit-theme     ←  kumikit-core
@@ -125,6 +129,12 @@ wit/              ←  kumikit-plugin-host, sdk/rust*, plugins/*, test-plugins/*
   `kumikit-assets`; `kumikit-theme` on nothing in the workspace. Neither knows kernel
   types. The client plugin store lives in `kumikit-registry` so that the shell and
   `kumikit plugin add` share it ([ADR 0049](../decisions/0049-plugin-authoring-workflow.md)).
+- `kumikit-manifest` depends only on `kumikit-protocol`, and on no plugin runtime
+  (wasmtime): reading and checking a package's manifest needs neither the kernel nor the
+  plugin host. The kernel re-exports its `grants` and `cron` modules, the plugin host its
+  `manifest` and `contracts` modules and its limits. So `kumikit-registry-tool`'s library,
+  and the registry test fixture built on it, compile without the kernel or wasmtime; only
+  the `kumikit-registry` binary (feature `cli`, on by default) uses the kernel.
 - `kumikit-authoring` depends on nothing in the workspace and does no I/O: its build
   script embeds `docs/plugin-authoring/`, `templates/`, `sdk/schema/`, the newest
   `web/sdk/api/` snapshot, the UI SDK's TypeScript API and the WIT packages the SDK crates

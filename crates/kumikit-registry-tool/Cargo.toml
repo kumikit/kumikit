@@ -26,14 +26,21 @@ path = "src/lib.rs"
 [[bin]]
 name = "kumikit-registry"
 path = "src/main.rs"
+required-features = ["cli"]
+
+[features]
+# The `kumikit-registry` binary. Without it the library needs no kernel or plugin runtime,
+# so the registry test fixture builds without wasmtime (01-architecture, dependency rules).
+default = ["cli"]
+cli = ["dep:kumikit-kernel"]
 
 [dependencies]
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }
 kumikit-assets.workspace = true
-kumikit-kernel.workspace = true
+kumikit-kernel = { workspace = true, optional = true }
+kumikit-manifest.workspace = true
 kumikit-package.workspace = true
-kumikit-plugin-host.workspace = true
 kumikit-protocol.workspace = true
 kumikit-registry.workspace = true
 semver = "1.0.28"

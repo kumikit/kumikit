@@ -354,8 +354,8 @@ jobs:
 
   build-linux:
     # Builds the Linux debug test binaries once for e2e-browser-linux, e2e-desktop-linux,
-    # panel-smoke-linux and templates, and checks the first-party default theme with the
-    # newly built kumikit binary.
+    # panel-smoke-linux and templates, and checks the first-party default theme with that
+    # kumikit binary (the latest nightly's when the core sources are its).
     needs: changes
     if: >-
       github.event_name != 'pull_request' ||
@@ -375,9 +375,19 @@ jobs:
             . -> target
             crates/kumikit-shell -> ../../target
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The core is the latest nightly's when the core sources are its (ADR 0053); the
+      # registry fixture builds without the kernel or wasmtime (01-architecture).
       - name: Build Linux debug test binaries and test plugins
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY: ${{ needs.changes.outputs.nightly-core }}
         run: |
-          cargo build -p kumikit-core -p kumikit-test-registry-fixture -p kumikit-test-plugins
+          if [ -n "$NIGHTLY" ]; then
+            sh scripts/nightly-core.sh fetch "$NIGHTLY" target/debug
+            cargo build -p kumikit-test-registry-fixture -p kumikit-test-plugins
+          else
+            cargo build -p kumikit-core -p kumikit-test-registry-fixture -p kumikit-test-plugins
+          fi
           cargo build --manifest-path crates/kumikit-shell/Cargo.toml -p kumikit-web-relay -p kumikit-test-client-store
           cargo build --manifest-path crates/kumikit-shell/Cargo.toml -p kumikit-shell --features test-hooks
       - name: Theme check (bundled themes)
@@ -455,8 +465,17 @@ jobs:
         with:
           name: ui-bundle
           path: target/bundle
-      - run: |
-          cargo build -p kumikit-core -p kumikit-test-registry-fixture -p kumikit-test-plugins
+      - name: Build test binaries (the core from the latest nightly when its sources are the same)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY: ${{ needs.changes.outputs.nightly-core }}
+        run: |
+          if [ -n "$NIGHTLY" ]; then
+            sh scripts/nightly-core.sh fetch "$NIGHTLY" target/debug
+            cargo build -p kumikit-test-registry-fixture -p kumikit-test-plugins
+          else
+            cargo build -p kumikit-core -p kumikit-test-registry-fixture -p kumikit-test-plugins
+          fi
           cargo build --manifest-path crates/kumikit-shell/Cargo.toml -p kumikit-web-relay
       - run: npx playwright install webkit
         working-directory: web/e2e
@@ -557,8 +576,17 @@ jobs:
           Invoke-WebRequest "https://msedgedriver.microsoft.com/$v/edgedriver_win64.zip" -OutFile edgedriver.zip
           Expand-Archive edgedriver.zip -DestinationPath "$env:USERPROFILE\edgedriver"
           "$env:USERPROFILE\edgedriver" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
-      - run: |
-          cargo build -p kumikit-core -p kumikit-test-plugins -p kumikit-test-registry-fixture
+      - name: Build test binaries (the core from the latest nightly when its sources are the same)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY: ${{ needs.changes.outputs.nightly-core }}
+        run: |
+          if [ -n "$NIGHTLY" ]; then
+            sh scripts/nightly-core.sh fetch "$NIGHTLY" target/debug
+            cargo build -p kumikit-test-plugins -p kumikit-test-registry-fixture
+          else
+            cargo build -p kumikit-core -p kumikit-test-plugins -p kumikit-test-registry-fixture
+          fi
           cargo build --manifest-path crates/kumikit-shell/Cargo.toml -p kumikit-shell --features test-hooks
       - run: |
           agent=$(dirname "$(find target/kumikit-test -type f -name fake-acp-agent.exe | head -n 1)")

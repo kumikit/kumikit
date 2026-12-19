@@ -10,10 +10,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::OnceLock;
 
-use kumikit_kernel::grants::{FilesGrant, Grants};
+use crate::grants::{FilesGrant, Grants};
 use serde::Deserialize;
 
-use crate::engine::{CALL_TIMEOUT_CAP, MEMORY_CAP};
+use crate::limits::{CALL_TIMEOUT_CAP, MEMORY_CAP};
 
 /// The kernel plugin API version; a manifest's `api` range must include it.
 pub const PLUGIN_API: semver::Version = semver::Version::new(0, 6, 0);
@@ -276,16 +276,16 @@ impl Permissions {
             tools: self.tools,
             client: self.client.iter().cloned().collect(),
             workspaces: match self.workspaces {
-                WorkspacesAccess::None => kumikit_kernel::grants::WorkspacesGrant::None,
-                WorkspacesAccess::Linked => kumikit_kernel::grants::WorkspacesGrant::Linked,
-                WorkspacesAccess::All => kumikit_kernel::grants::WorkspacesGrant::All,
+                WorkspacesAccess::None => crate::grants::WorkspacesGrant::None,
+                WorkspacesAccess::Linked => crate::grants::WorkspacesGrant::Linked,
+                WorkspacesAccess::All => crate::grants::WorkspacesGrant::All,
             },
             schedules: self.schedules,
             uses: self.uses.iter().cloned().collect(),
             subscribe: self
                 .subscribe
                 .iter()
-                .map(|s| kumikit_kernel::grants::SubscribeGrant {
+                .map(|s| crate::grants::SubscribeGrant {
                     topic: s.topic.clone(),
                     activate: s.activate,
                 })
@@ -654,14 +654,14 @@ impl Manifest {
     pub fn memory_limit(&self) -> usize {
         self.limits
             .memory_mb
-            .map_or(crate::engine::DEFAULT_MEMORY, |mb| (mb as usize) << 20)
+            .map_or(crate::limits::DEFAULT_MEMORY, |mb| (mb as usize) << 20)
     }
 
     /// Requested guest time per call.
     pub fn call_timeout(&self) -> std::time::Duration {
         self.limits
             .call_timeout_s
-            .map_or(crate::engine::DEFAULT_CALL_TIMEOUT, |s| {
+            .map_or(crate::limits::DEFAULT_CALL_TIMEOUT, |s| {
                 std::time::Duration::from_secs(u64::from(s))
             })
     }
@@ -960,8 +960,7 @@ impl Manifest {
                 None => matches!(trigger.as_str(), "startup" | "workspace" | "rpc"),
                 Some(("provider", id)) => provider_ids.contains(id),
                 Some(("command", id)) => !id.is_empty(),
-                Some(("schedule", cron)) => match kumikit_kernel::schedule::cron::Cron::parse(cron)
-                {
+                Some(("schedule", cron)) => match crate::cron::Cron::parse(cron) {
                     Ok(_) => true,
                     Err(e) => {
                         p.push(format!("activation trigger `{trigger}`: {e}"));

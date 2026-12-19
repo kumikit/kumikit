@@ -9,8 +9,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use kumikit_manifest::manifest::Manifest;
 use kumikit_package::PublicKey;
-use kumikit_plugin_host::manifest::Manifest;
 use kumikit_protocol::methods::Permissions;
 use kumikit_registry::confusable;
 use kumikit_registry::fetch::{Fetched, Fetcher};

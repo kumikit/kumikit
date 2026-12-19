@@ -8,7 +8,10 @@ is a JSON array:
 - `notifications/<name>.json`: other notifications the core sends (`core.pluginsChanged`).
 
 A change that makes a fixture fail to round-trip is a breaking protocol change
-([versioning](../../../../docs/spec/02-protocol.md#versioning)).
+([versioning](../../../../docs/spec/02-protocol.md#versioning)). Every message is also
+validated against the generated JSON Schema ([`../integration/schema.rs`](../integration/schema.rs)).
+The conformance kit ships these files for client authors
+([06-client](../../../../docs/spec/06-client.md#alternative-clients)).
 
 ## Where they come from
 

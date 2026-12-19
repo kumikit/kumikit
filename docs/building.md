@@ -200,6 +200,11 @@ provenance attestations:
   with `test-hooks`, `fake-acp-agent`, `kumikit_provider_acp.wasm`,
   `kumikit_test_probe.wasm`, their manifests, and `web/sdk`) for running plugin end-to-end
   tests and UI builds without checking out or compiling `kumikit/kumikit`.
+- **`kumikit-conformance-kit-<tag>-<target>`**: a test core, the protocol schema, recorded
+  protocol messages and an example client, for people writing a client
+  ([guide](conformance-kit.md)). `sh scripts/conformance-kit.sh` stages it from a build.
+- **`kumikit-protocol-<tag>.schema.json`**: the protocol as JSON Schema
+  ([02-protocol](spec/02-protocol.md#schema)).
 
 Plugin and registry workflows can install and verify these archives with the bundled
 composite action:

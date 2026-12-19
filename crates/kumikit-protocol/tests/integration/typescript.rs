@@ -210,7 +210,11 @@ fn read_tree(root: &Path) -> BTreeMap<PathBuf, String> {
         for entry in entries {
             let path = entry.unwrap().path();
             let rel = path.strip_prefix(root).unwrap().to_path_buf();
-            if rel.starts_with("node_modules") || rel.ends_with("package-lock.json") {
+            // The JSON Schema next to the package has its own test (schema.rs).
+            if rel.starts_with("node_modules")
+                || rel.ends_with("package-lock.json")
+                || rel.ends_with("protocol.schema.json")
+            {
                 continue;
             }
             if path.is_dir() {

@@ -455,6 +455,32 @@ verification), `busy` (agents are working) and `internal`. The command fails on 
   permissions (and trust, on the client) are shown together and confirmed once, then the
   entries that were enabled are enabled.
 
+## Release assets
+
+Every release (stable and nightly) attaches, for each target (Linux `x86_64` and
+`aarch64`, macOS `aarch64`, Windows `x86_64`; `.tar.gz`, `.zip` on Windows):
+
+- `kumikit-<tag>-<target>`: the production `kumikit` with the bundled `core-plugins/`.
+  The signed manifest lists these as `core` assets ([Application updates](#application-updates)).
+- `kumikit-registry-<tag>-<target>`: the registry checker and index builder.
+- `kumikit-test-kit-<tag>-<target>`: a `KUMIKIT_DIR` bundle for plugin end-to-end tests
+  (`kumikit` built with `test-hooks`, `fake-acp-agent`, `provider-acp` and `probe`
+  components, `web/sdk`).
+- `kumikit-conformance-kit-<tag>-<target>`: for client authors: the same test-hooks
+  `kumikit` and `fake-acp-agent`, the bundled core plugins, the protocol schema, the
+  recorded protocol fixtures, recorded agent transcripts, an example client and its guide
+  ([docs/conformance-kit.md](../conformance-kit.md), [06](06-client.md#alternative-clients)).
+  Before it is packed, the example client runs a turn against the kit's core (Linux and
+  macOS).
+
+And once per release:
+
+- `kumikit-protocol-<tag>.schema.json`: the protocol as JSON Schema
+  ([02](02-protocol.md#schema)).
+- The desktop installers ([Desktop installers](#desktop-installers)).
+- `release.json` and `release.json.sig`, and `SHA256SUMS.txt` with every asset's hash. All
+  assets carry GitHub build provenance attestations.
+
 ## Release channels
 
 Kumikit ships on two channels ([ADR 0044](../decisions/0044-release-channels.md)):
