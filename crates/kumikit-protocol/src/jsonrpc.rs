@@ -3,6 +3,7 @@
 //! Params and results are carried as [`serde_json::Value`] here; the typed shapes live in
 //! [`crate::methods`]. Batches are not supported (see `docs/spec/02-protocol.md`).
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use ts_rs::TS;
@@ -13,6 +14,20 @@ use crate::error::RpcError;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, TS)]
 #[ts(type = "\"2.0\"")]
 pub struct Version;
+
+impl JsonSchema for Version {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Version".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "string", "const": "2.0" })
+    }
+}
 
 impl Serialize for Version {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -34,7 +49,7 @@ impl<'de> Deserialize<'de> for Version {
 }
 
 /// A request id: a number or a string, chosen by the caller.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(untagged)]
 pub enum RequestId {
     /// A numeric id.
@@ -45,7 +60,7 @@ pub enum RequestId {
 
 /// A call from a client to the core. Without an `id` it is a notification and gets no
 /// response.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[ts(optional_fields)]
 pub struct Request {
     /// Always `"2.0"`.
@@ -61,7 +76,7 @@ pub struct Request {
 }
 
 /// A notification from the core, for example `events.event`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 pub struct Notification {
     /// Always `"2.0"`.
     pub jsonrpc: Version,
@@ -72,7 +87,7 @@ pub struct Notification {
 }
 
 /// A successful response.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 pub struct SuccessResponse {
     /// Always `"2.0"`.
     pub jsonrpc: Version,
@@ -84,7 +99,7 @@ pub struct SuccessResponse {
 
 /// An error response. `id` is `null` when the request could not be read far enough to
 /// find its id.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 pub struct ErrorResponse {
     /// Always `"2.0"`.
     pub jsonrpc: Version,
@@ -95,7 +110,7 @@ pub struct ErrorResponse {
 }
 
 /// A response to a [`Request`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(untagged)]
 pub enum Response {
     /// The call succeeded.
@@ -105,7 +120,7 @@ pub enum Response {
 }
 
 /// Anything the core sends to a client.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(untagged)]
 pub enum ServerMessage {
     /// A response to a request.

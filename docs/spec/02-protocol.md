@@ -6,6 +6,9 @@ edited by hand. The npm package's version follows the protocol version (protocol
 `@kumikit/protocol` 0.24.0), and it is published with the UI SDK
 ([07](07-ui-plugins.md#sdk-packages)).
 
+A language-neutral JSON Schema is generated from the same types (see [Schema](#schema)),
+for clients in other languages.
+
 ## Transports
 
 | Transport | Used for | Authentication |
@@ -796,6 +799,29 @@ Every message arrives as one kind:
 | `thread.suggestTitle` | `thread`, `title` | `updated`: false when the user has renamed the thread. Sets `titleSource: "agent"`. |
 
 - `ProviderInfo` gains `backend?`: the plugin that serves a delegated provider.
+
+## Schema
+
+`web/protocol/protocol.schema.json` describes every message as JSON Schema 2020-12
+([ADR 0054](../decisions/0054-json-schema-for-the-protocol.md)). It is generated from
+`kumikit-protocol` with the TypeScript, never edited by hand, and each release attaches it
+as `kumikit-protocol-<tag>.schema.json` ([10](10-distribution.md#release-assets)).
+
+- `$defs` holds every type, with the same names as the Rust and TypeScript types and
+  their doc comments as descriptions.
+- The root schema accepts any message on the wire: `RequestMessage` (one shape per method,
+  `params` typed by `method`), `NotificationMessage` (one per notification),
+  `SuccessResponse` and `ErrorResponse`.
+- `x-methods` maps each method name to its `params`, `result` and `description`;
+  `x-notifications` maps each notification to its `params`. A response does not name its
+  method, so a client finds the result type through the request it sent.
+- `x-protocolVersion` is the `MAJOR.MINOR` the schema describes.
+- Fields are described as a reader accepts them: fields with a default are optional, and
+  unknown fields are allowed, since both sides ignore fields they do not know.
+
+Every recorded fixture is validated against the schema, so the schema, the Rust types and
+real traffic agree. Clients can test against a real core with the conformance kit
+([06](06-client.md#alternative-clients)).
 
 ## Versioning
 

@@ -2,6 +2,7 @@
 //! (`docs/spec/02-protocol.md#workspace-topic`) and the `events.event` notification that
 //! carries them.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
@@ -12,7 +13,7 @@ use crate::model::{
 };
 
 /// `turn.started`: the kernel started a turn for a user message.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnStarted {
     /// The new turn.
@@ -42,7 +43,7 @@ pub struct TurnStarted {
 }
 
 /// Who sent a message (a plugin, and/or a deferred entry whose trigger fired).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageFrom {
     /// The plugin that sent it, if a plugin did.
@@ -66,7 +67,7 @@ impl MessageFrom {
 }
 
 /// `text.delta`, `text.done` and `reasoning.delta`: a piece of text in a turn.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnText {
     /// The turn.
@@ -76,7 +77,7 @@ pub struct TurnText {
 }
 
 /// `tool.started`: the agent called a tool.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolStarted {
     /// The turn.
@@ -94,7 +95,7 @@ pub struct ToolStarted {
 }
 
 /// Which plugin's tool served a gateway call.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolSource {
     /// The plugin.
@@ -104,7 +105,7 @@ pub struct ToolSource {
 }
 
 /// `tool.output`: a chunk of a tool call's output.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolOutput {
     /// The turn.
@@ -116,7 +117,7 @@ pub struct ToolOutput {
 }
 
 /// `tool.finished`: a tool call ended.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ToolFinished {
@@ -132,7 +133,7 @@ pub struct ToolFinished {
 }
 
 /// `file.changed`: the agent changed a file in the workspace.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct FileChanged {
@@ -146,7 +147,7 @@ pub struct FileChanged {
 }
 
 /// `approval.requested`: the agent waits for an answer.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalRequested {
     /// The approval, with status `pending`.
@@ -154,7 +155,7 @@ pub struct ApprovalRequested {
 }
 
 /// `approval.resolved`: an approval was answered or cancelled.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ApprovalResolved {
@@ -176,7 +177,7 @@ pub struct ApprovalResolved {
 }
 
 /// `usage`: tokens (and optionally cost) used by a turn so far.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct Usage {
@@ -200,7 +201,7 @@ pub struct Usage {
 }
 
 /// `turn.ended`: the kernel ended a turn.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct TurnEnded {
@@ -214,7 +215,7 @@ pub struct TurnEnded {
 }
 
 /// `plugin.event`: an event kind defined by a plugin.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginEvent {
     /// The plugin id.
@@ -226,7 +227,7 @@ pub struct PluginEvent {
 }
 
 /// When a repeating deferred message comes back (since 0.14).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct QueueRepeat {
@@ -240,7 +241,7 @@ pub struct QueueRepeat {
 
 /// Condition a deferred queue entry waits for before joining the ready queue (ADR 0027,
 /// since 0.9).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum QueueTrigger {
     /// Fire at or after `time` (RFC 3339); with `repeat`, the kernel then queues the same
@@ -296,7 +297,7 @@ pub enum QueueTrigger {
 }
 
 /// A message waiting in a thread's queue (`docs/spec/03-kernel.md#the-queue`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueEntry {
     /// The entry.
@@ -316,7 +317,7 @@ pub struct QueueEntry {
 }
 
 /// Why a thread's queue waits instead of starting its next entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum QueueHold {
     /// The user stopped the running turn.
@@ -353,7 +354,7 @@ impl QueueHold {
 }
 
 /// Why an entry left the queue without starting a turn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum QueueRemoval {
     /// A client or plugin removed it.
@@ -363,7 +364,7 @@ pub enum QueueRemoval {
 }
 
 /// Why a message joined the queue other than by `thread.send` during a turn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum QueueAddReason {
     /// It was sent with `thread.steer` but the running turn did not take it: the model
@@ -372,7 +373,7 @@ pub enum QueueAddReason {
 }
 
 /// `queue.added`: a message joined the queue.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueAdded {
     /// The new entry.
@@ -389,7 +390,7 @@ pub struct QueueAdded {
 
 /// `input.steered`: the running turn's provider took a message sent with
 /// `thread.steer` and passed it to its agent (ADR 0028).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InputSteered {
     /// The turn that took it.
@@ -399,7 +400,7 @@ pub struct InputSteered {
 }
 
 /// `thread.switched`: the thread switched to another provider (ADR 0029, since 0.9).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadSwitched {
     /// The outgoing provider and model.
@@ -416,7 +417,7 @@ pub struct ThreadSwitched {
 
 /// `handoff.delivered`: the bounded earlier conversation was delivered to the new
 /// provider on a completed turn (ADR 0029, since 0.9).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HandoffDelivered {
     /// The turn that carried the handoff context.
@@ -434,7 +435,7 @@ pub struct HandoffDelivered {
 }
 
 /// `queue.updated`: a queued message was edited.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueUpdated {
     /// The entry after the edit.
@@ -442,7 +443,7 @@ pub struct QueueUpdated {
 }
 
 /// `queue.removed`: an entry left the queue without starting a turn.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueRemoved {
     /// The entry.
@@ -452,7 +453,7 @@ pub struct QueueRemoved {
 }
 
 /// `queue.moved`: the queue's order changed.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueMoved {
     /// Every entry, in the new order.
@@ -460,7 +461,7 @@ pub struct QueueMoved {
 }
 
 /// `queue.held`: the queue waits for `thread.queue.resume`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueHeld {
     /// Why.
@@ -468,11 +469,11 @@ pub struct QueueHeld {
 }
 
 /// `queue.resumed`: a held queue may start its entries again.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 pub struct QueueResumed {}
 
 /// A thread event: `kind` plus `data`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(tag = "kind", content = "data")]
 pub enum ThreadEvent {
     /// `turn.started`
@@ -550,7 +551,7 @@ pub enum ThreadEvent {
 }
 
 /// `commands.available`: the slash commands offered by the thread's provider (since 0.9).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandsAvailable {
     /// Available slash commands, in display order.
@@ -558,7 +559,7 @@ pub struct CommandsAvailable {
 }
 
 /// `limit.reached`: the provider hit a usage or rate limit (since 0.9).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct LimitReached {
@@ -660,7 +661,7 @@ impl ThreadEvent {
 }
 
 /// Data of a workspace event: the thread as it is now.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadChange {
     /// The thread after the change.
@@ -669,7 +670,7 @@ pub struct ThreadChange {
 
 /// An event on a `workspace:<id>` topic: `kind` plus `data`. Not logged; only live
 /// changes are delivered.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(tag = "kind", content = "data")]
 pub enum WorkspaceEvent {
     /// `thread.created`
@@ -717,7 +718,7 @@ impl WorkspaceEvent {
 }
 
 /// `usage.recorded`: a turn added token usage (since 0.12).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageRecorded {
     /// Qualified id of the provider that ran the turn.
@@ -728,7 +729,7 @@ pub struct UsageRecorded {
 
 /// An event on the `usage` topic (`docs/spec/02-protocol.md#usage-topic`, since 0.12).
 /// The topic keeps no log: only changes after the subscription are delivered.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(tag = "kind", content = "data")]
 pub enum UsageEvent {
     /// `usage.recorded`: a turn added token usage.
@@ -749,7 +750,7 @@ impl UsageEvent {
 }
 
 /// Payload of `bus.message` on `plugin:` and `contract:` topics (since 0.25, ADR 0052).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct BusMessageEvent {
@@ -768,7 +769,7 @@ pub struct BusMessageEvent {
 }
 
 /// An event delivered on a `plugin:` or `contract:` bus topic (since 0.25, ADR 0052).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(tag = "kind", content = "data")]
 pub enum BusEvent {
     /// `bus.message`: one retained or live message on the bus.
@@ -790,7 +791,7 @@ impl BusEvent {
 
 /// Events delivered on a `pty:<id>` topic (`docs/spec/02-protocol.md#pty-topic`,
 /// since 0.16, ADR 0041).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(tag = "kind", content = "data")]
 pub enum PtyEvent {
     /// `pty.output`: raw output bytes from the PTY, base64-encoded so arbitrary terminal
@@ -824,7 +825,7 @@ impl PtyEvent {
 }
 
 /// An event on any topic. Kinds never overlap, so the `kind` string says which.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(untagged)]
 pub enum TopicEvent {
     /// An event of a thread's log.
@@ -870,7 +871,7 @@ impl From<WorkspaceEvent> for TopicEvent {
 }
 
 /// Params of the `events.event` notification: one event on a topic.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EventNotification {
     /// The topic, for example `thread:01J…`.

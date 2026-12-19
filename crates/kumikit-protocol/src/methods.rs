@@ -3,6 +3,7 @@
 //! The core dispatches with it, TypeScript generation walks it, and the fixture tests use
 //! it to check that every method has a recorded example.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use ts_rs::TS;
 
@@ -16,10 +17,12 @@ use crate::model::{
 pub trait Method {
     /// The wire name, for example `thread.create`.
     const NAME: &'static str;
+    /// What the method does: its doc comment in the method table, one line per line.
+    const DESCRIPTION: &'static str;
     /// Params type. Absent params are read as `{}`.
-    type Params: Serialize + DeserializeOwned + TS + 'static;
+    type Params: Serialize + DeserializeOwned + TS + JsonSchema + 'static;
     /// Result type.
-    type Result: Serialize + DeserializeOwned + TS + 'static;
+    type Result: Serialize + DeserializeOwned + TS + JsonSchema + 'static;
 }
 
 /// A notification: name and params. The core sends all of them except `client.focus`,
@@ -27,8 +30,10 @@ pub trait Method {
 pub trait NotificationMethod {
     /// The wire name, for example `events.event`.
     const NAME: &'static str;
+    /// What the notification carries: its doc comment in the method table.
+    const DESCRIPTION: &'static str;
     /// Params type.
-    type Params: Serialize + DeserializeOwned + TS + 'static;
+    type Params: Serialize + DeserializeOwned + TS + JsonSchema + 'static;
 }
 
 /// Walks the method table; see [`visit_all`].
@@ -41,25 +46,27 @@ pub trait MethodVisitor {
 
 macro_rules! methods {
     (
-        methods { $( $(#[$doc:meta])* $ty:ident = $name:literal ($params:ty) -> $result:ty; )* }
-        notifications { $( $(#[$ndoc:meta])* $nty:ident = $nname:literal ($nparams:ty); )* }
+        methods { $( $(#[doc = $doc:literal])* $ty:ident = $name:literal ($params:ty) -> $result:ty; )* }
+        notifications { $( $(#[doc = $ndoc:literal])* $nty:ident = $nname:literal ($nparams:ty); )* }
     ) => {
         $(
-            $(#[$doc])*
+            $(#[doc = $doc])*
             #[derive(Debug, Clone, Copy)]
             pub struct $ty;
             impl Method for $ty {
                 const NAME: &'static str = $name;
+                const DESCRIPTION: &'static str = concat!($($doc, "\n"),*);
                 type Params = $params;
                 type Result = $result;
             }
         )*
         $(
-            $(#[$ndoc])*
+            $(#[doc = $ndoc])*
             #[derive(Debug, Clone, Copy)]
             pub struct $nty;
             impl NotificationMethod for $nty {
                 const NAME: &'static str = $nname;
+                const DESCRIPTION: &'static str = concat!($($ndoc, "\n"),*);
                 type Params = $nparams;
             }
         )*
@@ -312,11 +319,11 @@ methods! {
 }
 
 /// An empty object, `{}`, used for methods without params or result.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 pub struct Empty {}
 
 /// Name and version of a client or core.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientInfo {
     /// Program name, for example `kumikit-desktop`.
@@ -326,7 +333,7 @@ pub struct ClientInfo {
 }
 
 /// Result of `core.activity`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CoreActivityResult {
     /// Turns currently running or awaiting approval across all workspaces (including side
@@ -339,7 +346,7 @@ pub struct CoreActivityResult {
 }
 
 /// Result of `core.stats`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct CoreStatsResult {
@@ -357,7 +364,7 @@ pub struct CoreStatsResult {
 }
 
 /// Params of `core.shutdown`.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ShutdownParams {
@@ -368,7 +375,7 @@ pub struct ShutdownParams {
 }
 
 /// A release channel the core follows for its own updates (since 0.27).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum UpdateChannel {
     /// Tested releases (`X.Y.Z`).
@@ -378,7 +385,7 @@ pub enum UpdateChannel {
 }
 
 /// Params of `core.update.check` (since 0.27).
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct CoreUpdateCheckParams {
@@ -388,7 +395,7 @@ pub struct CoreUpdateCheckParams {
 }
 
 /// Whether the core can move back to an older stable release (since 0.27).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct CoreDowngradeOffer {
@@ -400,7 +407,7 @@ pub struct CoreDowngradeOffer {
 }
 
 /// Result of `core.update.check` (since 0.27).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct CoreUpdateCheckResult {
@@ -434,7 +441,7 @@ pub struct CoreUpdateCheckResult {
 }
 
 /// Params of `core.update.apply` (since 0.27).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct CoreUpdateApplyParams {
@@ -455,7 +462,7 @@ pub struct CoreUpdateApplyParams {
 }
 
 /// Result of `core.update.apply`, sent before the core restarts (since 0.27).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CoreUpdateApplyResult {
     /// The version installed; the core runs it once clients reconnect.
@@ -463,7 +470,7 @@ pub struct CoreUpdateApplyResult {
 }
 
 /// What a `core.update.apply` is doing (since 0.27).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CoreUpdatePhase {
     /// Downloading and verifying the signed release archive.
@@ -477,7 +484,7 @@ pub enum CoreUpdatePhase {
 }
 
 /// Params of `core.update.progress` (since 0.27).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct CoreUpdateProgressParams {
@@ -491,7 +498,7 @@ pub struct CoreUpdateProgressParams {
 }
 
 /// Params of `auth.pair`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthPairParams {
     /// The code `kumikit pair` showed (case, `-` and spaces are ignored).
@@ -501,7 +508,7 @@ pub struct AuthPairParams {
 }
 
 /// Result of `auth.pair`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthPairResult {
     /// The device token. Shown once; the core keeps only its hash.
@@ -511,7 +518,7 @@ pub struct AuthPairResult {
 }
 
 /// Params of `auth.token`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthTokenParams {
     /// The device token from `auth.pair`.
@@ -519,7 +526,7 @@ pub struct AuthTokenParams {
 }
 
 /// Result of `auth.token`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthTokenResult {
     /// The device the connection is now authenticated as.
@@ -527,7 +534,7 @@ pub struct AuthTokenResult {
 }
 
 /// A paired device.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct Device {
@@ -546,7 +553,7 @@ pub struct Device {
 }
 
 /// Result of `auth.pairing.create`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PairingCode {
     /// The one-time code, formatted `ABCD-EFGH`.
@@ -560,7 +567,7 @@ pub struct PairingCode {
 }
 
 /// Result of `auth.devices.list`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceListResult {
     /// Paired devices, oldest first.
@@ -568,7 +575,7 @@ pub struct DeviceListResult {
 }
 
 /// Names a paired device.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceRef {
     /// Device id.
@@ -576,7 +583,7 @@ pub struct DeviceRef {
 }
 
 /// Params of `core.hello`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HelloParams {
     /// The client's protocol version, `MAJOR.MINOR`.
@@ -586,7 +593,7 @@ pub struct HelloParams {
 }
 
 /// The core's description of itself.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct CoreInfo {
@@ -603,7 +610,7 @@ pub struct CoreInfo {
 }
 
 /// What a plugin adds to the core, as far as clients need to know.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Contributions {
     /// Provider ids, qualified: `<plugin id>/<local id>`.
@@ -622,7 +629,7 @@ pub struct Contributions {
 }
 
 /// One contract a plugin provides, as `plugin.list` and `core.hello` report it (since 0.25, ADR 0052).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProvidedContract {
     /// Contract id, for example `acme.metrics@1`.
@@ -636,7 +643,7 @@ pub struct ProvidedContract {
 }
 
 /// Contracts a plugin provides and uses (since 0.25, ADR 0052).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginContracts {
     /// Contracts this plugin provides.
@@ -648,7 +655,7 @@ pub struct PluginContracts {
 }
 
 /// A plugin installed on the core.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct PluginInfo {
@@ -664,7 +671,7 @@ pub struct PluginInfo {
 }
 
 /// Result of `core.hello`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HelloResult {
     /// The protocol version the core speaks.
@@ -678,7 +685,7 @@ pub struct HelloResult {
 }
 
 /// Params of `core.pluginsChanged`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginsChanged {
     /// Enabled plugins, as in `core.hello`.
@@ -686,7 +693,7 @@ pub struct PluginsChanged {
 }
 
 /// Workspace file access a plugin may have.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FilesAccess {
     /// None.
@@ -699,7 +706,7 @@ pub enum FilesAccess {
 }
 
 /// Resource limits a plugin asks for above the defaults.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct Limits {
@@ -712,7 +719,7 @@ pub struct Limits {
 }
 
 /// Where a plugin's client operations may act.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspacesAccess {
     /// Nowhere.
@@ -732,7 +739,7 @@ impl WorkspacesAccess {
 }
 
 /// A bus topic subscription requested or granted by a plugin (ADR 0052).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscribePermission {
     /// Full topic string (`contract:<id>/<name>`, `plugin:<id>/<name>`, or `kernel:<name>`).
@@ -747,7 +754,7 @@ fn default_true() -> bool {
 }
 
 /// Permissions a plugin requests or was granted.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct Permissions {
@@ -796,7 +803,7 @@ pub struct Permissions {
 }
 
 /// Whether the user enabled a plugin.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginState {
     /// Unpacked; permissions not granted.
@@ -808,7 +815,7 @@ pub enum PluginState {
 }
 
 /// The last failure of a plugin (a trap or limit breach).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct PluginFailure {
@@ -820,7 +827,7 @@ pub struct PluginFailure {
 }
 
 /// An installed core plugin.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct InstalledPlugin {
@@ -870,7 +877,7 @@ pub struct InstalledPlugin {
 }
 
 /// A provider a plugin's manifest declares (since 0.13).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct DeclaredProvider {
@@ -884,7 +891,7 @@ pub struct DeclaredProvider {
 }
 
 /// Result of `plugin.list`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginListResult {
     /// Installed plugins, by id.
@@ -892,7 +899,7 @@ pub struct PluginListResult {
 }
 
 /// Params of `plugin.install`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct PluginInstallParams {
@@ -917,7 +924,7 @@ pub struct PluginInstallParams {
 }
 
 /// A plugin in a registry, for `plugin.install { registry }`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct RegistryRef {
@@ -935,7 +942,7 @@ pub struct RegistryRef {
 }
 
 /// Who signed a package.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct PublisherInfo {
@@ -947,7 +954,7 @@ pub struct PublisherInfo {
 }
 
 /// Where an installed plugin came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginSource {
     /// A registry.
@@ -959,7 +966,7 @@ pub enum PluginSource {
 }
 
 /// Params of `plugin.updates`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct PluginUpdatesParams {
@@ -969,7 +976,7 @@ pub struct PluginUpdatesParams {
 }
 
 /// An update a registry offers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AvailableUpdate {
     /// Plugin id.
@@ -987,7 +994,7 @@ pub struct AvailableUpdate {
 }
 
 /// Result of `plugin.updates`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginUpdatesResult {
     /// Available updates, by plugin id.
@@ -995,7 +1002,7 @@ pub struct PluginUpdatesResult {
 }
 
 /// Params of `plugin.update`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct PluginUpdateParams {
@@ -1009,7 +1016,7 @@ pub struct PluginUpdateParams {
 }
 
 /// Result of `plugin.lock`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginLockResult {
     /// The lockfile's text (TOML).
@@ -1017,7 +1024,7 @@ pub struct PluginLockResult {
 }
 
 /// A registry by URL.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryUrl {
     /// The index URL: `https://…`, `http://` on loopback, or `file:`.
@@ -1025,7 +1032,7 @@ pub struct RegistryUrl {
 }
 
 /// A configured registry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct RegistryInfo {
@@ -1037,7 +1044,7 @@ pub struct RegistryInfo {
 }
 
 /// Result of `registry.list`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryListResult {
     /// In resolution order.
@@ -1045,7 +1052,7 @@ pub struct RegistryListResult {
 }
 
 /// Params of `registry.search`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct RegistrySearchParams {
@@ -1058,7 +1065,7 @@ pub struct RegistrySearchParams {
 }
 
 /// A core plugin a registry offers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct RegistryResult {
@@ -1092,7 +1099,7 @@ pub struct RegistryResult {
 }
 
 /// Result of `registry.search`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct RegistrySearchResult {
@@ -1105,7 +1112,7 @@ pub struct RegistrySearchResult {
 }
 
 /// A result naming one plugin.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginResult {
     /// The plugin.
@@ -1113,7 +1120,7 @@ pub struct PluginResult {
 }
 
 /// Params naming one plugin.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginRef {
     /// Plugin id.
@@ -1121,7 +1128,7 @@ pub struct PluginRef {
 }
 
 /// Params of `plugin.enable`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginEnableParams {
     /// Plugin id.
@@ -1131,7 +1138,7 @@ pub struct PluginEnableParams {
 }
 
 /// Params of `plugin.uninstall`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct PluginUninstallParams {
@@ -1143,7 +1150,7 @@ pub struct PluginUninstallParams {
 }
 
 /// A provider a core offers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ProviderInfo {
@@ -1162,7 +1169,7 @@ pub struct ProviderInfo {
     pub icon: Option<String>,
 }
 /// Params of `usage.summary`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct UsageSummaryParams {
@@ -1178,7 +1185,7 @@ pub struct UsageSummaryParams {
 }
 
 /// Token totals of a set of turns.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct UsageTotals {
@@ -1196,7 +1203,7 @@ pub struct UsageTotals {
 }
 
 /// Usage of one model of one provider.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelUsageRow {
     /// Qualified provider id.
@@ -1210,7 +1217,7 @@ pub struct ModelUsageRow {
 }
 
 /// Usage of one day.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct DailyUsage {
@@ -1224,7 +1231,7 @@ pub struct DailyUsage {
 }
 
 /// Result of `usage.summary`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageSummary {
     /// Totals over the period.
@@ -1238,7 +1245,7 @@ pub struct UsageSummary {
 }
 
 /// Result of `provider.list`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderListResult {
     /// Available providers, by id.
@@ -1246,7 +1253,7 @@ pub struct ProviderListResult {
 }
 
 /// Params of `provider.models`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderModelsParams {
     /// Qualified provider id.
@@ -1254,7 +1261,7 @@ pub struct ProviderModelsParams {
 }
 
 /// A model a provider offers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelInfo {
     /// Model id, as passed to `thread.create`.
@@ -1270,7 +1277,7 @@ pub struct ModelInfo {
 }
 
 /// A setting a model offers, such as effort or speed (since 0.11, ADR 0033).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ModelOption {
@@ -1290,7 +1297,7 @@ pub struct ModelOption {
 }
 
 /// One value a [`ModelOption`] can take.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ModelOptionValue {
@@ -1304,7 +1311,7 @@ pub struct ModelOptionValue {
 }
 
 /// Result of `provider.models`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderModelsResult {
     /// Models; the first is the default.
@@ -1312,7 +1319,7 @@ pub struct ProviderModelsResult {
 }
 
 /// Result of `workspace.list`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceListResult {
     /// Open workspaces.
@@ -1320,7 +1327,7 @@ pub struct WorkspaceListResult {
 }
 
 /// Params of `workspace.open`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceOpenParams {
     /// Absolute path of an existing directory on the core's machine.
@@ -1328,7 +1335,7 @@ pub struct WorkspaceOpenParams {
 }
 
 /// Result of `workspace.open`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceOpenResult {
     /// The workspace.
@@ -1336,7 +1343,7 @@ pub struct WorkspaceOpenResult {
 }
 
 /// Params naming one workspace.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceRef {
     /// The workspace.
@@ -1344,7 +1351,7 @@ pub struct WorkspaceRef {
 }
 
 /// Params of `workspace.files.list` (since 0.9).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct WorkspaceFilesListParams {
@@ -1362,7 +1369,7 @@ pub struct WorkspaceFilesListParams {
 }
 
 /// Result of `workspace.files.list` (since 0.9).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceFilesListResult {
     /// Relative paths using forward slashes.
@@ -1373,7 +1380,7 @@ pub struct WorkspaceFilesListResult {
 }
 
 /// Params of `thread.list`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ThreadListParams {
@@ -1388,7 +1395,7 @@ pub struct ThreadListParams {
 }
 
 /// Result of `thread.list`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadListResult {
     /// Threads, most recently updated first.
@@ -1396,7 +1403,7 @@ pub struct ThreadListResult {
 }
 
 /// Params of `thread.create`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ThreadCreateParams {
@@ -1429,7 +1436,7 @@ pub struct ThreadCreateParams {
 }
 
 /// Params of `thread.fork` (since 0.9).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ThreadForkParams {
@@ -1447,7 +1454,7 @@ pub struct ThreadForkParams {
 }
 
 /// Result of `thread.create`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadCreateResult {
     /// The new thread.
@@ -1455,7 +1462,7 @@ pub struct ThreadCreateResult {
 }
 
 /// Params of `thread.update`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ThreadUpdateParams {
@@ -1487,7 +1494,7 @@ pub struct ThreadUpdateParams {
 }
 
 /// Result of `thread.update`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadUpdateResult {
     /// The updated thread.
@@ -1495,7 +1502,7 @@ pub struct ThreadUpdateResult {
 }
 
 /// Params naming one thread.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadRef {
     /// The thread.
@@ -1503,7 +1510,7 @@ pub struct ThreadRef {
 }
 
 /// Result of `thread.get`: state folded from the log up to `seq`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadSnapshot {
     /// The thread.
@@ -1525,7 +1532,7 @@ pub struct ThreadSnapshot {
 }
 
 /// Params of `thread.events` (since 0.25, ADR 0052).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ThreadEventsParams {
@@ -1540,7 +1547,7 @@ pub struct ThreadEventsParams {
 }
 
 /// One event returned by `thread.events` (since 0.25, ADR 0052).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadEventRecord {
     /// Sequence number within the thread.
@@ -1553,7 +1560,7 @@ pub struct ThreadEventRecord {
 }
 
 /// Result of `thread.events` (since 0.25, ADR 0052).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadEventsResult {
     /// Events with `seq > after`, oldest first.
@@ -1561,7 +1568,7 @@ pub struct ThreadEventsResult {
 }
 
 /// Params of `thread.suggestTitle` (since 0.25, ADR 0052).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadSuggestTitleParams {
     /// The thread.
@@ -1571,7 +1578,7 @@ pub struct ThreadSuggestTitleParams {
 }
 
 /// Result of `thread.suggestTitle` (since 0.25, ADR 0052).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadSuggestTitleResult {
     /// False when the user has already renamed the thread.
@@ -1579,7 +1586,7 @@ pub struct ThreadSuggestTitleResult {
 }
 
 /// Params of `thread.send`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadSendParams {
     /// The thread.
@@ -1589,7 +1596,7 @@ pub struct ThreadSendParams {
 }
 
 /// Result of `thread.send` and `thread.queue.sendNow`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadSendResult {
     /// The turn this message will run as.
@@ -1603,7 +1610,7 @@ pub struct ThreadSendResult {
 }
 
 /// What happened to a message sent with `thread.steer`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SteerStatus {
     /// The running turn's provider will get it; `input.steered` follows when it takes it.
@@ -1614,7 +1621,7 @@ pub enum SteerStatus {
 }
 
 /// Result of `thread.steer`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadSteerResult {
     /// What happened.
@@ -1628,7 +1635,7 @@ pub struct ThreadSteerResult {
 }
 
 /// Params of `thread.defer`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadDeferParams {
     /// The thread.
@@ -1640,7 +1647,7 @@ pub struct ThreadDeferParams {
 }
 
 /// Params naming a queued message.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueEntryRef {
     /// The thread.
@@ -1650,7 +1657,7 @@ pub struct QueueEntryRef {
 }
 
 /// Params of `thread.queue.update`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueUpdateParams {
     /// The thread.
@@ -1662,7 +1669,7 @@ pub struct QueueUpdateParams {
 }
 
 /// Result of `thread.queue.update`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueEntryResult {
     /// The entry after the change.
@@ -1670,7 +1677,7 @@ pub struct QueueEntryResult {
 }
 
 /// Params of `thread.queue.move`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueMoveParams {
     /// The thread.
@@ -1684,7 +1691,7 @@ pub struct QueueMoveParams {
 }
 
 /// Params of `thread.respondApproval`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct RespondApprovalParams {
@@ -1699,7 +1706,7 @@ pub struct RespondApprovalParams {
 }
 
 /// Params of `events.subscribe`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscribeParams {
     /// The topic, for example `thread:01J…`.
@@ -1710,7 +1717,7 @@ pub struct SubscribeParams {
 }
 
 /// Result of `events.subscribe`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscribeResult {
     /// The topic's last `seq` when the subscription started.
@@ -1718,7 +1725,7 @@ pub struct SubscribeResult {
 }
 
 /// Params of `events.unsubscribe`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UnsubscribeParams {
     /// The topic.
@@ -1726,7 +1733,7 @@ pub struct UnsubscribeParams {
 }
 
 /// Params of `secret.set`. The value is never returned, logged or echoed.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretSetParams {
     /// Secret name (`[a-z0-9-]`, as in `permissions.secrets`).
@@ -1744,7 +1751,7 @@ impl std::fmt::Debug for SecretSetParams {
 }
 
 /// Params naming one secret.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretRef {
     /// Secret name.
@@ -1752,7 +1759,7 @@ pub struct SecretRef {
 }
 
 /// One secret name as `secret.list` shows it: never its value.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretInfo {
     /// Secret name.
@@ -1764,7 +1771,7 @@ pub struct SecretInfo {
 }
 
 /// Result of `secret.list`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretListResult {
     /// Every name a plugin declares or that is set, sorted.
@@ -1772,36 +1779,39 @@ pub struct SecretListResult {
 }
 
 /// Result of `settings.schema`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsSchemaResult {
     /// The plugin's settings JSON Schema.
     #[ts(type = "Record<string, unknown>")]
+    #[schemars(with = "serde_json::Map<String, serde_json::Value>")]
     pub schema: serde_json::Value,
 }
 
 /// Result of `settings.get`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsGetResult {
     /// The stored values, with the schema's defaults for the rest; no secret fields.
     #[ts(type = "Record<string, unknown>")]
+    #[schemars(with = "serde_json::Map<String, serde_json::Value>")]
     pub values: serde_json::Value,
 }
 
 /// Params of `settings.set`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsSetParams {
     /// Plugin id.
     pub plugin: String,
     /// Every value (they replace the stored ones); secret fields are refused.
     #[ts(type = "Record<string, unknown>")]
+    #[schemars(with = "serde_json::Map<String, serde_json::Value>")]
     pub values: serde_json::Value,
 }
 
 /// Result of `plugin.workspaces`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginWorkspacesResult {
     /// Linked workspace ids.
@@ -1809,7 +1819,7 @@ pub struct PluginWorkspacesResult {
 }
 
 /// Params of `plugin.setWorkspaces`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginSetWorkspacesParams {
     /// Plugin id.
@@ -1819,7 +1829,7 @@ pub struct PluginSetWorkspacesParams {
 }
 
 /// A schedule as `schedule.list` shows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ScheduleInfo {
@@ -1852,7 +1862,7 @@ pub struct ScheduleInfo {
 }
 
 /// Result of `schedule.list`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleListResult {
     /// Every schedule, by plugin and key.
@@ -1860,7 +1870,7 @@ pub struct ScheduleListResult {
 }
 
 /// Params naming one schedule.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleRef {
     /// The plugin.
@@ -1870,7 +1880,7 @@ pub struct ScheduleRef {
 }
 
 /// Params of `schedule.setEnabled`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleSetEnabledParams {
     /// The plugin.
@@ -1882,7 +1892,7 @@ pub struct ScheduleSetEnabledParams {
 }
 
 /// Params of `gateway.attach`. The token is never logged.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GatewayAttachParams {
     /// The session's token (`KUMIKIT_MCP_TOKEN`).
@@ -1897,7 +1907,7 @@ impl std::fmt::Debug for GatewayAttachParams {
 }
 
 /// What a core plugin's command or method acts for.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
     /// The core.
@@ -1908,7 +1918,7 @@ pub enum Scope {
 }
 
 /// A command a core plugin contributes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandInfo {
     /// The plugin.
@@ -1926,7 +1936,7 @@ pub struct CommandInfo {
 }
 
 /// Result of `command.list`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandListResult {
     /// Commands of enabled plugins.
@@ -1934,7 +1944,7 @@ pub struct CommandListResult {
 }
 
 /// Params of `command.run`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandRunParams {
     /// The plugin.
@@ -1944,6 +1954,7 @@ pub struct CommandRunParams {
     /// Arguments (a JSON object), for example a submitted form's values.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "Record<string, unknown>")]
+    #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
     pub args: Option<serde_json::Value>,
     /// The workspace, for `workspace` commands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1957,7 +1968,7 @@ pub struct CommandRunParams {
 }
 
 /// What running a command shows (`command.run`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandResult {
     /// A line to show the user.
@@ -1967,11 +1978,12 @@ pub struct CommandResult {
     /// A declarative view to show (`docs/spec/07-ui-plugins.md`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "Record<string, unknown>")]
+    #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
     pub view: Option<serde_json::Value>,
 }
 
 /// Core-level configuration returned by `core.config.get` and `core.config.set`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CoreConfigResult {
     /// Active Kumikit home directory where Kumikit creates folders such as `worktrees/`.
@@ -1995,7 +2007,7 @@ pub struct CoreConfigResult {
 }
 
 /// Params of `core.fs.list` (since 0.22).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct CoreFsListParams {
@@ -2009,7 +2021,7 @@ pub struct CoreFsListParams {
 }
 
 /// One subdirectory reported by `core.fs.list` (since 0.22).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FsDirEntry {
     /// Directory name (last path segment).
@@ -2023,7 +2035,7 @@ pub struct FsDirEntry {
 }
 
 /// Result of `core.fs.list` (since 0.22).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct CoreFsListResult {
@@ -2043,7 +2055,7 @@ pub struct CoreFsListResult {
 }
 
 /// Params of `core.config.set`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct CoreConfigSetParams {
@@ -2064,7 +2076,7 @@ pub struct CoreConfigSetParams {
 }
 
 /// One managed Git worktree stored under `<homeDir>/worktrees/` (`core.worktrees.list`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct WorktreeEntry {
@@ -2087,7 +2099,7 @@ pub struct WorktreeEntry {
 }
 
 /// Result of `core.worktrees.list`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeListResult {
     /// Active `<homeDir>/worktrees` directory that was scanned.
@@ -2099,7 +2111,7 @@ pub struct WorktreeListResult {
 }
 
 /// Params of `core.worktrees.delete`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeDeleteParams {
     /// Absolute path of the managed worktree directory inside `<homeDir>/worktrees/` to delete.
@@ -2107,7 +2119,7 @@ pub struct WorktreeDeleteParams {
 }
 
 /// One local Git branch reported by `workspace.git.status`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct GitBranch {
@@ -2121,7 +2133,7 @@ pub struct GitBranch {
 }
 
 /// Git repository and branch state of a workspace (`workspace.git.status` / `workspace.git.checkout`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct WorkspaceGitInfo {
@@ -2148,7 +2160,7 @@ pub struct WorkspaceGitInfo {
 }
 
 /// Params of `workspace.git.status`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct WorkspaceGitStatusParams {
@@ -2160,7 +2172,7 @@ pub struct WorkspaceGitStatusParams {
 }
 
 /// Params of `workspace.git.checkout`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct WorkspaceGitCheckoutParams {
@@ -2174,7 +2186,7 @@ pub struct WorkspaceGitCheckoutParams {
 }
 
 /// Params of `workspace.git.worktreeCreate`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct WorkspaceWorktreeCreateParams {
@@ -2188,7 +2200,7 @@ pub struct WorkspaceWorktreeCreateParams {
 }
 
 /// Result of `workspace.git.worktreeCreate` and `workspace.git.worktreeRecreate`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceWorktreeCreateResult {
     /// Canonical absolute path of the newly created linked worktree directory.
@@ -2198,7 +2210,7 @@ pub struct WorkspaceWorktreeCreateResult {
 }
 
 /// Params of `workspace.git.worktreeStatus` (since 0.23).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceGitWorktreeStatusParams {
     /// Parent Git workspace.
@@ -2208,7 +2220,7 @@ pub struct WorkspaceGitWorktreeStatusParams {
 }
 
 /// Result of `workspace.git.worktreeStatus` (since 0.23).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct WorkspaceGitWorktreeStatusResult {
@@ -2232,7 +2244,7 @@ pub struct WorkspaceGitWorktreeStatusResult {
 }
 
 /// Params of `workspace.git.merge` (since 0.23).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceGitMergeParams {
     /// Parent Git workspace (the merge runs in its main checkout).
@@ -2242,7 +2254,7 @@ pub struct WorkspaceGitMergeParams {
 }
 
 /// Result of `workspace.git.merge` (since 0.23).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceGitMergeResult {
     /// Always `true` on success; conflicts fail with `conflict` and `data.conflicts`.
@@ -2252,7 +2264,7 @@ pub struct WorkspaceGitMergeResult {
 }
 
 /// Params of `workspace.git.worktreeRemove` (since 0.23).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceGitWorktreeRemoveParams {
     /// Parent Git workspace.
@@ -2265,7 +2277,7 @@ pub struct WorkspaceGitWorktreeRemoveParams {
 }
 
 /// Result of `workspace.git.worktreeRemove` (since 0.23).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct WorkspaceGitWorktreeRemoveResult {
@@ -2277,7 +2289,7 @@ pub struct WorkspaceGitWorktreeRemoveResult {
 }
 
 /// Params of `workspace.git.worktreeRecreate` (since 0.23).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceGitWorktreeRecreateParams {
     /// Parent Git workspace.
@@ -2288,7 +2300,7 @@ pub struct WorkspaceGitWorktreeRecreateParams {
 
 /// Params of `confirm.requested`: a plugin method or command asks the user to confirm an
 /// action (since 0.15).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ConfirmRequest {
@@ -2307,7 +2319,7 @@ pub struct ConfirmRequest {
 }
 
 /// Params of `confirm.respond`: the user's answer to `confirm.requested` (since 0.15).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ConfirmRespondParams {
@@ -2322,7 +2334,7 @@ pub struct ConfirmRespondParams {
 }
 
 /// Metadata of a kernel-owned PTY session (`pty.list`, since 0.16, ADR 0041).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct PtyInfo {
@@ -2351,7 +2363,7 @@ pub struct PtyInfo {
 }
 
 /// Params of `pty.list` (since 0.16).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct PtyListParams {
@@ -2364,7 +2376,7 @@ pub struct PtyListParams {
 }
 
 /// Result of `pty.list` (since 0.16).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PtyListResult {
     /// Matching PTY sessions.
@@ -2373,7 +2385,7 @@ pub struct PtyListResult {
 
 /// Params of `pty.write` (since 0.16). Provide either `text` (UTF-8) or `bytes`
 /// (standard base64), not both.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct PtyWriteParams {
@@ -2388,7 +2400,7 @@ pub struct PtyWriteParams {
 }
 
 /// Params of `pty.resize` (since 0.16).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PtyResizeParams {
     /// Session id.
@@ -2400,7 +2412,7 @@ pub struct PtyResizeParams {
 }
 
 /// Params of `pty.close` (since 0.16).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PtyCloseParams {
     /// Session id.
@@ -2408,7 +2420,7 @@ pub struct PtyCloseParams {
 }
 
 /// Params of `plugin.logs` (since 0.21).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct PluginLogsParams {
@@ -2420,7 +2432,7 @@ pub struct PluginLogsParams {
 }
 
 /// How serious a log line is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LogLevel {
     /// Fine-grained detail.
@@ -2436,7 +2448,7 @@ pub enum LogLevel {
 }
 
 /// One log line of a plugin (since 0.21).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginLogLine {
     /// When it was written (RFC 3339).
@@ -2448,7 +2460,7 @@ pub struct PluginLogLine {
 }
 
 /// Result of `plugin.logs` (since 0.21).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginLogsResult {
     /// Oldest first.
@@ -2458,7 +2470,7 @@ pub struct PluginLogsResult {
 }
 
 /// Params of `plugin.programs` (since 0.18).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginProgramsParams {
     /// Plugin id.
@@ -2466,7 +2478,7 @@ pub struct PluginProgramsParams {
 }
 
 /// Params of `plugin.programs.set` (since 0.18).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct PluginProgramsSetParams {
@@ -2481,7 +2493,7 @@ pub struct PluginProgramsSetParams {
 }
 
 /// One program a plugin may start, and where it is found (since 0.18).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ProgramInfo {
@@ -2499,7 +2511,7 @@ pub struct ProgramInfo {
 }
 
 /// Result of `plugin.programs` and `plugin.programs.set` (since 0.18).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginProgramsResult {
     /// The plugin's programs, in `permissions.spawn` order (granted, else requested).
@@ -2509,7 +2521,7 @@ pub struct PluginProgramsResult {
 }
 
 /// Params of `proxy.open` (since 0.17).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxyOpenParams {
     /// A TCP port on the core machine's loopback interface (`127.0.0.1` or `::1`).
@@ -2517,7 +2529,7 @@ pub struct ProxyOpenParams {
 }
 
 /// Result of `proxy.open` (since 0.17).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ProxyOpenResult {
@@ -2532,7 +2544,7 @@ pub struct ProxyOpenResult {
 }
 
 /// Params of `proxy.close` (since 0.17).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxyCloseParams {
     /// Proxy id from `proxy.open`.
@@ -2540,7 +2552,7 @@ pub struct ProxyCloseParams {
 }
 
 /// Params of `proxy.attach` (since 0.17). Never logged.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxyAttachParams {
     /// The device token, as in `auth.token`.
@@ -2560,7 +2572,7 @@ impl std::fmt::Debug for ProxyAttachParams {
 }
 
 /// One TCP listener in `proxy.listeners` (since 0.24).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct PortListener {
@@ -2577,7 +2589,7 @@ pub struct PortListener {
 }
 
 /// Result of `proxy.listeners` (since 0.24).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxyListenersResult {
     /// One entry per port, lowest port first.
@@ -2585,7 +2597,9 @@ pub struct ProxyListenersResult {
 }
 
 /// Whether a tool only reads or also changes something; a `write` tool needs an approval.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolEffect {
     /// Reads only.
@@ -2596,7 +2610,7 @@ pub enum ToolEffect {
 }
 
 /// A tool a client's UI plugin serves (`tool.client.register`, since 0.24).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ClientTool {
@@ -2618,7 +2632,7 @@ pub struct ClientTool {
 }
 
 /// Params of `tool.client.register` (since 0.24).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolClientRegisterParams {
     /// Every tool this connection serves; an empty list unregisters them all.
@@ -2626,7 +2640,7 @@ pub struct ToolClientRegisterParams {
 }
 
 /// Params of `client.focus` (since 0.24).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ClientFocusParams {
@@ -2636,7 +2650,7 @@ pub struct ClientFocusParams {
 }
 
 /// Params of `tool.client.call` (since 0.24).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolClientCallParams {
     /// Call id, passed back in `tool.client.result`.
@@ -2655,7 +2669,7 @@ pub struct ToolClientCallParams {
 }
 
 /// One item of a tool result: MCP `text` or `image` content (since 0.24).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToolContent {
     /// Text.
@@ -2674,7 +2688,7 @@ pub enum ToolContent {
 }
 
 /// Params of `tool.client.result` (since 0.24): `content`, or `error` when the call failed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(optional_fields)]
 pub struct ToolClientResultParams {
@@ -2689,7 +2703,7 @@ pub struct ToolClientResultParams {
 }
 
 /// Params of `tool.client.cancel` (since 0.24).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolClientCancelParams {
     /// Call id from `tool.client.call`.
