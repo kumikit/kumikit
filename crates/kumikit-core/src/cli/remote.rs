@@ -667,7 +667,9 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     struct Capture(Vec<String>);
+    #[cfg(unix)]
     impl Out for Capture {
         fn line(&mut self, text: &str) {
             self.0.push(text.to_owned());
