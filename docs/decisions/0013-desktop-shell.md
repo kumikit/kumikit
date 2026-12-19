@@ -45,6 +45,10 @@ with no feature commands. Building it raised four questions the spec did not set
   group on Unix; a new process group without a console on Windows) with
   `--exit-when-idle-ms 2000`, so active agent turns keep running when the window closes,
   while an idle desktop-started core shuts down cleanly once its last client disconnects.
+  [ADR 0053](0053-core-and-client-release-independently.md) narrows how: the shell runs
+  that binary only as a CLI, `kumikit bridge --start …` to reach (and start) the local
+  core and `kumikit remote probe|install … --json` to install a core over SSH; the core
+  starts itself detached.
 - **Opening external links (added in M10, [ADR 0039](0039-plugin-placements-and-view-tabs.md)).**
   One command, `open_external(url)`, opens a user-confirmed link in the system browser
   using `tauri-plugin-opener`'s Rust `open_url` function. The plugin itself is not
