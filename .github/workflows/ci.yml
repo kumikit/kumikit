@@ -295,6 +295,8 @@ jobs:
           save-if: false
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+        env:
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
       # The shell's integration tests start a real core, found next to the test binaries.
       - name: The core for the integration tests (latest nightly, or built)
         env:
@@ -652,6 +654,8 @@ jobs:
         with:
           node-version: 24
       - run: cargo build --manifest-path crates/kumikit-shell/Cargo.toml -p kumikit-shell --features test-hooks
+        env:
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
       - if: runner.os == 'macOS'
         run: node scripts/desktop/panel-smoke.mjs target/debug/kumikit-desktop
       - if: runner.os == 'Windows'
