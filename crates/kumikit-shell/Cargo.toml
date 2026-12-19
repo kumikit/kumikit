@@ -1,7 +1,7 @@
 # The client workspace (ADR 0053): the desktop shell and the test programs built on it. It
 # has its own Cargo.lock and shares ./target with the core workspace (the root Cargo.toml)
 # through .cargo/config.toml. The shared crates are path dependencies. Keep
-# [workspace.package], the lints and the release profile in step with the root Cargo.toml.
+# [workspace.package], the lints and the profiles in step with the root Cargo.toml.
 [workspace]
 resolver = "3"
 members = [".", "../../test-plugins/web-relay", "../../test-plugins/client-store"]
@@ -35,9 +35,19 @@ todo = "warn"
 print_stdout = "warn"
 print_stderr = "warn"
 
+# Line tables only: backtraces keep file and line for every frame, and a debugger can set
+# line breakpoints and step, but not show variables. It halves the debug target directory
+# and makes incremental test builds about twice as fast (#137). For a debugging session with
+# variables: CARGO_PROFILE_DEV_DEBUG=full cargo build.
+[profile.dev]
+debug = "line-tables-only"
+
+# Fat LTO (#137): the core binary is 16% smaller (31.0 -> 26.0 MB) and idles in about 2 MB
+# less memory than with thin LTO, the shell 11% smaller. A release build of the core takes
+# about twice as long, most of it in the final link (CI, releases, scripts/footprint.sh).
 [profile.release]
 opt-level = "s"
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"
 

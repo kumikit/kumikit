@@ -22,6 +22,30 @@ is about the code.
   between the build and the desktop. The script sets a CPU affinity mask, which every child
   process inherits and sizes its pools by. `scripts/desktop/run.sh` passes the mask on to
   its container, which would not inherit it.
+- **Build profiles (measured in #137).** Debug builds have `debug = "line-tables-only"`
+  in both workspaces: backtraces keep file and line, gdb sets line breakpoints and steps,
+  but shows no variables (`CARGO_PROFILE_DEV_DEBUG=full` brings them back for a session).
+  It halved incremental test builds and the debug target directory. Release builds use
+  fat LTO (`opt-level = "s"`, one codegen unit, stripped): 16% smaller core and about 2 MB
+  less idle memory than thin LTO, for about twice the release build time, nearly all of it
+  in the final link. Keep the profiles of the two workspaces the same.
+- **Linker.** No linker setting: since Rust 1.90, x86_64 Linux links with the bundled
+  `rust-lld` (the binaries' `.comment` says `Linker: LLD`), and a mold-class linker
+  measured within 0.5 s of it. The Cranelift codegen backend needs a nightly toolchain.
+- **Core binary size.** wasmtime has only the features the plugin host uses; Cranelift is
+  the largest crate in the binary. Two larger cuts were measured and rejected in #137:
+  Pulley without Cranelift (-25%, but plugins would have to arrive precompiled and load
+  through `unsafe` deserialization, and turns ran 2.7-3 times slower) and
+  `panic = "abort"` (-13%, but connections, requests and plugin compilation run in tokio
+  tasks whose panics must not end the core).
+- **CI caches (`Swatinem/rust-cache`).** One workspace per rust-cache entry: before saving,
+  it cleans each listed workspace's target directory down to that workspace's
+  dependencies, so two workspaces listed on the shared `./target` keep only what they
+  have in common. A job that builds both restores the core's cache (saved by the `rust`
+  job) and the client's (saved by `client`) without saving. Each key has one saving job:
+  when several save the same key, the first to finish decides its contents. The key
+  hashes the job's `CARGO*`/`RUST*` environment, so jobs that share a cache need the same
+  one (no per-job `RUSTFLAGS`).
 - **Licences.** `deny.toml` is the enforced allowlist (AGENTS.md list plus `Unicode-3.0`).
   Run `cargo deny check licenses bans sources` after adding a dependency.
 

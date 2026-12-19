@@ -1,6 +1,6 @@
 # The core workspace (ADR 0053). The desktop shell and its test programs are the client
 # workspace in crates/kumikit-shell, with its own Cargo.lock; both build into ./target
-# (.cargo/config.toml). Keep [workspace.package], the lints and the release profile in step
+# (.cargo/config.toml). Keep [workspace.package], the lints and the profiles in step
 # with crates/kumikit-shell/Cargo.toml.
 [workspace]
 resolver = "3"
@@ -71,8 +71,18 @@ todo = "warn"
 print_stdout = "warn"
 print_stderr = "warn"
 
+# Line tables only: backtraces keep file and line for every frame, and a debugger can set
+# line breakpoints and step, but not show variables. It halves the debug target directory
+# and makes incremental test builds about twice as fast (#137). For a debugging session with
+# variables: CARGO_PROFILE_DEV_DEBUG=full cargo build.
+[profile.dev]
+debug = "line-tables-only"
+
+# Fat LTO (#137): the core binary is 16% smaller (31.0 -> 26.0 MB) and idles in about 2 MB
+# less memory than with thin LTO, the shell 11% smaller. A release build of the core takes
+# about twice as long, most of it in the final link (CI, releases, scripts/footprint.sh).
 [profile.release]
 opt-level = "s"
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"

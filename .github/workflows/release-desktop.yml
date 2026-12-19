@@ -51,8 +51,6 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       version: ${{ steps.plan.outputs.version }}
       seed: ${{ steps.plan.outputs.seed }}
-    env:
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
     steps:
       - name: Resolve release tag
         id: tag
@@ -91,7 +89,6 @@ jobs:
           echo "Desktop ${TAG#desktop-v} bundles core $seed"
 
       - run: rustup show active-toolchain
-      - run: sudo apt-get update && sudo apt-get install -y mold
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-desktop-tool

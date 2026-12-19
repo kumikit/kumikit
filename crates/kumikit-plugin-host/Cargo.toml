@@ -42,7 +42,6 @@ wasmtime = { version = "50.0.1", default-features = false, features = [
   "pooling-allocator",
   "runtime",
   "std",
-  "addr2line",
 ] }
 wasmtime-wasi = { version = "50.0.1", default-features = false, features = ["p2"] }
 # Outgoing HTTP for plugins (ADR 0023); its default sender is off, the host sends requests itself.

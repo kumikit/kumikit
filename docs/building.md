@@ -95,6 +95,12 @@ in the platform's data directory ([01-architecture](spec/01-architecture.md#data
 `--data-dir` and `--socket` move both, which is handy for a throwaway core. `kumikit --help`
 lists the other commands (`plugin`, `theme`, `pair`, `devices`, `bridge`, `mcp`, `update`).
 
+Debug builds carry line tables only: backtraces show files and lines, and a debugger can
+set line breakpoints and step but not show variables. For a debugging session with them,
+build with `CARGO_PROFILE_DEV_DEBUG=full`. Release builds (`--release`) use fat LTO and
+take a few minutes, most of it in the final link. No linker setup is needed: on Linux, Rust
+links with its bundled `lld`.
+
 ### 3. The UI bundle
 
 ```sh
