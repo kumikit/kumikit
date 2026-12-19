@@ -78,8 +78,11 @@ print_stderr = "warn"
 [profile.dev]
 debug = "line-tables-only"
 
+# Fat LTO (#137): the core binary is 16% smaller (31.0 -> 26.0 MB) and idles in about 2 MB
+# less memory than with thin LTO, the shell 11% smaller. A release build of the core takes
+# about twice as long, most of it in the final link (CI, releases, scripts/footprint.sh).
 [profile.release]
 opt-level = "s"
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"
