@@ -74,6 +74,19 @@ jobs:
           path: target/bundle
           retention-days: 1
 
+      - name: Stage the protocol schema
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          mkdir -p dist
+          cp web/protocol/protocol.schema.json "dist/kumikit-protocol-${TAG}.schema.json"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-protocol-schema
+          path: dist/*
+          if-no-files-found: error
+
   build:
     strategy:
       fail-fast: false
@@ -218,6 +231,30 @@ jobs:
           "$kit/target/debug/kumikit${BIN_EXT}" --version
 
           out="dist/kumikit-test-kit-${TAG}-${TARGET}.${EXT}"
+          if [ "$EXT" = "tar.gz" ]; then
+            tar -C "$kit" -czf "$out" .
+          else
+            (cd "$kit" && 7z a -tzip "$GITHUB_WORKSPACE/$out" .) >/dev/null
+          fi
+          ls -lh dist/
+
+      - name: Stage, smoke-test and pack kumikit-conformance-kit
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          TARGET: ${{ matrix.target }}
+          EXT: ${{ matrix.ext }}
+          BIN_EXT: ${{ matrix.bin_ext }}
+          # The kit's example client runs one turn against the kit's core (Linux and macOS).
+          KK_SMOKE: ${{ runner.os != 'Windows' && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          kit="stage/conformance-kit"
+          sh scripts/conformance-kit.sh \
+            "target/release/kumikit${BIN_EXT}" \
+            "target/release/fake-acp-agent${BIN_EXT}" \
+            stage/cli/core-plugins \
+            "$kit"
+          out="dist/kumikit-conformance-kit-${TAG}-${TARGET}.${EXT}"
           if [ "$EXT" = "tar.gz" ]; then
             tar -C "$kit" -czf "$out" .
           else
@@ -416,7 +453,7 @@ jobs:
         run: |
           set -euo pipefail
           cd release-assets
-          LC_ALL=C sha256sum *.tar.gz *.zip *.deb *.rpm *.AppImage *.dmg *.exe release.json* > SHA256SUMS.txt
+          LC_ALL=C sha256sum *.tar.gz *.zip *.deb *.rpm *.AppImage *.dmg *.exe *.schema.json release.json* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Attest build provenance
@@ -430,6 +467,7 @@ jobs:
             release-assets/*.AppImage
             release-assets/*.dmg
             release-assets/*.exe
+            release-assets/*.schema.json
             release-assets/release.json
             release-assets/SHA256SUMS.txt
 
@@ -440,17 +478,19 @@ jobs:
         run: |
           set -euo pipefail
           notes=$(printf '%s\n' \
-            "Desktop installers, CLI, registry tool, and plugin test kit archives for \`${TAG}\`." \
+            "Desktop installers, CLI, registry tool, plugin test kit, client conformance kit and protocol schema for \`${TAG}\`." \
             "" \
             "### Desktop installers (unsigned OS packages; Ed25519-signed release manifest)" \
             "- **Linux (x86_64):** \`Kumikit-${TAG}-x86_64.deb\`, \`Kumikit-${TAG}-x86_64.rpm\`, \`Kumikit-${TAG}-x86_64.AppImage\`" \
             "- **macOS (Apple Silicon):** \`Kumikit-${TAG}-aarch64.dmg\`, \`Kumikit-${TAG}-aarch64.app.tar.gz\`" \
             "- **Windows (x86_64):** \`Kumikit-${TAG}-x86_64-setup.exe\`" \
             "" \
-            "### CLI, registry tool, and plugin test kit" \
+            "### CLI, registry tool, test kits and protocol schema" \
             "- \`kumikit-${TAG}-<target>\`: production \`kumikit\` core and CLI binary" \
             "- \`kumikit-registry-${TAG}-<target>\`: \`kumikit-registry\` checker and index builder" \
             "- \`kumikit-test-kit-${TAG}-<target>\`: prebuilt \`KUMIKIT_DIR\` bundle for plugin e2e tests and UI builds" \
+            "- \`kumikit-conformance-kit-${TAG}-<target>\`: a test core, the protocol schema and recorded messages for writing a client ([guide](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/conformance-kit.md))" \
+            "- \`kumikit-protocol-${TAG}.schema.json\`: the client–core protocol as JSON Schema 2020-12" \
             "- \`release.json\` & \`release.json.sig\`: Ed25519-signed release manifest for desktop/CLI updates and SSH remote sync" \
             "- \`SHA256SUMS.txt\`: SHA-256 checksums for every asset (also attested via GitHub build provenance)" \
             "" \
