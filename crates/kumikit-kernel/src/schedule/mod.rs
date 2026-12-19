@@ -5,7 +5,7 @@
 //! [`Kernel::schedule_tick`] holds the timing rules and takes the time as an argument, so
 //! tests drive it without waiting.
 
-pub mod cron;
+pub use kumikit_manifest::cron;
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};

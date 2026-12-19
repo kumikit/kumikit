@@ -23,14 +23,9 @@ use wasmtime::{
 /// How often the epoch advances.
 pub const EPOCH_TICK: Duration = Duration::from_millis(100);
 
-/// Default linear memory per instance.
-pub const DEFAULT_MEMORY: usize = 64 << 20;
-/// The core's cap on linear memory per instance; manifests cannot ask for more.
-pub const MEMORY_CAP: usize = 256 << 20;
-/// Default guest time per call.
-pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(10);
-/// The core's cap on guest time per call.
-pub const CALL_TIMEOUT_CAP: Duration = Duration::from_secs(60);
+pub use kumikit_manifest::limits::{
+    CALL_TIMEOUT_CAP, DEFAULT_CALL_TIMEOUT, DEFAULT_MEMORY, MEMORY_CAP,
+};
 
 /// Engine settings that tests change.
 #[derive(Debug, Clone)]

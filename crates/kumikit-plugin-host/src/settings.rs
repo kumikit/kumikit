@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 
 use crate::manager::HostError;
 use crate::manifest::{Manifest, schema_problems};
+pub use kumikit_manifest::settings::schema_file_problems;
 
 /// The secret names a schema's top-level properties map to (`x-secret`), by property.
 pub fn secret_fields(schema: &Value) -> BTreeMap<String, String> {
@@ -27,35 +28,6 @@ pub fn secret_fields(schema: &Value) -> BTreeMap<String, String> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-/// Problems with a settings schema file's text, for the manifest check: it must be a
-/// JSON Schema for an object, and each `x-secret` must name one of `secrets`.
-pub fn schema_file_problems(text: &str, secrets: &[String]) -> Vec<String> {
-    let schema: Value = match serde_json::from_str(text) {
-        Ok(v) => v,
-        Err(e) => return vec![format!("settings schema is not JSON: {e}")],
-    };
-    let mut p = Vec::new();
-    if schema.get("type").and_then(Value::as_str) != Some("object") {
-        p.push("settings schema must describe an object (`\"type\": \"object\"`)".into());
-    }
-    if let Err(e) = jsonschema::validator_for(&schema) {
-        p.push(format!("settings schema is not a JSON Schema: {e}"));
-    }
-    if let Some(props) = schema.get("properties").and_then(Value::as_object) {
-        for (key, prop) in props {
-            match prop.get("x-secret") {
-                None => {}
-                Some(Value::String(name)) if secrets.contains(name) => {}
-                Some(Value::String(name)) => p.push(format!(
-                    "settings field `{key}` is the secret `{name}`, which is not in permissions.secrets"
-                )),
-                Some(_) => p.push(format!("settings field `{key}`: `x-secret` must be a secret name")),
-            }
-        }
-    }
-    p
 }
 
 /// The schema without its secret fields: what settings values are validated against.
@@ -144,16 +116,6 @@ mod tests {
             },
             "required": ["token", "name"]
         })
-    }
-
-    #[test]
-    fn schema_files_are_checked() {
-        let ok = schema().to_string();
-        assert!(schema_file_problems(&ok, &["bot-token".into()]).is_empty());
-        let p = schema_file_problems(&ok, &[]);
-        assert!(p[0].contains("not in permissions.secrets"), "{p:?}");
-        assert!(schema_file_problems("[]", &[])[0].contains("object"));
-        assert!(schema_file_problems("{", &[])[0].contains("not JSON"));
     }
 
     #[test]

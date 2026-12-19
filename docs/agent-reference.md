@@ -116,6 +116,12 @@ is about the code.
 
 - **`.kkp` code is in `kumikit-package`**, re-exported as `kumikit_plugin_host::package`,
   because the shell unpacks UI plugins and may not depend on the plugin host.
+- **Manifest code is in `kumikit-manifest`** (`manifest`, `contracts`, the limits, the
+  settings schema file check), re-exported as `kumikit_plugin_host::{manifest, contracts}`
+  and `engine::{MEMORY_CAP, …}`; the kernel re-exports its `grants` and `cron`. It must not
+  depend on the kernel, the plugin host or wasmtime: the registry fixture (and so client-only
+  e2e on a nightly core) builds on it. Check with `cargo tree -p
+  kumikit-test-registry-fixture | grep -E 'wasmtime|kumikit-kernel'` (no output).
 - **The SDK crates use their own copies of WIT** (`sdk/*/wit/`), not `../../wit/`: a
   published crate cannot reach outside its folder (ADR 0048). When an SDK starts using a
   new WIT package, write `"wit/<package>"` in its `generate!` paths and run

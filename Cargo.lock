@@ -1532,6 +1532,7 @@ dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
  "jiff",
+ "kumikit-manifest",
  "kumikit-protocol",
  "kumikit-test-plugins",
  "portable-pty",
@@ -1547,6 +1548,21 @@ dependencies = [
  "ulid",
  "which",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "kumikit-manifest"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "jsonschema",
+ "kumikit-protocol",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
@@ -1598,6 +1614,7 @@ dependencies = [
  "jsonschema",
  "kqueue",
  "kumikit-kernel",
+ "kumikit-manifest",
  "kumikit-package",
  "kumikit-protocol",
  "kumikit-test-plugins",
@@ -1685,8 +1702,8 @@ dependencies = [
  "clap",
  "kumikit-assets",
  "kumikit-kernel",
+ "kumikit-manifest",
  "kumikit-package",
- "kumikit-plugin-host",
  "kumikit-protocol",
  "kumikit-registry",
  "kumikit-test-registry-fixture",

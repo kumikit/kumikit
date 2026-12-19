@@ -9,6 +9,7 @@ members = [
   "crates/kumikit-protocol",
   "crates/kumikit-kernel",
   "crates/kumikit-package",
+  "crates/kumikit-manifest",
   "crates/kumikit-assets",
   "crates/kumikit-authoring",
   "crates/kumikit-registry",
@@ -48,6 +49,7 @@ publish = false
 kumikit-protocol = { path = "crates/kumikit-protocol" }
 kumikit-kernel = { path = "crates/kumikit-kernel" }
 kumikit-package = { path = "crates/kumikit-package" }
+kumikit-manifest = { path = "crates/kumikit-manifest" }
 kumikit-assets = { path = "crates/kumikit-assets" }
 kumikit-authoring = { path = "crates/kumikit-authoring" }
 kumikit-registry = { path = "crates/kumikit-registry" }

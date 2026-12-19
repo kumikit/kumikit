@@ -12,7 +12,7 @@ pub mod fold;
 pub mod forms;
 pub mod gateway;
 mod git;
-pub mod grants;
+pub use kumikit_manifest::grants;
 pub mod handoff;
 mod kernel;
 pub mod plugin_logs;

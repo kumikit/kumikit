@@ -92,7 +92,7 @@ fn main() {
             .unwrap_or_else(|| panic!("{file} has no {key}"))
     };
     let plugin_api = {
-        let p = root.join("crates/kumikit-plugin-host/src/manifest.rs");
+        let p = root.join("crates/kumikit-manifest/src/manifest.rs");
         watch(&p);
         let text = std::fs::read_to_string(&p).expect("readable");
         let line = text
