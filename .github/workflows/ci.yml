@@ -243,15 +243,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    env:
-      # Faster host linking on Linux without affecting wasm32-wasip2 or other platforms.
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@v4
       # rustup on the runner reads rust-toolchain.toml and installs the pinned toolchain.
       - run: rustup show active-toolchain
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y mold
       - uses: taiki-e/install-action@nextest
       - uses: Swatinem/rust-cache@v2
         with:
@@ -278,13 +273,11 @@ jobs:
       run:
         shell: bash
         working-directory: crates/kumikit-shell
-    env:
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@v4
       - run: rustup show active-toolchain
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev mold
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev
       - uses: taiki-e/install-action@nextest
       - uses: Swatinem/rust-cache@v2
         with:
@@ -320,12 +313,9 @@ jobs:
       needs.changes.outputs.e2e == 'true' ||
       needs.changes.outputs.installers == 'true'
     runs-on: ubuntu-latest
-    env:
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@v4
       - run: rustup show active-toolchain
-      - run: sudo apt-get update && sudo apt-get install -y mold
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci-bundle
@@ -362,12 +352,10 @@ jobs:
       needs.changes.outputs.e2e == 'true' ||
       needs.changes.outputs.templates == 'true'
     runs-on: ubuntu-latest
-    env:
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@v4
       - run: rustup show active-toolchain
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev mold zstd
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev zstd
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci-debug
