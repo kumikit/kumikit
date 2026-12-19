@@ -59,12 +59,12 @@
         confirmLabel: 'Stop agents and install',
         tone: 'danger',
         onConfirm: async () => {
-          await u.installNow({ ifIdle: false });
+          await u.installNow();
         },
       };
       return;
     }
-    void u.installNow({ ifIdle: false });
+    void u.installNow();
   }
 
   function installStableNow() {

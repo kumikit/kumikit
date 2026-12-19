@@ -12,8 +12,8 @@ use std::process::Stdio;
 
 use kumikit_package::signature::SigningKey;
 use kumikit_registry::release::{
-    RELEASE_MANIFEST_FORMAT, ReleaseAsset, ReleaseChannel, ReleaseManifest, current_target,
-    sha256_bytes_hex, sign_manifest,
+    Product, Release, ReleaseAsset, ReleaseManifest, current_target, sha256_bytes_hex,
+    sign_manifest,
 };
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -57,18 +57,20 @@ fn release(dir: &Path, key: &SigningKey) -> PathBuf {
             format: "tar.gz".into(),
         },
     );
-    let manifest = ReleaseManifest {
-        format: RELEASE_MANIFEST_FORMAT,
-        version: "99.0.0".into(),
-        tag: "v99.0.0".into(),
-        published_at: "2026-12-01T00:00:00Z".into(),
-        notes_url: "https://github.com/kumikit/kumikit/releases/tag/v99.0.0".into(),
-        notes: None,
-        channel: Some(ReleaseChannel::Stable),
-        data_schema: Some(kumikit_kernel::store::DATA_SCHEMA),
-        core,
-        desktop: BTreeMap::new(),
-    };
+    let manifest = ReleaseManifest::single(
+        Product::Core,
+        Release {
+            version: "99.0.0".into(),
+            tag: "v99.0.0".into(),
+            published_at: "2026-12-01T00:00:00Z".into(),
+            notes_url: "https://github.com/kumikit/kumikit/releases/tag/v99.0.0".into(),
+            notes: None,
+            protocol: kumikit_protocol::PROTOCOL_VERSION.to_string(),
+            data_schema: Some(kumikit_kernel::store::DATA_SCHEMA),
+            seed_core: None,
+            assets: core,
+        },
+    );
     let (json, sig) = sign_manifest(&manifest, key).unwrap();
     let path = dir.join("release.json");
     std::fs::write(&path, json).unwrap();
@@ -177,10 +179,10 @@ async fn a_local_client_updates_the_core_which_restarts_into_the_new_binary() {
     .expect("test exceeded its deadline");
 }
 
-/// A core started with `--no-self-update` (bundled with an app) offers updates but never
-/// installs them.
+/// A core started with `--no-self-update` (updated by whatever installed it, such as a
+/// package manager) offers updates but never installs them.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_core_bundled_with_an_app_does_not_replace_itself() {
+async fn a_core_started_without_self_update_does_not_replace_itself() {
     tokio::time::timeout(DEADLINE, async {
         let dirs = Dirs::new();
         let (key, _) = SigningKey::generate().unwrap();
@@ -202,7 +204,10 @@ async fn a_core_bundled_with_an_app_does_not_replace_itself() {
         assert_eq!(check["updateAvailable"], true, "{check}");
         assert_eq!(check["canApply"], false);
         assert!(
-            check["reason"].as_str().unwrap().contains("update the app"),
+            check["reason"]
+                .as_str()
+                .unwrap()
+                .contains("updated by whatever installed it"),
             "{check}"
         );
         let r = c

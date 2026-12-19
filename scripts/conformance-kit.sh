@@ -2,7 +2,7 @@
 # Stages the client conformance kit (docs/conformance-kit.md) into <out dir>, from the
 # repository root:
 #   sh scripts/conformance-kit.sh <test-hooks kumikit> <fake-acp-agent> <core-plugins dir> <out dir>
-# The release (release.yml) runs it per target and packs <out dir>. With KK_SMOKE=1 it then
+# The release (release-core.yml) runs it per target and packs <out dir>. With KK_SMOKE=1 it then
 # runs the kit's example client against the kit's core (needs python3).
 set -eu
 [ $# -eq 4 ] || { echo "usage: sh scripts/conformance-kit.sh <kumikit> <fake-acp-agent> <core-plugins dir> <out dir>" >&2; exit 2; }

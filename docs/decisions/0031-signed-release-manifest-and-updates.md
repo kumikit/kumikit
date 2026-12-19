@@ -1,6 +1,6 @@
 # 0031 — Signed release manifest and idle-gated application updates
 
-- **Status:** Accepted
+- **Status:** Accepted; partly superseded by [0053](0053-core-and-client-release-independently.md)
 - **Date:** 2026-11-25
 
 ## Context

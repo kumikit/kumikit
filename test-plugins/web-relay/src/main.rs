@@ -63,7 +63,6 @@ struct Relay {
     client_dir: PathBuf,
     /// The built `kumikit`, which `/ssh/probe` and `/ssh/sync` run.
     core_bin: PathBuf,
-    updating: std::sync::atomic::AtomicBool,
     remote: Option<RemoteSide>,
 }
 
@@ -220,14 +219,7 @@ async fn main() -> Result<()> {
     // The default registry comes from KUMIKIT_DEFAULT_REGISTRY, as in the app.
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let registry = ClientRegistry::new(&client, store.clone(), &env);
-    let local_core = kumikit_shell::local::LocalCore {
-        address: address.clone(),
-        core_bin: PathBuf::new(),
-        data_dir: None,
-        bundled_plugins: None,
-        idle_exit_ms: None,
-    };
-    let updater = AppUpdater::from_env(&client, &local_core, &env, true);
+    let updater = AppUpdater::from_env(&client, &env, true);
     let relay = Arc::new(Relay {
         ui,
         registry,
@@ -239,10 +231,8 @@ async fn main() -> Result<()> {
         updater,
         client_dir: client,
         core_bin: core_bin()?,
-        updating: std::sync::atomic::AtomicBool::new(false),
         remote,
     });
-    let relay_watch = Arc::clone(&relay);
     let app = Router::new()
         .route("/bridge", get(bridge))
         .route("/test/pick", get(take_pick).post(queue_pick))
@@ -294,12 +284,6 @@ async fn main() -> Result<()> {
     };
     let core_crashed = async {
         let _ = core.wait().await;
-        if relay_watch
-            .updating
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
-            std::future::pending::<()>().await;
-        }
     };
     let result = tokio::select! {
         r = axum::serve(listener, app) => r.map_err(anyhow::Error::from),
@@ -699,14 +683,9 @@ async fn app_update_apply(
     State(r): State<Arc<Relay>>,
     axum::Json(p): axum::Json<UpdateApplyRequest>,
 ) -> Response {
-    r.updating.store(true, std::sync::atomic::Ordering::Release);
     match r.updater.apply(p).await {
         Ok(res) => axum::Json(res).into_response(),
-        Err(e) => {
-            r.updating
-                .store(false, std::sync::atomic::Ordering::Release);
-            command_err(e)
-        }
+        Err(e) => command_err(e),
     }
 }
 

@@ -19,9 +19,10 @@ Bundled themes live in `themes/*.json` as plain resource files, not plugins ([08
 ### Bundled core plugins
 
 `kumikit serve --bundled-plugins <dir>` keeps the core plugins shipped with a distribution
-in sync. Desktop installers pass their bundled `core-plugins/` directory when starting the
-local core; standalone CLI archives (`kumikit-v*-<target>.tar.gz`/`.zip`) and SSH remote
-sync also ship `core-plugins/` alongside the `kumikit` binary. When `--bundled-plugins` is
+in sync. Standalone CLI archives (`kumikit-v*-<target>.tar.gz`/`.zip`) ship
+`core-plugins/` alongside the `kumikit` binary, and every way of installing them (`kumikit
+update`, `core.update.apply`, SSH remote sync, the desktop's seed core) puts it where the
+binary finds it. When `--bundled-plugins` is
 omitted (and `--no-bundled-plugins` is not passed), `kumikit serve` checks
 `<exe dir>/core-plugins` and `<exe dir>/../share/kumikit/core-plugins` automatically. At
 start the core checks every `.kkp` in the directory:
@@ -73,8 +74,30 @@ Wayland and EGL libraries rather than bundled ones, which do not work with curre
 starts on X11 (or Xwayland) by default; `GDK_BACKEND=wayland` selects GTK's Wayland backend.
 Running the AppImage with no arguments (or `--safe`) opens the desktop app; passing any
 other arguments (such as `--help`, `serve`, `plugin`, or `update`) forwards directly to the
-bundled `kumikit` CLI without loading GTK or WebKit libraries, and `update` replaces the
-AppImage file itself.
+bundled `kumikit` CLI without loading GTK or WebKit libraries. `update` refuses there:
+the AppImage is the desktop app, which updates itself, and its `kumikit` is only the seed
+core.
+
+### Seed core
+
+Every installer bundles a `kumikit` with its core plugins, the **seed core**: a published
+core release named in `crates/kumikit-shell/seed-core.toml` (stable) or the newest core
+nightly (nightly). The release workflow downloads that release, checks its signature,
+that it speaks this desktop's protocol, and every archive's hash, and bundles it
+unchanged. The desktop does not run the seed: on first use it installs it for the user and
+runs the installed core, which then updates itself like any other core
+([06](06-client.md#the-local-core),
+[ADR 0053](../decisions/0053-core-and-client-release-independently.md)).
+
+| OS | Installed core | Its core plugins |
+|---|---|---|
+| Linux, macOS | `~/.local/bin/kumikit` | `~/.local/share/kumikit/core-plugins/` |
+| Windows | `%LOCALAPPDATA%\Programs\kumikit\kumikit.exe` | `core-plugins\` next to it |
+
+These are the places `kumikit remote install` uses too, so a computer has one `kumikit`
+for the desktop, the terminal and SSH. The `.deb` and `.rpm` also put the seed at
+`/usr/bin/kumikit`; that copy is never started by the desktop or updated, and
+`~/.local/bin` comes first on most `PATH`s.
 
 Every package carries the release's version, so package managers order them like
 [Kumikit versions](#application-updates): the release workflow gives the Tauri build the
@@ -373,7 +396,8 @@ All take `--socket` (and `devices` and `bridge` take `--data-dir`).
 `kumikit remote` installs a core on another machine over the system `ssh`
 ([ADR 0032](../decisions/0032-ssh-remote-core-sync.md),
 [ADR 0053](../decisions/0053-core-and-client-release-independently.md)). The desktop app's
-**Cores** view runs the same commands through its bundled `kumikit`.
+**Cores** view runs the same commands through the local core's `kumikit`
+([06](06-client.md#the-local-core)), so it installs that core's version.
 
 - `kumikit remote probe <destination> [--json]` runs one `uname -s`, `uname -m` and
   `kumikit --version` over `ssh` and reports the host's OS, architecture, release target,
@@ -457,10 +481,12 @@ verification), `busy` (agents are working) and `internal`. The command fails on 
 
 ## Release assets
 
-Every release (stable and nightly) attaches, for each target (Linux `x86_64` and
+The core and the desktop release separately ([Release channels](#release-channels)).
+
+Every core release (stable and nightly) attaches, for each target (Linux `x86_64` and
 `aarch64`, macOS `aarch64`, Windows `x86_64`; `.tar.gz`, `.zip` on Windows):
 
-- `kumikit-<tag>-<target>`: the production `kumikit` with the bundled `core-plugins/`.
+- `kumikit-v<version>-<target>`: the production `kumikit` with the bundled `core-plugins/`.
   The signed manifest lists these as `core` assets ([Application updates](#application-updates)).
 - `kumikit-registry-<tag>-<target>`: the registry checker and index builder.
 - `kumikit-test-kit-<tag>-<target>`: a `KUMIKIT_DIR` bundle for plugin end-to-end tests
@@ -473,50 +499,93 @@ Every release (stable and nightly) attaches, for each target (Linux `x86_64` and
   Before it is packed, the example client runs a turn against the kit's core (Linux and
   macOS).
 
-And once per release:
+And once per core release, `kumikit-protocol-<tag>.schema.json`: the protocol as JSON
+Schema ([02](02-protocol.md#schema)).
 
-- `kumikit-protocol-<tag>.schema.json`: the protocol as JSON Schema
-  ([02](02-protocol.md#schema)).
-- The desktop installers ([Desktop installers](#desktop-installers)).
-- `release.json` and `release.json.sig`, and `SHA256SUMS.txt` with every asset's hash. All
-  assets carry GitHub build provenance attestations.
+Every desktop release attaches the installers ([Desktop installers](#desktop-installers)),
+named `Kumikit-v<version>-<target>.<ext>` (`.deb`, `.rpm`, `.AppImage`, `.dmg`,
+`.app.tar.gz` for in-place macOS updates, `-setup.exe`). It builds no core: its seed core
+is a core release's archive.
+
+Both kinds attach `release.json` and `release.json.sig` (a manifest holding only that
+release, [Application updates](#application-updates)) and `SHA256SUMS.txt` with every
+asset's hash. All assets carry GitHub build provenance attestations.
 
 ## Release channels
 
-Kumikit ships on two channels ([ADR 0044](../decisions/0044-release-channels.md)):
+The core and the desktop app release on separate trains
+([ADR 0053](../decisions/0053-core-and-client-release-independently.md)), each with two
+channels ([ADR 0044](../decisions/0044-release-channels.md)):
 
-| Channel | Version | Tag | Built from | Manifest on the `release-manifest` branch |
-|---|---|---|---|---|
-| `stable` | `X.Y.Z` | `vX.Y.Z` | a `release/X.Y` branch, a few times a year, plus patch releases | `release.json` (root) |
-| `nightly` | `X.Y.0-nightly.YYYYMMDD` | the same with a `v` | `main`, daily when it changed and CI passed | `nightly/release.json` |
+| Channel | Version | Core tag | Desktop tag | Built from | Manifest on the `release-manifest` branch |
+|---|---|---|---|---|---|
+| `stable` | `X.Y.Z` | `vX.Y.Z` | `desktop-vX.Y.Z` | a `release/X.Y` branch, a few times a year, plus patch releases | `release.json` (root) |
+| `nightly` | `X.Y.0-nightly.YYYYMMDD` | `v` + version | `desktop-v` + version | `main`, daily when that train's sources changed and CI passed | `nightly/release.json` |
 
+- A core release builds the `kumikit` archives and no installer; a desktop release builds
+  the installers and no core. A core fix ships without new installers.
+- `scripts/release-sources.sh` lists which paths each train builds from; the nightly
+  workflow tags a train only when they changed since its last nightly. A desktop nightly
+  seeds the newest core nightly (built first when both change).
+- Each train's versions are its own: the core and the desktop may be on different
+  versions, and neither compares the other's ([Versioning](#versioning)).
 - The version tells the channel: a `nightly.` pre-release is nightly, anything else
   (including the older `0.1.0-mN` milestone pre-releases) is stable.
-- A nightly's `X.Y` is the minor after the latest stable release: after `0.2.0`, nightlies
+- A nightly's `X.Y` is the minor after the train's latest stable release (the desktop's
+  starts from the core's until it has one): after `0.2.0`, nightlies
   are `0.3.0-nightly.*`. So nightlies of a series sort by date, the stable release is newer
   than all its nightlies, and the next series is newer than the last stable release.
-- A stable release is cut by branching `release/X.Y` from `main` and tagging `vX.Y.0`.
-  Patch releases `vX.Y.Z` are tagged on the release branch after fixes from `main` are
-  cherry-picked into it. There are no release candidates.
-- Nightlies are GitHub pre-releases and never "latest"; the 30 newest are kept. Stable
-  releases are marked latest.
+- A stable release is cut by branching `release/X.Y` from `main` and tagging `vX.Y.0` or
+  `desktop-vX.Y.0`. Patch releases are tagged on the release branch after fixes from
+  `main` are cherry-picked into it. There are no release candidates. A desktop release
+  names its seed core in `crates/kumikit-shell/seed-core.toml`, a stable core release with
+  the same protocol ([CONTRIBUTING](../../CONTRIBUTING.md#releases)).
+- Nightlies are GitHub pre-releases and never "latest"; the 30 newest of each train are
+  kept. A stable desktop release is marked latest (it is what most people download); core
+  releases never are.
 - New protocol, WIT, UI SDK and manifest versions may still change while they are only in
   nightlies; a stable release that ships them publishes them.
 
 ## Application updates
 
-Kumikit publishes a signed `release.json` manifest (with a sibling `release.json.sig` in the
-`kumikit-signature 1` Ed25519 format) alongside every release
-([ADR 0031](../decisions/0031-signed-release-manifest-and-updates.md)).
+Kumikit publishes one signed `release.json` manifest per channel (with a sibling
+`release.json.sig` in the `kumikit-signature 1` Ed25519 format), and one with each release
+([ADR 0031](../decisions/0031-signed-release-manifest-and-updates.md)):
 
+```json
+{
+  "format": 2,
+  "channel": "stable",
+  "core": { "version": "0.2.1", "tag": "v0.2.1", "publishedAt": "…", "notesUrl": "…",
+            "protocol": "0.28", "dataSchema": 4,
+            "assets": { "x86_64-unknown-linux-gnu": { "url": "…", "sha256": "…",
+                                                      "size": 1, "format": "tar.gz" } } },
+  "desktop": { "version": "0.2.0", "tag": "desktop-v0.2.0", "publishedAt": "…",
+               "notesUrl": "…", "protocol": "0.28", "seedCore": "0.2.0",
+               "assets": { "linux-x86_64-appimage": { "url": "…", "sha256": "…",
+                                                   "size": 1, "format": "appimage" } } }
+}
+```
+
+- **Two products.** `core` and `desktop` are each a release of that product, or absent when
+  the channel has none yet. Both carry the `protocol` they speak; `dataSchema` is only on
+  the core ([03](03-kernel.md#storage)), `seedCore` (the core version the installers
+  bundle) only on the desktop. Each release workflow merges its own entry into the
+  channel's manifest and keeps the other's; it refuses an older version or another
+  channel. Unknown fields are refused. A client reads only its own product: the desktop
+  updater ignores `core`, `kumikit update` and `core.update.*` ignore `desktop`.
+- **Format.** `format` is 2. Format 1 (one version for both, before ADR 0053) is not read;
+  a `0.1.x` desktop or core reports the manifest as unsupported and is reinstalled once from
+  the download page.
 - **Verification.** Clients and the `kumikit update` CLI verify `release.json.sig` against the
   pinned Kumikit release public key (overridable via `KUMIKIT_UPDATE_KEY`) before reading any
   asset URL or SHA-256 hash, and verify every downloaded installer or archive against its hash in
   the signed manifest.
-- **Channel.** The manifest's `channel` field (`stable` or `nightly`; absent means
-  `stable`) is signed with it. An update check follows one channel, by default the running
-  build's, and refuses a manifest for the other channel. Fetching one exact version (SSH
-  remote sync) accepts either channel. `KUMIKIT_UPDATE_URL` replaces the channel's manifest URL.
+- **Channel.** The manifest's `channel` field (`stable` or `nightly`) is signed with it. An
+  update check follows one channel, by default the running build's, and refuses a
+  manifest for the other channel. Fetching one exact core version (SSH remote sync, a
+  desktop release's seed) reads the manifest of that release's tag and accepts either
+  channel. `KUMIKIT_UPDATE_URL` replaces the channel's manifest URL.
 - **Version order.** Versions compare as semver, except that numbers inside a
   pre-release identifier compare as numbers: `0.1.0-m10.1` is newer than `0.1.0-m9.3` and
   `0.1.0-m8.1`, and `0.1.0` is newer than any `0.1.0-m…`. Updates only install a strictly
@@ -524,25 +593,26 @@ Kumikit publishes a signed `release.json` manifest (with a sibling `release.json
   stable gets the next stable release newer than their nightly. A downloaded update that is
   not newer than the running app (one left from before an update) is deleted instead of
   offered.
-- **Moving back to stable.** A nightly build that follows stable can install the older
-  stable release at once, on request only, when that release can read the data
-  ([ADR 0046](../decisions/0046-moving-back-from-nightly-to-stable.md)). The signed manifest's
-  optional `dataSchema` is the data schema the release's core reads ([03](03-kernel.md#storage));
-  the move is refused when it is absent (releases before it) or older than the data's, which
-  the running core reports in `core.hello` (the CLI reads the data directory's database). No
-  other downgrade is installed: not stable to an older stable, not to a nightly, and never by
-  automatic updates.
-- **Desktop app (Settings → About).** Displays the build-stamped current version, checks for
-  updates on demand, and downloads/installs verified updates (in-place on Linux AppImage, macOS
-  `.app`, and Windows NSIS; downloads the verified package for system-managed `.deb`/`.rpm`
-  installs). An opt-in **Automatic updates** setting (off by default) periodically checks and
-  downloads updates in the background, waiting until `core.activity` reports `idle: true`
-  (zero active turns and zero unpaused ready queued messages) before shutting down the local core
-  and installing. **Update channel** chooses stable or nightly; the choice is kept in the client
-  settings only when it differs from the build's channel. Changing it checks the new channel at
-  once and forgets an update downloaded from the old one. On a nightly following stable, when
-  stable is older, it shows **Install stable now** (after a warning that features only the
-  nightly has go away) or why the data does not allow it.
+- **Moving back to stable.** A nightly that follows stable can install the older stable
+  release at once, on request only ([ADR 0046](../decisions/0046-moving-back-from-nightly-to-stable.md)).
+  For the core this needs the release to read the data: the release's `dataSchema` must be
+  present and not older than the data's, which the running core knows (the CLI reads the
+  data directory's database). The desktop keeps no data of its own, so it may always move
+  back. No other downgrade is installed: not stable to an older stable, not to a nightly,
+  and never by automatic updates.
+- **Desktop app (Settings → About).** Updates the desktop app only. Displays the
+  build-stamped current version, checks for updates on demand, and downloads/installs
+  verified updates (in-place on Linux AppImage, macOS `.app`, and Windows NSIS; downloads
+  the verified package for system-managed `.deb`/`.rpm` installs). It leaves the local core
+  running: the core is a separate program that updates itself. An opt-in **Automatic
+  updates** setting (off by default) periodically checks and downloads updates in the
+  background and relaunches the app once `core.activity` reports `idle: true` (zero active
+  turns and zero unpaused ready queued messages), so a relaunch never hides a running turn.
+  **Update channel** chooses stable or nightly; the choice is kept in the client settings
+  only when it differs from the build's channel. Changing it checks the new channel at
+  once and forgets an update downloaded from the old one. On a nightly following stable,
+  when stable is older, it shows **Install stable now** (after a warning that features only
+  the nightly has go away).
 - **Core CLI (`kumikit update`).** `kumikit update [--check] [--yes] [--wait-idle] [--force]
   [--channel stable|nightly] [--allow-downgrade] [--data-dir DIR]` (default channel: the
   running build's) checks for and installs a newer signed `kumikit` binary (and any bundled
@@ -550,9 +620,8 @@ Kumikit publishes a signed `release.json` manifest (with a sibling `release.json
   interrupt active agents unless `--force` is passed (or waiting until idle with
   `--wait-idle`). With `--channel stable --allow-downgrade`, a nightly installs the older stable
   release when it reads the data in the data directory; without the flag it says the flag
-  exists. When invoked through
-  AppImage CLI forwarding (`APPIMAGE` set and the running binary lives under `APPDIR`),
-  `kumikit update` verifies and atomically replaces the AppImage file itself.
+  exists. Through AppImage CLI forwarding it refuses: the AppImage's `kumikit` is the seed
+  core, replaced only with the app.
 - **Core updates.** A serving core updates itself through the protocol
   (`core.update.check`, `core.update.apply`, [02](02-protocol.md#core-updates)), with the
   same code as `kumikit update`: the same signed channel and verification, the same
@@ -560,13 +629,12 @@ Kumikit publishes a signed `release.json` manifest (with a sibling `release.json
   `core.shutdown { ifIdle }`, and the same atomic replacement of the binary and bundled
   plugins. Then it restarts into the new binary with the same arguments, and clients
   reconnect. Any client shows the check for any core it is connected to (the desktop's
-  **Cores** view, per connection); only local and SSH connections install. A core started
-  with `kumikit serve --no-self-update` refuses to install: the desktop starts its bundled
-  core that way, because the desktop app updates it (until the desktop only seeds a core,
-  [ADR 0053](../decisions/0053-core-and-client-release-independently.md)). So does a core
-  in an AppImage or in a directory it cannot write (a system package).
+  **Cores** view, per connection); only local and SSH connections install. This is how the
+  desktop's local core is updated. A core started with `kumikit serve --no-self-update`
+  refuses to install, for distributions where something else (a package manager) updates
+  it; so does a core in an AppImage or in a directory it cannot write (a system package).
 - **SSH remote install.** When connecting over SSH to a machine where `kumikit` is missing or
-  on a different version, the desktop app offers to install its bundled core's version
+  on a different version, the desktop app offers to install its local core's version
   there with `kumikit remote install` ([remote installation](#remote-installation)).
   Prompted by default, with optional per-profile or global auto-sync. An installed core
   then updates itself like any other (`core.update.apply` over the SSH bridge).
@@ -576,3 +644,15 @@ Kumikit publishes a signed `release.json` manifest (with a sibling `release.json
 Plugins use semver. `api` in the manifest is a range over the kernel plugin API version.
 The kernel refuses to enable a plugin whose `api` range it does not satisfy and says which
 version the plugin needs.
+
+The core, the desktop app and the protocol have separate versions
+([ADR 0053](../decisions/0053-core-and-client-release-independently.md)):
+
+- The **core**'s version (`kumikit --version`, `core.version` in `core.hello`) is its
+  release tag without the `v`, stamped at build time from `KUMIKIT_RELEASE_VERSION`
+  (`0.0.0-dev` in a local build).
+- The **desktop**'s version (Settings → About, `client.version` in `core.hello`) is its
+  release tag without the `desktop-v`, stamped the same way.
+- The **protocol** version (`MAJOR.MINOR`) alone decides whether a client and a core work
+  together, with `capabilities` for optional features
+  ([02](02-protocol.md#handshake)). The product versions are only shown and logged.

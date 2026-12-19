@@ -5,8 +5,10 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use kumikit_package::signature::SigningKey;
 use kumikit_registry::fetch::{Fetcher, Limits};
-use kumikit_registry_tool::{CheckOptions, build_index, check};
+use kumikit_registry::release::{BuildRelease, Product};
+use kumikit_registry_tool::{CheckOptions, build_index, check, release};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -46,27 +48,63 @@ enum Command {
         #[arg(short, long)]
         output: PathBuf,
     },
-    /// Build (and optionally Ed25519-sign) release.json from staged release assets.
+    /// Build and sign a release's own release.json from its staged assets (ADR 0053).
     ReleaseManifest {
-        /// Git release tag (for example `v0.1.0-m8`).
+        /// `core` or `desktop`.
         #[arg(long)]
-        tag: String,
+        product: String,
+        /// The release version (`0.2.1`, `0.3.0-nightly.20270105`; a leading `v` is dropped).
+        #[arg(long)]
+        version: String,
         /// Directory containing staged release archives and installers.
         #[arg(long)]
         assets_dir: PathBuf,
-        /// Base download URL for assets (for example `https://github.com/kumikit/kumikit/releases/download/v0.1.0-m8`).
+        /// Base download URL for the assets.
         #[arg(long)]
         base_url: String,
-        /// Release notes URL (defaults to `https://github.com/kumikit/kumikit/releases/tag/<tag>`).
+        /// Release notes URL.
         #[arg(long)]
-        notes_url: Option<String>,
+        notes_url: String,
         /// Optional short release summary.
         #[arg(long)]
         notes: Option<String>,
-        /// Directory where `release.json` (and `release.json.sig` when signed) are written.
+        /// Desktop only: the version of the core it bundles to seed a first install.
+        #[arg(long)]
+        seed_core: Option<String>,
+        /// Directory where `release.json` and `release.json.sig` are written.
         #[arg(long)]
         out_dir: PathBuf,
         /// Path to a PKCS#8 Ed25519 private key PEM file (falls back to `KUMIKIT_SIGNING_KEY`).
+        #[arg(long)]
+        key: Option<PathBuf>,
+    },
+    /// Merge a release's signed release.json into a channel's (which may not exist yet),
+    /// keeping the other product's release, and sign the result.
+    ReleaseMerge {
+        /// The channel's current release.json (its .sig next to it).
+        #[arg(long)]
+        base: PathBuf,
+        /// The release's own release.json (its .sig next to it).
+        #[arg(long)]
+        release: PathBuf,
+        /// Directory where the merged `release.json` and `release.json.sig` are written.
+        #[arg(long)]
+        out_dir: PathBuf,
+        /// Path to a PKCS#8 Ed25519 private key PEM file (falls back to `KUMIKIT_SIGNING_KEY`).
+        #[arg(long)]
+        key: Option<PathBuf>,
+    },
+    /// Check the core a desktop release bundles: its signed release.json, its protocol,
+    /// and the hashes of its downloaded archives. Prints its version.
+    ReleaseSeed {
+        /// The core release's own release.json (its .sig next to it).
+        #[arg(long)]
+        manifest: PathBuf,
+        /// Directory holding the downloaded core archives.
+        #[arg(long)]
+        assets_dir: PathBuf,
+        /// Path to a PKCS#8 Ed25519 private key PEM file whose public key verifies (falls
+        /// back to `KUMIKIT_SIGNING_KEY`, then `KUMIKIT_UPDATE_KEY`, then the official key).
         #[arg(long)]
         key: Option<PathBuf>,
     },
@@ -127,71 +165,102 @@ fn main() -> Result<ExitCode> {
             }
         }
         Command::ReleaseManifest {
-            tag,
+            product,
+            version,
             assets_dir,
             base_url,
             notes_url,
             notes,
+            seed_core,
             out_dir,
             key,
         } => {
+            let product = Product::parse(&product)
+                .with_context(|| format!("unknown product `{product}` (core or desktop)"))?;
+            let signing_key = signing_key(key.as_deref())?
+                .context("a signing key is needed: --key or KUMIKIT_SIGNING_KEY")?;
             let published_at = time::OffsetDateTime::now_utc()
                 .format(&time::format_description::well_known::Rfc3339)
                 .context("cannot format the time")?;
-            let notes_url = notes_url.unwrap_or_else(|| {
-                format!("https://github.com/kumikit/kumikit/releases/tag/{tag}")
-            });
-            let manifest = kumikit_registry::release::build_manifest_from_dir(
-                &tag,
-                &assets_dir,
-                &base_url,
-                &published_at,
-                &notes_url,
+            let build = BuildRelease {
+                product,
+                version,
+                base_url,
+                published_at,
+                notes_url,
                 notes,
+                protocol: String::new(),
                 // Built from the release's commit: the schema its core reads.
-                Some(kumikit_kernel::store::DATA_SCHEMA),
-            )?;
-            std::fs::create_dir_all(&out_dir)
-                .with_context(|| format!("cannot create {}", out_dir.display()))?;
-            let key_pem = match key {
-                Some(path) => Some(
-                    std::fs::read_to_string(&path)
-                        .with_context(|| format!("cannot read key {}", path.display()))?,
-                ),
-                None => std::env::var("KUMIKIT_SIGNING_KEY")
-                    .ok()
-                    .filter(|s| !s.trim().is_empty()),
+                data_schema: (product == Product::Core)
+                    .then_some(kumikit_kernel::store::DATA_SCHEMA),
+                seed_core,
             };
-            let manifest_path = out_dir.join(kumikit_registry::release::RELEASE_MANIFEST_NAME);
-            if let Some(pem) = key_pem {
-                let signing_key = kumikit_package::signature::SigningKey::from_pem(&pem)
-                    .context("invalid Ed25519 signing key")?;
-                let (json, sig) =
-                    kumikit_registry::release::sign_manifest(&manifest, &signing_key)?;
-                kumikit_registry::release::verify_release_bytes(&json, &sig, signing_key.public())?;
-                std::fs::write(&manifest_path, &json)?;
-                let sig_path = out_dir.join("release.json.sig");
-                std::fs::write(&sig_path, &sig)?;
-                println!(
-                    "wrote {} and {} (signed by {}; {} core, {} desktop assets)",
-                    manifest_path.display(),
-                    sig_path.display(),
-                    signing_key.public(),
-                    manifest.core.len(),
-                    manifest.desktop.len()
-                );
-            } else {
-                let mut json = serde_json::to_vec_pretty(&manifest)?;
-                json.push(b'\n');
-                std::fs::write(&manifest_path, &json)?;
-                println!(
-                    "wrote {} (unsigned; {} core, {} desktop assets)",
-                    manifest_path.display(),
-                    manifest.core.len(),
-                    manifest.desktop.len()
-                );
+            let manifest = release::write_release(build, &assets_dir, &signing_key, &out_dir)?;
+            let entry = manifest.release(product).context("no release written")?;
+            println!(
+                "wrote {} {} ({} assets, protocol {}, channel {}) to {}, signed by {}",
+                product,
+                entry.version,
+                entry.assets.len(),
+                entry.protocol,
+                manifest.channel,
+                out_dir.display(),
+                signing_key.public()
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::ReleaseMerge {
+            base,
+            release: own,
+            out_dir,
+            key,
+        } => {
+            let signing_key = signing_key(key.as_deref())?
+                .context("a signing key is needed: --key or KUMIKIT_SIGNING_KEY")?;
+            let (merged, note) = release::merge_into(&base, &own, &signing_key, &out_dir)?;
+            if let Some(note) = note {
+                eprintln!("note: {note}");
             }
+            let version = |p| {
+                merged
+                    .release(p)
+                    .map_or_else(|| "none".to_owned(), |r| r.version.clone())
+            };
+            println!(
+                "{} channel: core {}, desktop {}",
+                merged.channel,
+                version(Product::Core),
+                version(Product::Desktop)
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::ReleaseSeed {
+            manifest,
+            assets_dir,
+            key,
+        } => {
+            let public = match signing_key(key.as_deref())? {
+                Some(k) => k.public(),
+                None => kumikit_registry::release::default_trusted_key(&|k| std::env::var(k).ok())?,
+            };
+            let core = release::check_seed(&manifest, &assets_dir, public)?;
+            println!("{}", core.version);
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+/// The signing key from `--key` or `KUMIKIT_SIGNING_KEY`, if either is given.
+fn signing_key(path: Option<&std::path::Path>) -> Result<Option<SigningKey>> {
+    let pem = match path {
+        Some(path) => Some(
+            std::fs::read_to_string(path)
+                .with_context(|| format!("cannot read key {}", path.display()))?,
+        ),
+        None => std::env::var("KUMIKIT_SIGNING_KEY")
+            .ok()
+            .filter(|s| !s.trim().is_empty()),
+    };
+    pem.map(|pem| SigningKey::from_pem(&pem).context("invalid Ed25519 signing key"))
+        .transpose()
 }

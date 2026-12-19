@@ -162,6 +162,10 @@ The first call after authentication is `core.hello`:
 - `protocol` is `MAJOR.MINOR`. A client refuses a core with a different major version and
   treats unknown minor features as absent. Before 1.0 (while the protocol is `0.x`) a
   minor bump may break, so both sides require the same `0.MINOR`.
+- Only `protocol` and `capabilities` decide compatibility. `client.version` and
+  `core.version` are each product's own version, shown to the user and logged; neither side
+  compares them, because the core and the desktop release separately
+  ([ADR 0053](../decisions/0053-core-and-client-release-independently.md)).
 - On a local transport `core.hello` is the first call; on a remote one it is the first call
   after authentication. Any other method before it fails with `handshake_required`. A version the core cannot serve fails `core.hello` with
   `protocol_mismatch`.
@@ -281,9 +285,9 @@ the core's computer can install it.
    SSH too). A paired device over TLS gets `permission_denied` and nothing is fetched:
    replacing the core's binary over the network stays out of scope
    ([ADR 0032](../decisions/0032-ssh-remote-core-sync.md)). A core that does not replace
-   its own binary gets `unsupported`: one started with `--no-self-update` (bundled with the
-   desktop app, which updates it), one inside an AppImage, or one whose directory it cannot
-   write.
+   its own binary gets `unsupported`: one started with `--no-self-update` (something else,
+   such as a package manager, updates it), one inside an AppImage, or one whose directory
+   it cannot write.
 2. Refuses with `conflict` while agents are working, as `core.shutdown { ifIdle }` does,
    unless `ifIdle` is false; it checks again after downloading. One apply runs at a time.
 3. Checks the channel again and refuses with `conflict` if its latest release is not

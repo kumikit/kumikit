@@ -1,6 +1,6 @@
 # 0044 — Stable and nightly release channels
 
-- **Status:** Accepted
+- **Status:** Accepted; partly superseded by [0053](0053-core-and-client-release-independently.md)
 - **Date:** 2026-12-06
 
 ## Context

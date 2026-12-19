@@ -24,8 +24,8 @@ describe('the bundled core plugins', () => {
     for (const f of files) expect(existsSync(join(ROOT, dir, f)), f).toBe(true);
   });
 
-  it('come from this list in the desktop bundle and the CLI archives', () => {
+  it('come from this list in the CLI archives, which seed the desktop bundle', () => {
     expect(read('scripts/bundle.mjs')).toContain("from './core-plugins.mjs'");
-    expect(read('.github/workflows/release.yml')).toContain('node scripts/core-plugins.mjs');
+    expect(read('.github/workflows/release-core.yml')).toContain('node scripts/core-plugins.mjs');
   });
 });

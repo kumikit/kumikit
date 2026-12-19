@@ -54,7 +54,10 @@ once these are done.
      calls the CLI instead of carrying its own copy.
 2. **The desktop bundles a core only to seed it.** On first run, if no `kumikit` is
    installed for the user, the desktop installs its bundled core. After that the core
-   updates itself and the desktop updater updates only the desktop.
+   updates itself and the desktop updater updates only the desktop. The seed is also a
+   floor: a desktop update that bundles a newer core replaces an installed core older
+   than it, so a protocol change in the desktop never leaves the user with a core that
+   cannot reach it; a newer installed core is never replaced.
 3. **Three versions.** The core version, the client (desktop) version and the protocol
    version are separate. Compatibility is decided by the protocol version and capabilities
    only, never by comparing app versions. The release manifest lists core and desktop

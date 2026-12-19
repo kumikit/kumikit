@@ -301,7 +301,8 @@ export class CoreConnection {
   }
 
   /** For a core of another version that knows `core.shutdown` (0.3 and later): stops
-   * it, so the next connection starts the bundled core. */
+   * it, so the next connection starts the installed core, which the desktop has already
+   * brought up to at least the core it bundles. */
   async restartMismatchedCore(): Promise<boolean> {
     const version = this.coreProtocol;
     if (!version || !this.#rpc) return false;

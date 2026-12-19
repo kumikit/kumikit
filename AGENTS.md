@@ -158,8 +158,8 @@ From M2 (npm commands run at the repository root, an npm workspace):
   `thiserror` in libraries, `anyhow` only in binaries.
 - No blocking calls on async tasks; use `spawn_blocking` for SQLite and file I/O.
 - External programs run only through the kernel's process supervisor. Exceptions: the
-  desktop shell starts its own bundled core binary and opens user-confirmed links in the
-  system browser ([ADR 0013](docs/decisions/0013-desktop-shell.md)).
+  desktop shell installs and starts the user's core binary ([the local core](docs/spec/06-client.md#the-local-core))
+  and opens user-confirmed links in the system browser ([ADR 0013](docs/decisions/0013-desktop-shell.md)).
 - Every public item in `kumikit-protocol` and `sdk/rust` has a doc comment.
 
 ## TypeScript and Svelte

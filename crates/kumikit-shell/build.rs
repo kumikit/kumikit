@@ -1,4 +1,16 @@
 fn main() {
+    // The desktop's own release version (ADR 0053): `KUMIKIT_RELEASE_VERSION` without a
+    // leading `v`, else the crate version. The core it starts has its own.
+    println!("cargo:rerun-if-env-changed=KUMIKIT_RELEASE_VERSION");
+    let raw = std::env::var("KUMIKIT_RELEASE_VERSION").unwrap_or_default();
+    let trimmed = raw.trim();
+    let version = trimmed.strip_prefix('v').unwrap_or(trimmed);
+    let version = if version.is_empty() {
+        env!("CARGO_PKG_VERSION")
+    } else {
+        version
+    };
+    println!("cargo:rustc-env=KUMIKIT_DESKTOP_VERSION={version}");
     // Declaring the app's commands makes Tauri require a capability for each, so only
     // the windows `capabilities/` names can call them (ADR 0013).
     let manifest = tauri_build::AppManifest::new().commands(&[

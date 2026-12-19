@@ -3,6 +3,10 @@
 //! the client plugin store. The logic lives here so it is tested without a window; `main.rs` wires it into
 //! Tauri.
 
+/// This desktop app's version, stamped at build time (`KUMIKIT_RELEASE_VERSION` without a
+/// leading `v`, falling back to the crate version). The core has its own (ADR 0053).
+pub const VERSION: &str = env!("KUMIKIT_DESKTOP_VERSION");
+
 /// Serving UI files; shared with the core (`kumikit-assets`).
 pub use kumikit_assets as assets;
 pub mod automate;

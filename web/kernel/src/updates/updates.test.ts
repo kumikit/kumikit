@@ -136,29 +136,13 @@ describe('UpdateManager', () => {
     expect(mgr.phase).toBe('waiting_idle');
     expect(mgr.readyQueued).toBe(2);
 
-    // All agents idle: applies with ifIdle=true.
+    // All agents idle: applies (the local core keeps running; only the app relaunches).
     activity = { activeTurns: 0, readyQueued: 0, idle: true };
     const ok = await mgr.tryApplyWhenIdle();
     expect(ok).toBe(true);
-    expect(apply).toHaveBeenCalledWith('0.1.0-m8', true, false);
+    expect(apply).toHaveBeenCalledWith('0.1.0-m8', false);
     expect(mgr.phase).toBe('applied');
     expect(conn.stop).toHaveBeenCalledTimes(1);
-  });
-
-  it('returns to waiting_idle if the core races and refuses shutdown as busy', async () => {
-    const busyApply = vi.fn().mockRejectedValueOnce(new ConnectError('busy', 'turn started'));
-    const { platform } = makePlatform({ apply: busyApply });
-    const settings = new SettingsStore(undefined);
-    settings.update({ autoUpdate: true });
-    const timers = new ManualTimers();
-    const conn = makeConn({ activeTurns: 0, readyQueued: 0, idle: true });
-
-    const mgr = new UpdateManager(platform, settings, () => conn, { timers });
-    await mgr.download({ autoApplyWhenIdle: true });
-    expect(busyApply).toHaveBeenCalledWith('0.1.0-m8', true, false);
-    expect(mgr.phase).toBe('waiting_idle');
-    expect(conn.stop).not.toHaveBeenCalled();
-    expect(timers.pending.size).toBeGreaterThan(0);
   });
 
   it('follows the build channel, remembers another choice and checks it at once', async () => {
@@ -236,7 +220,7 @@ describe('UpdateManager', () => {
     expect(download).toHaveBeenCalledTimes(1);
     // The info reload that would drop the older download is skipped.
     expect(info).toHaveBeenCalledTimes(1);
-    expect(apply).toHaveBeenCalledWith('0.2.0', false, true);
+    expect(apply).toHaveBeenCalledWith('0.2.0', true);
     expect(mgr.phase).toBe('applied');
   });
 

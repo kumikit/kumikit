@@ -1,14 +1,17 @@
 name: Nightly
 
-# Builds main once a day as vX.Y.0-nightly.YYYYMMDD, where X.Y is the minor after the latest
-# stable release, when main changed since the last nightly and its CI passed (ADR 0044).
+# Builds main once a day when its CI passed (ADR 0044), on two trains (ADR 0053): the core
+# as vX.Y.0-nightly.YYYYMMDD when its sources changed since the last core nightly, and the
+# desktop as desktop-vX.Y.0-nightly.YYYYMMDD when its sources changed since the last
+# desktop nightly. X.Y is the minor after that train's latest stable release. A desktop
+# nightly bundles the newest core nightly (built first when both change) as its seed core.
 on:
   schedule:
     - cron: '17 2 * * *'
   workflow_dispatch:
     inputs:
       force:
-        description: 'Build even if main has not changed since the last nightly'
+        description: 'Build both trains even if main has not changed since their last nightly'
         type: boolean
         default: false
 
@@ -26,14 +29,16 @@ jobs:
       contents: write
       actions: read
     outputs:
-      tag: ${{ steps.plan.outputs.tag }}
+      core: ${{ steps.plan.outputs.core }}
+      desktop: ${{ steps.plan.outputs.desktop }}
+      seed: ${{ steps.plan.outputs.seed }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
 
-      - name: Decide whether to build, and the version
+      - name: Decide what to build, and the versions
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -41,27 +46,7 @@ jobs:
         run: |
           set -euo pipefail
           sha=$(git rev-parse HEAD)
-
-          # Latest stable release: the highest vX.Y.Z tag without a pre-release part.
-          stable=$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
-          if [ -z "$stable" ]; then
-            echo "::error::No stable vX.Y.Z tag to base the nightly version on"
-            exit 1
-          fi
-          major=$(echo "${stable#v}" | cut -d. -f1)
-          minor=$(echo "${stable#v}" | cut -d. -f2)
-          tag="v${major}.$((minor + 1)).0-nightly.$(date -u +%Y%m%d)"
-
-          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-            echo "$tag already exists; nothing to do"
-            exit 0
-          fi
-
-          last=$(git tag --list 'v*-nightly.*' | sort -V | tail -n 1)
-          if [ -n "$last" ] && [ "$(git rev-list -n 1 "$last")" = "$sha" ] && [ "$FORCE" != "true" ]; then
-            echo "main has not changed since $last; skipping"
-            exit 0
-          fi
+          date=$(date -u +%Y%m%d)
 
           ci=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main \
             --commit "$sha" --event push --json conclusion --jq '.[0].conclusion // ""')
@@ -70,26 +55,86 @@ jobs:
             exit 0
           fi
 
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$sha" >/dev/null
-          echo "Tagged $sha as $tag"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          # The next nightly of a train: the minor after its latest stable release. The
+          # desktop had no train of its own before 0.2, so it starts from the core's.
+          next() {
+            stable=$(git tag --list "$1*" | grep -E "^$1[0-9]+\.[0-9]+\.[0-9]+\$" | sort -V | tail -n 1 || true)
+            [ -n "$stable" ] || stable=$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+            v=${stable#"$1"}; v=${v#v}
+            echo "$1$(echo "$v" | cut -d. -f1).$(( $(echo "$v" | cut -d. -f2) + 1 )).0-nightly.$date"
+          }
+          # Whether a train needs a nightly today: forced, or its sources changed since its
+          # last nightly (scripts/release-sources.sh).
+          wanted() {
+            last=$(git tag --list "$1*-nightly.*" | grep -E "^$1[0-9]" | sort -V | tail -n 1 || true)
+            [ "$FORCE" = "true" ] || [ -z "$last" ] ||
+              [ "$(sh scripts/release-sources.sh changed "$2" "$last")" = changed ]
+          }
+          tag() {
+            if git rev-parse -q --verify "refs/tags/$1" >/dev/null; then
+              echo "$1 already exists" >&2
+              return 1
+            fi
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$1" -f sha="$sha" >/dev/null
+            echo "Tagged $sha as $1" >&2
+          }
 
-  release:
+          core="" desktop=""
+          if wanted v core; then
+            t=$(next v)
+            if tag "$t"; then core=$t; fi
+          fi
+          if wanted desktop-v desktop; then
+            t=$(next desktop-v)
+            if tag "$t"; then desktop=$t; fi
+          fi
+          # The desktop seeds today's core nightly, else the newest one.
+          seed=${core#v}
+          if [ -z "$seed" ]; then
+            seed=$(git tag --list 'v*-nightly.*' | grep -E '^v[0-9]' | sort -V | tail -n 1)
+            seed=${seed#v}
+          fi
+          {
+            echo "core=$core"
+            echo "desktop=$desktop"
+            echo "seed=$seed"
+          } >> "$GITHUB_OUTPUT"
+          echo "core: ${core:-none}, desktop: ${desktop:-none} (seed core $seed)"
+
+  core:
     needs: prepare
-    if: needs.prepare.outputs.tag != ''
+    if: needs.prepare.outputs.core != ''
     permissions:
       contents: write
       id-token: write
       attestations: write
-    uses: ./.github/workflows/release.yml
+    uses: ./.github/workflows/release-core.yml
     with:
-      tag: ${{ needs.prepare.outputs.tag }}
+      tag: ${{ needs.prepare.outputs.core }}
+    secrets:
+      KUMIKIT_SIGNING_KEY: ${{ secrets.KUMIKIT_SIGNING_KEY }}
+
+  desktop:
+    # After the core nightly, when one is built: the desktop downloads it as its seed.
+    needs: [prepare, core]
+    if: >-
+      always() && needs.prepare.outputs.desktop != '' &&
+      (needs.core.result == 'success' || needs.core.result == 'skipped')
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      tag: ${{ needs.prepare.outputs.desktop }}
+      seed_core: ${{ needs.prepare.outputs.seed }}
     secrets:
       KUMIKIT_SIGNING_KEY: ${{ secrets.KUMIKIT_SIGNING_KEY }}
 
   prune:
-    # Keep the 30 newest nightlies (release and tag); older ones are deleted.
-    needs: release
+    # Keep the 30 newest nightlies of each train (release and tag); older ones are deleted.
+    needs: [core, desktop]
+    if: always() && (needs.core.result == 'success' || needs.desktop.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -99,10 +144,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,createdAt \
-            --jq '[.[] | select(.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-nightly\\."))]
-                  | sort_by(.createdAt) | reverse | .[30:] | .[].tagName' |
-          while read -r tag; do
-            echo "Deleting $tag"
-            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          for train in 'v' 'desktop-v'; do
+            gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,createdAt \
+              --jq "[.[] | select(.tagName | test(\"^${train}[0-9]+\\\\.[0-9]+\\\\.[0-9]+-nightly\\\\.\"))]
+                    | sort_by(.createdAt) | reverse | .[30:] | .[].tagName" |
+            while read -r tag; do
+              echo "Deleting $tag"
+              gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+            done
           done

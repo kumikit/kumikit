@@ -11,14 +11,9 @@
 #     release's SHA256SUMS.txt and puts the `kumikit` binary in <dir>.
 set -eu
 
-# Everything the `kumikit` binary is built from: the core workspace and what its crates
-# embed or read at build time. A change outside these cannot change the core.
+# Whether the core's sources (scripts/release-sources.sh) are the same as at tag $1.
 core_sources() {
-  git diff --quiet "$1" HEAD -- \
-    Cargo.toml Cargo.lock rust-toolchain.toml .cargo \
-    crates ':(exclude)crates/kumikit-shell' \
-    sdk wit contracts docs/plugin-authoring templates themes web/sdk \
-    plugins ':(exclude,glob)plugins/ui-*'
+  [ "$(sh scripts/release-sources.sh changed core "$1")" = unchanged ]
 }
 
 case "${1:-}" in

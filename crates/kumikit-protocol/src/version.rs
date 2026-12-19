@@ -1,9 +1,6 @@
-//! Protocol version, application version, and the compatibility rule
-//! (`docs/spec/02-protocol.md#handshake`).
-
-/// The Kumikit application version stamped at build time (`KUMIKIT_RELEASE_VERSION`
-/// without leading `v`, falling back to `CARGO_PKG_VERSION`).
-pub const APP_VERSION: &str = env!("KUMIKIT_APP_VERSION");
+//! Protocol version and the compatibility rule (`docs/spec/02-protocol.md#handshake`).
+//! The core and each client have versions of their own; only the protocol version decides
+//! whether they can talk (ADR 0053).
 
 /// The protocol version this crate describes.
 pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion {

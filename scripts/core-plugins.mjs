@@ -1,5 +1,6 @@
-// The bundled core plugins: the one list of what the desktop bundle (scripts/bundle.mjs) and
-// the CLI archives (release.yml) ship in core-plugins/ (10-distribution, Bundled core plugins).
+// The bundled core plugins: the one list of what the core archives (release-core.yml) and
+// test bundles (scripts/bundle.mjs) ship in core-plugins/; a desktop release bundles those
+// of its seed core's archive (10-distribution, Bundled core plugins).
 // Usage, from the repository root:
 //   node scripts/core-plugins.mjs <kumikit binary> <out dir>
 // builds the release components and packs each plugin as <out dir>/<id>-<version>.kkp.

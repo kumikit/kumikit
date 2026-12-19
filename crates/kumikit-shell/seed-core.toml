@@ -1,0 +1,6 @@
+# The core a desktop release bundles to seed a first install (ADR 0053,
+# docs/spec/10-distribution.md#desktop-installers). A stable desktop release
+# (`desktop-vX.Y.Z`, tagged on `release/X.Y`) bundles this stable core release, which must
+# speak the desktop's protocol; the release workflow checks it against the core's signed
+# manifest. Nightly desktops bundle the newest core nightly instead.
+version = "0.1.0"

@@ -1,20 +1,21 @@
-//! The local core: where it listens, and reaching it (`docs/spec/06-client.md#shell-rust-kumikit-shell`).
+//! The local core: where it is installed, where it listens, and reaching it
+//! (`docs/spec/06-client.md#the-local-core`).
 //!
-//! The shell reaches the local core the way it reaches an SSH core: it runs `kumikit
-//! bridge --start` and talks over the bridge's stdio. The bridge starts the core when none
-//! answers (ADR 0053). The shell runs only the core binary bundled with it, by absolute
-//! path (ADR 0013); the core it starts keeps running when the window closes.
+//! The desktop bundles a core only to seed it (ADR 0053): when the user has no `kumikit`
+//! installed where the desktop looks, or one older than the bundled core, it installs its
+//! bundled core and core plugins there first. After that the installed core updates
+//! itself, and the desktop starts that one.
+//! The shell reaches it the way it reaches an SSH core: it runs `kumikit bridge --start`
+//! by absolute path (ADR 0013) and talks over the bridge's stdio. The bridge starts the
+//! core when none answers; the core keeps running when the window closes.
 
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use kumikit_protocol::local::{Env, Platform, default_address};
 
 use crate::ssh::{self, SshStream};
-use crate::transport;
 
 /// The core binary's file name.
 pub const CORE_BIN: &str = if cfg!(windows) {
@@ -27,16 +28,28 @@ pub const CORE_BIN: &str = if cfg!(windows) {
 /// all clients disconnect and no agent turns or ready queued messages remain.
 pub const LOCAL_IDLE_EXIT_MS: u64 = 2_000;
 
+/// The core the desktop bundles, to install when none is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seed {
+    /// The bundled `kumikit` binary.
+    pub core_bin: PathBuf,
+    /// The bundled `core-plugins/` directory, if any.
+    pub core_plugins: Option<PathBuf>,
+}
+
 /// Where the local core is and how to start it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalCore {
     /// Socket path (Unix) or pipe name (Windows).
     pub address: String,
-    /// The core binary to start.
+    /// The core binary to start: the user's installed core, or `KUMIKIT_CORE_BIN`.
     pub core_bin: PathBuf,
+    /// The bundled core to install at `core_bin` when nothing is there yet.
+    pub seed: Option<Seed>,
     /// `--data-dir` for a started core; `None` lets the core use its default.
     pub data_dir: Option<PathBuf>,
-    /// `--bundled-plugins` for a started core.
+    /// `--bundled-plugins` for a started core. Only with `KUMIKIT_CORE_BIN`: an installed
+    /// core keeps the plugins installed with it.
     pub bundled_plugins: Option<PathBuf>,
     /// `--exit-when-idle-ms` for a started core; `None` leaves it running indefinitely.
     pub idle_exit_ms: Option<u64>,
@@ -44,9 +57,14 @@ pub struct LocalCore {
 
 impl LocalCore {
     /// The defaults for this machine, with the overrides in 06-client:
-    /// `KUMIKIT_SOCKET`, `KUMIKIT_CORE_DATA_DIR`, `KUMIKIT_CORE_BIN` and
-    /// `KUMIKIT_LOCAL_IDLE_EXIT_MS`.
-    /// `exe_dir` is the directory of the shell's executable, where the core is bundled.
+    /// `KUMIKIT_SOCKET`, `KUMIKIT_CORE_DATA_DIR`, `KUMIKIT_CORE_BIN`,
+    /// `KUMIKIT_CORE_INSTALL_DIR` and `KUMIKIT_LOCAL_IDLE_EXIT_MS`. `exe_dir` is the
+    /// directory of the shell's executable, where the seed core is bundled, and `bundled`
+    /// the bundled `core-plugins/`.
+    ///
+    /// With `KUMIKIT_CORE_BIN` that binary runs as is (with `bundled` passed to it) and
+    /// nothing is installed. Otherwise the core is the user's installed one
+    /// ([`core_install_dir`]), seeded from the bundle when missing.
     pub fn from_env(env: Env<'_>, uid: u32, exe_dir: &Path, bundled: Option<PathBuf>) -> Self {
         let idle_exit_ms = match env("KUMIKIT_LOCAL_IDLE_EXIT_MS") {
             Some(raw) => {
@@ -59,46 +77,174 @@ impl LocalCore {
             }
             None => Some(LOCAL_IDLE_EXIT_MS),
         };
+        let bundled_bin = exe_dir.join(CORE_BIN);
+        let (core_bin, seed, bundled_plugins) = match (
+            env("KUMIKIT_CORE_BIN"),
+            core_install_dir(Platform::current(), env),
+        ) {
+            (Some(bin), _) => (PathBuf::from(bin), None, bundled),
+            (None, Some(dir)) => (
+                dir.join(CORE_BIN),
+                Some(Seed {
+                    core_bin: bundled_bin,
+                    core_plugins: bundled,
+                }),
+                None,
+            ),
+            // Nowhere to install (no home directory): run the bundled core.
+            (None, None) => (bundled_bin, None, bundled),
+        };
         LocalCore {
             address: env("KUMIKIT_SOCKET")
                 .unwrap_or_else(|| default_address(Platform::current(), env, uid)),
-            core_bin: env("KUMIKIT_CORE_BIN")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| exe_dir.join(CORE_BIN)),
+            core_bin,
+            seed,
             data_dir: env("KUMIKIT_CORE_DATA_DIR").map(PathBuf::from),
-            bundled_plugins: bundled,
+            bundled_plugins,
             idle_exit_ms,
         }
     }
 
-    /// Resolves the data directory this local core uses (`data_dir`, or the platform
-    /// default for `kumikit serve`).
-    pub fn effective_data_dir(&self, platform: Platform, env: Env<'_>) -> Option<PathBuf> {
-        self.data_dir
-            .clone()
-            .or_else(|| core_data_dir(platform, env))
+    /// Installs the seed core at `core_bin` when nothing is there yet, or when the
+    /// installed core is older than the seed (a desktop update that needs a newer
+    /// protocol than the core the user has). A core as new as the seed or newer is never
+    /// replaced: it updates itself. Returns whether it installed the seed.
+    pub async fn ensure_installed(&self) -> Result<bool, LocalError> {
+        let seed = self.seed.clone().filter(|s| s.core_bin.is_file());
+        if self.core_bin.is_file() {
+            let Some(seed) = &seed else {
+                return Ok(false);
+            };
+            let (installed, bundled) =
+                tokio::join!(core_version(&self.core_bin), core_version(&seed.core_bin));
+            let older = match (installed, bundled) {
+                (Some(installed), Some(bundled)) => {
+                    kumikit_registry::release::is_newer(&installed, &bundled).unwrap_or(false)
+                }
+                // A core that cannot say its version is left alone.
+                _ => false,
+            };
+            if !older {
+                return Ok(false);
+            }
+        }
+        let Some(seed) = seed else {
+            return Err(LocalError::MissingBinary(self.core_bin.clone()));
+        };
+        let target = self.core_bin.clone();
+        tokio::task::spawn_blocking(move || install_seed(&seed, &target))
+            .await
+            .map_err(|e| LocalError::Seed(e.to_string()))?
+            .map_err(|e| LocalError::Seed(format!("{}: {e}", self.core_bin.display())))?;
+        Ok(true)
     }
 }
 
-/// The core's default data directory (`docs/spec/01-architecture.md#data-directories`), or
-/// `KUMIKIT_CORE_DATA_DIR`.
-pub fn core_data_dir(platform: Platform, env: Env<'_>) -> Option<PathBuf> {
-    if let Some(dir) = env("KUMIKIT_CORE_DATA_DIR") {
+/// Where the desktop installs the user's core (`docs/spec/06-client.md#the-local-core`):
+/// `KUMIKIT_CORE_INSTALL_DIR`, else `~/.local/bin` (Linux, macOS) or
+/// `%LOCALAPPDATA%\Programs\kumikit` (Windows). `kumikit remote install` uses the same
+/// `~/.local/bin` on SSH hosts.
+pub fn core_install_dir(platform: Platform, env: Env<'_>) -> Option<PathBuf> {
+    if let Some(dir) = env("KUMIKIT_CORE_INSTALL_DIR") {
         return Some(PathBuf::from(dir));
     }
     match platform {
-        Platform::Linux => env("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| env("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-            .map(|d| d.join("kumikit").join("core")),
-        Platform::MacOs => env("HOME").map(|h| {
-            PathBuf::from(h)
-                .join("Library/Application Support")
-                .join("dev.kumikit")
-                .join("core")
-        }),
-        Platform::Windows => env("APPDATA").map(|d| PathBuf::from(d).join("kumikit").join("core")),
+        Platform::Linux | Platform::MacOs => {
+            env("HOME").map(|h| PathBuf::from(h).join(".local").join("bin"))
+        }
+        Platform::Windows => {
+            env("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Programs").join("kumikit"))
+        }
     }
+}
+
+/// Where an installed core's bundled plugins live: `<prefix>/share/kumikit/core-plugins`
+/// for a core in a `bin/` directory, else `core-plugins/` next to it. A core finds them
+/// there by itself (`kumikit serve`), and `kumikit update` replaces them there.
+pub fn core_plugins_dir(install_dir: &Path) -> PathBuf {
+    match install_dir.parent() {
+        Some(prefix) if install_dir.file_name().is_some_and(|n| n == "bin") => {
+            prefix.join("share").join("kumikit").join("core-plugins")
+        }
+        _ => install_dir.join("core-plugins"),
+    }
+}
+
+/// The version a core binary reports (`kumikit --version` prints `kumikit <version>`), or
+/// `None` when it does not run or say.
+pub async fn core_version(core_bin: &Path) -> Option<String> {
+    let mut cmd = tokio::process::Command::new(core_bin);
+    cmd.arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = tokio::time::timeout(std::time::Duration::from_secs(10), cmd.output())
+        .await
+        .ok()?
+        .ok()?;
+    let text = String::from_utf8(out.stdout).ok()?;
+    let version = text.trim().strip_prefix("kumikit ")?.trim();
+    semver::Version::parse(version).ok()?;
+    Some(version.to_owned())
+}
+
+/// Installs `seed` at `core_bin`: first its plugins (replacing the `.kkp` files there),
+/// then the binary, so a binary in place means a complete install. Each file is written
+/// to a temporary file and renamed, so a second window seeding at the same time is safe.
+/// Files are copied by content, so no quarantine attribute comes along on macOS.
+pub fn install_seed(seed: &Seed, core_bin: &Path) -> io::Result<()> {
+    let dir = core_bin
+        .parent()
+        .ok_or_else(|| io::Error::other("the core has no directory"))?;
+    std::fs::create_dir_all(dir)?;
+    if let Some(src) = seed.core_plugins.as_deref().filter(|d| d.is_dir()) {
+        let dest = core_plugins_dir(dir);
+        std::fs::create_dir_all(&dest)?;
+        for entry in std::fs::read_dir(&dest)?.flatten() {
+            let path = entry.path();
+            if path.is_file() && path.extension().is_some_and(|e| e == "kkp") {
+                std::fs::remove_file(&path)?;
+            }
+        }
+        for entry in std::fs::read_dir(src)?.flatten() {
+            let path = entry.path();
+            if path.is_file() && path.extension().is_some_and(|e| e == "kkp") {
+                copy_atomic(&path, &dest.join(entry.file_name()), false)?;
+            }
+        }
+    }
+    copy_atomic(&seed.core_bin, core_bin, true)
+}
+
+fn copy_atomic(src: &Path, dest: &Path, executable: bool) -> io::Result<()> {
+    let dir = dest
+        .parent()
+        .ok_or_else(|| io::Error::other("no directory"))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    io::copy(&mut std::fs::File::open(src)?, tmp.as_file_mut())?;
+    tmp.as_file().sync_all()?;
+    #[cfg(unix)]
+    if executable {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o755))?;
+    }
+    // Windows cannot replace a running executable, but it can rename it aside (as
+    // `kumikit update` does); the old core keeps running from there until it restarts.
+    #[cfg(windows)]
+    if executable && dest.exists() {
+        let aside = dest.with_extension("old.exe");
+        let _ = std::fs::remove_file(&aside);
+        std::fs::rename(dest, &aside)?;
+    }
+    #[cfg(not(any(unix, windows)))]
+    let _ = executable;
+    tmp.persist(dest).map_err(|e| e.error)?;
+    Ok(())
 }
 
 /// This computer's name, the default name of a paired device.
@@ -119,90 +265,45 @@ pub fn host_name() -> String {
 /// Errors reaching the local core.
 #[derive(Debug, thiserror::Error)]
 pub enum LocalError {
-    /// The bundled core binary is missing.
+    /// No core is installed and none is bundled to seed it.
     #[error("the core program is missing: {0}")]
     MissingBinary(PathBuf),
+    /// The bundled core could not be installed.
+    #[error("cannot install the bundled core: {0}")]
+    Seed(String),
     /// `kumikit bridge` could not be started.
     #[error("the core did not start: {0}")]
     Start(String),
-    /// An application update is shutting down the local core; do not restart it.
-    #[error("an update is being installed")]
-    Updating,
 }
 
-/// Serializes local core connection/startup against application update shutdown so a
-/// reconnecting webview can never restart `kumikit` while an update is stopping it.
+/// Serializes reaching the local core within this app, so two windows starting at once
+/// seed the core only once.
 #[derive(Debug, Default)]
 pub struct LocalConnectGate {
-    blocked: AtomicBool,
     lock: tokio::sync::Mutex<()>,
 }
 
 impl LocalConnectGate {
-    /// Whether local core connections are currently blocked for an update.
-    pub fn is_blocked(&self) -> bool {
-        self.blocked.load(Ordering::Acquire)
-    }
-
-    /// Connects to or starts the local core unless an update shutdown is active.
+    /// Installs the seed core if needed, then connects to or starts the local core.
     pub async fn connect_or_start(&self, core: &LocalCore) -> Result<SshStream, LocalError> {
-        if self.is_blocked() {
-            return Err(LocalError::Updating);
-        }
         let _guard = self.lock.lock().await;
-        if self.is_blocked() {
-            return Err(LocalError::Updating);
-        }
         connect_or_start(core).await
     }
 
-    /// Blocks new local core connections/starts and waits for any in-flight startup to
-    /// finish. Dropping the returned guard unblocks connections unless [`LocalShutdownGuard::disarm`]
-    /// was called (when the app is exiting into the installer).
-    pub async fn begin_shutdown(&self) -> LocalShutdownGuard<'_> {
-        self.blocked.store(true, Ordering::Release);
-        let lock = self.lock.lock().await;
-        LocalShutdownGuard {
-            gate: self,
-            _lock: lock,
-            keep_blocked: false,
-        }
-    }
-}
-
-/// Keeps [`LocalConnectGate`] blocked during update shutdown; unblocks on drop unless disarmed.
-#[derive(Debug)]
-pub struct LocalShutdownGuard<'a> {
-    gate: &'a LocalConnectGate,
-    _lock: tokio::sync::MutexGuard<'a, ()>,
-    keep_blocked: bool,
-}
-
-impl LocalShutdownGuard<'_> {
-    /// Leaves the gate blocked after drop (used once the app has handed off to the updater
-    /// and is about to exit).
-    pub fn disarm(&mut self) {
-        self.keep_blocked = true;
-    }
-}
-
-impl Drop for LocalShutdownGuard<'_> {
-    fn drop(&mut self) {
-        if !self.keep_blocked {
-            self.gate.blocked.store(false, Ordering::Release);
-        }
+    /// Installs the seed core if needed (before running `kumikit remote …`).
+    pub async fn ensure_installed(&self, core: &LocalCore) -> Result<bool, LocalError> {
+        let _guard = self.lock.lock().await;
+        core.ensure_installed().await
     }
 }
 
 impl LocalCore {
-    /// The arguments of `kumikit bridge --start` for this core, exactly. The core is
-    /// started with `--no-self-update`: it is bundled with the app and updated with it,
-    /// until the app only seeds a core (#131).
+    /// The arguments of `kumikit bridge --start` for this core, exactly. The core may
+    /// update itself (`core.update.apply`): the desktop does not update it.
     pub fn bridge_args(&self) -> Vec<OsString> {
         let mut args: Vec<OsString> = vec![
             "bridge".into(),
             "--start".into(),
-            "--no-self-update".into(),
             "--socket".into(),
             self.address.clone().into(),
         ];
@@ -220,105 +321,17 @@ impl LocalCore {
 }
 
 /// Connects to the local core through `kumikit bridge --start`, which starts the core
-/// first if nothing answers. The connection is the bridge's stdio; why it closed (for
-/// example a core that refused to start) is the bridge's stderr.
+/// first if nothing answers, after installing the seed core if none is installed. The
+/// connection is the bridge's stdio; why it closed (for example a core that refused to
+/// start) is the bridge's stderr.
 ///
 /// Whether the core speaks this client's protocol is decided by `core.hello` alone: a
 /// core on another protocol shows as `mismatch` in the UI, and no app versions are
 /// compared (ADR 0053).
 pub async fn connect_or_start(core: &LocalCore) -> Result<SshStream, LocalError> {
-    if !core.core_bin.is_file() {
-        return Err(LocalError::MissingBinary(core.core_bin.clone()));
-    }
+    core.ensure_installed().await?;
     ssh::spawn_args(&core.core_bin, core.bridge_args())
         .map_err(|e| LocalError::Start(e.to_string()))
-}
-
-/// Waits until the local core has completely exited: its transport no longer accepts
-/// connections, its `core.lock` (when `data_dir` is known) can be exclusively locked, and
-/// on Windows its executable binary (when `core_bin` is known) is no longer locked by a
-/// running process.
-pub async fn wait_until_stopped(
-    address: &str,
-    data_dir: Option<&Path>,
-    core_bin: Option<&Path>,
-    timeout: Duration,
-) -> bool {
-    let deadline = tokio::time::Instant::now() + timeout;
-    let lock_path = data_dir.map(|d| d.join("core.lock"));
-    let bin_path = core_bin.map(Path::to_path_buf);
-    loop {
-        // Check `core.lock` and (on Windows) executable lock passively first so polling
-        // does not open dummy transport connections that would reset `--exit-when-idle-ms`
-        // or open Windows named-pipe handles while the core is shutting down.
-        let lp = lock_path.clone();
-        let bp = bin_path.clone();
-        let files_free = tokio::task::spawn_blocking(move || {
-            core_lock_is_free(lp.as_deref()) && core_binary_is_unlocked(bp.as_deref())
-        })
-        .await
-        .unwrap_or(false);
-        if files_free {
-            // Bounded connect probe so Windows ERROR_PIPE_BUSY loops cannot hang past deadline.
-            let transport_gone = matches!(
-                tokio::time::timeout(Duration::from_millis(200), transport::connect(address)).await,
-                Ok(Err(_))
-            );
-            if transport_gone {
-                return true;
-            }
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return false;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
-
-/// Returns `true` when `core.lock` does not exist or is not locked by a running core.
-fn core_lock_is_free(lock_path: Option<&Path>) -> bool {
-    let Some(path) = lock_path else {
-        return true;
-    };
-    if !path.exists() {
-        return true;
-    }
-    match std::fs::OpenOptions::new().write(true).open(path) {
-        Ok(file) => match file.try_lock() {
-            Ok(()) => true,
-            Err(std::fs::TryLockError::WouldBlock) => false,
-            Err(std::fs::TryLockError::Error(e)) => e.raw_os_error() != Some(32),
-        },
-        Err(e) if e.kind() == io::ErrorKind::NotFound => true,
-        // Windows ERROR_SHARING_VIOLATION (32) means another process still holds the file.
-        Err(e) if e.raw_os_error() == Some(32) => false,
-        Err(_) => true,
-    }
-}
-
-/// On Windows, returns `false` while any running process maps `core_bin` as an executable
-/// image (preventing NSIS from overwriting `kumikit.exe`). On Unix, running executables can
-/// always be replaced by rename/unlink.
-#[cfg(windows)]
-fn core_binary_is_unlocked(core_bin: Option<&Path>) -> bool {
-    const ERROR_SHARING_VIOLATION: i32 = 32;
-    let Some(path) = core_bin else {
-        return true;
-    };
-    if !path.is_file() {
-        return true;
-    }
-    match std::fs::OpenOptions::new().write(true).open(path) {
-        Ok(_) => true,
-        Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => false,
-        // Access denied (e.g. per-machine install in Program Files) is not a running lock.
-        Err(_) => true,
-    }
-}
-
-#[cfg(not(windows))]
-fn core_binary_is_unlocked(_core_bin: Option<&Path>) -> bool {
-    true
 }
 
 pub use kumikit_protocol::local::client_data_dir;
@@ -354,6 +367,7 @@ mod tests {
         let core = LocalCore {
             address: "/tmp/s.sock".into(),
             core_bin: "/b/kumikit".into(),
+            seed: None,
             data_dir: Some("/d".into()),
             bundled_plugins: Some("/r".into()),
             idle_exit_ms: Some(2_000),
@@ -363,7 +377,6 @@ mod tests {
             [
                 "bridge",
                 "--start",
-                "--no-self-update",
                 "--socket",
                 "/tmp/s.sock",
                 "--data-dir",
@@ -383,25 +396,70 @@ mod tests {
         };
         assert_eq!(
             bare.bridge_args(),
-            [
-                "bridge",
-                "--start",
-                "--no-self-update",
-                "--socket",
-                "/tmp/s.sock"
-            ]
-            .map(OsString::from)
+            ["bridge", "--start", "--socket", "/tmp/s.sock"].map(OsString::from)
+        );
+    }
+
+    #[test]
+    fn the_installed_core_runs_and_the_bundled_one_seeds_it() {
+        let e = env(&[
+            ("XDG_RUNTIME_DIR", "/run/user/7"),
+            ("USERNAME", "u"),
+            ("HOME", "/home/u"),
+            ("LOCALAPPDATA", "C:\\Users\\u\\AppData\\Local"),
+        ]);
+        let core = LocalCore::from_env(&e, 7, Path::new("/opt/kk"), Some("/opt/kk/cp".into()));
+        assert_eq!(core.address, default_address(Platform::current(), &e, 7));
+        let dir = core_install_dir(Platform::current(), &e).unwrap();
+        assert_eq!(core.core_bin, dir.join(CORE_BIN));
+        assert_eq!(
+            core.seed,
+            Some(Seed {
+                core_bin: Path::new("/opt/kk").join(CORE_BIN),
+                core_plugins: Some("/opt/kk/cp".into()),
+            })
+        );
+        // The installed core keeps its own plugins; the bundled ones only seed it.
+        assert_eq!(core.bundled_plugins, None);
+        assert_eq!(core.data_dir, None);
+    }
+
+    #[test]
+    fn the_install_directory_per_platform() {
+        let e = env(&[("HOME", "/home/u"), ("LOCALAPPDATA", "/lad")]);
+        assert_eq!(
+            core_install_dir(Platform::Linux, &e),
+            Some(PathBuf::from("/home/u/.local/bin"))
+        );
+        assert_eq!(
+            core_install_dir(Platform::MacOs, &e),
+            Some(PathBuf::from("/home/u/.local/bin"))
+        );
+        assert_eq!(
+            core_install_dir(Platform::Windows, &e),
+            Some(Path::new("/lad").join("Programs").join("kumikit"))
+        );
+        let e = env(&[("HOME", "/home/u"), ("KUMIKIT_CORE_INSTALL_DIR", "/x/y")]);
+        assert_eq!(
+            core_install_dir(Platform::Linux, &e),
+            Some(PathBuf::from("/x/y"))
+        );
+        assert_eq!(core_install_dir(Platform::Linux, &env(&[])), None);
+        // Plugins go where the core looks for them.
+        assert_eq!(
+            core_plugins_dir(Path::new("/home/u/.local/bin")),
+            Path::new("/home/u/.local/share/kumikit/core-plugins")
+        );
+        assert_eq!(
+            core_plugins_dir(Path::new("/lad/Programs/kumikit")),
+            Path::new("/lad/Programs/kumikit/core-plugins")
         );
     }
 
     #[test]
     fn overrides_win_over_defaults() {
-        let e = env(&[("XDG_RUNTIME_DIR", "/run/user/7"), ("USERNAME", "u")]);
-        let core = LocalCore::from_env(&e, 7, Path::new("/opt/kk"), None);
-        assert_eq!(core.address, default_address(Platform::current(), &e, 7));
-        assert_eq!(core.core_bin, Path::new("/opt/kk").join(CORE_BIN));
-        assert_eq!(core.data_dir, None);
         let e = env(&[
+            ("HOME", "/home/u"),
             ("KUMIKIT_SOCKET", "/tmp/s.sock"),
             ("KUMIKIT_CORE_BIN", "/b/kumikit"),
             ("KUMIKIT_CORE_DATA_DIR", "/d"),
@@ -412,11 +470,16 @@ mod tests {
             LocalCore {
                 address: "/tmp/s.sock".into(),
                 core_bin: "/b/kumikit".into(),
+                seed: None,
                 data_dir: Some("/d".into()),
                 bundled_plugins: Some("/r".into()),
                 idle_exit_ms: Some(LOCAL_IDLE_EXIT_MS),
             }
         );
+        // Nowhere to install: the bundled core runs as is.
+        let core = LocalCore::from_env(&env(&[]), 7, Path::new("/opt/kk"), None);
+        assert_eq!(core.core_bin, Path::new("/opt/kk").join(CORE_BIN));
+        assert_eq!(core.seed, None);
     }
 
     #[test]
@@ -438,83 +501,91 @@ mod tests {
         );
     }
 
+    /// A fake `kumikit` that reports `version` (Unix: a shell script).
+    #[cfg(unix)]
+    fn fake_core(path: &Path, version: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, format!("#!/bin/sh\necho 'kumikit {version}'\n")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// First run: the bundled core and its plugins are installed. Later runs leave an
+    /// installed core alone unless it is older than the seed; a newer one (it updated
+    /// itself) is never replaced.
+    #[cfg(unix)]
     #[tokio::test]
-    async fn connect_gate_blocks_during_shutdown_and_unblocks_on_drop() {
-        let gate = LocalConnectGate::default();
-        let dummy = LocalCore {
-            address: "/tmp/nonexistent-kumikit-gate-test.sock".into(),
-            core_bin: PathBuf::from("/no-such-kumikit"),
+    async fn the_seed_installs_once_and_only_replaces_an_older_core() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path().join("bundle");
+        std::fs::create_dir_all(bundle.join("core-plugins")).unwrap();
+        fake_core(&bundle.join(CORE_BIN), "0.2.0");
+        std::fs::write(bundle.join("core-plugins/a-0.1.0.kkp"), b"a").unwrap();
+        std::fs::write(bundle.join("core-plugins/notes.txt"), b"skip").unwrap();
+        let bin = dir.path().join("home/.local/bin");
+        let core = LocalCore {
+            address: "/tmp/unused.sock".into(),
+            core_bin: bin.join(CORE_BIN),
+            seed: Some(Seed {
+                core_bin: bundle.join(CORE_BIN),
+                core_plugins: Some(bundle.join("core-plugins")),
+            }),
             data_dir: None,
             bundled_plugins: None,
             idle_exit_ms: None,
         };
+        let gate = LocalConnectGate::default();
+        assert!(gate.ensure_installed(&core).await.unwrap());
+        assert_eq!(core_version(&core.core_bin).await.as_deref(), Some("0.2.0"));
+        let plugins = dir.path().join("home/.local/share/kumikit/core-plugins");
+        assert_eq!(std::fs::read(plugins.join("a-0.1.0.kkp")).unwrap(), b"a");
+        assert!(!plugins.join("notes.txt").exists());
         {
-            let _guard = gate.begin_shutdown().await;
-            assert!(gate.is_blocked());
-            assert!(matches!(
-                gate.connect_or_start(&dummy).await,
-                Err(LocalError::Updating)
-            ));
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&core.core_bin)
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o755);
         }
-        assert!(!gate.is_blocked());
-        assert!(matches!(
-            gate.connect_or_start(&dummy).await,
-            Err(LocalError::MissingBinary(_))
-        ));
+        // Same version: nothing to do.
+        assert!(!gate.ensure_installed(&core).await.unwrap());
 
-        // Once disarmed (app is exiting into the installer), the gate stays blocked.
-        {
-            let mut guard = gate.begin_shutdown().await;
-            guard.disarm();
-        }
-        assert!(gate.is_blocked());
-        assert!(matches!(
-            gate.connect_or_start(&dummy).await,
-            Err(LocalError::Updating)
-        ));
+        // The core updated itself past the seed: left alone.
+        fake_core(&core.core_bin, "0.2.3");
+        assert!(!gate.ensure_installed(&core).await.unwrap());
+        assert_eq!(core_version(&core.core_bin).await.as_deref(), Some("0.2.3"));
+
+        // A newer desktop bundles a newer core than the installed one: it catches up.
+        fake_core(&bundle.join(CORE_BIN), "0.3.0-nightly.20270101");
+        assert!(gate.ensure_installed(&core).await.unwrap());
+        assert_eq!(
+            core_version(&core.core_bin).await.as_deref(),
+            Some("0.3.0-nightly.20270101")
+        );
+
+        // A core that cannot say its version is left alone.
+        std::fs::write(&core.core_bin, b"#!/bin/sh\nexit 1\n").unwrap();
+        assert!(!gate.ensure_installed(&core).await.unwrap());
     }
 
     #[tokio::test]
-    async fn wait_until_stopped_waits_for_core_lock_release() {
+    async fn nothing_installed_and_nothing_bundled_is_reported() {
         let dir = tempfile::tempdir().unwrap();
-        let lock_path = dir.path().join("core.lock");
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&lock_path)
-            .unwrap();
-        file.try_lock().unwrap();
-
-        let missing_addr = dir
-            .path()
-            .join("missing.sock")
-            .to_string_lossy()
-            .into_owned();
-        // While locked, a short timeout returns false.
-        assert!(
-            !wait_until_stopped(
-                &missing_addr,
-                Some(dir.path()),
-                None,
-                Duration::from_millis(120)
-            )
-            .await
-        );
-
-        // Release the lock asynchronously; wait_until_stopped returns true once free.
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(120)).await;
-            drop(file);
-        });
-        assert!(
-            wait_until_stopped(
-                &missing_addr,
-                Some(dir.path()),
-                None,
-                Duration::from_secs(2)
-            )
-            .await
-        );
+        let core = LocalCore {
+            address: "/tmp/unused.sock".into(),
+            core_bin: dir.path().join("bin").join(CORE_BIN),
+            seed: Some(Seed {
+                core_bin: dir.path().join("no-bundle").join(CORE_BIN),
+                core_plugins: None,
+            }),
+            data_dir: None,
+            bundled_plugins: None,
+            idle_exit_ms: None,
+        };
+        assert!(matches!(
+            LocalConnectGate::default().connect_or_start(&core).await,
+            Err(LocalError::MissingBinary(p)) if p == core.core_bin
+        ));
+        assert!(!core.core_bin.exists());
     }
 }

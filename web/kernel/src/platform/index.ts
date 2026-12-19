@@ -386,7 +386,7 @@ export interface Platform {
     check(channel?: ReleaseChannel): Promise<AppUpdateCheckResult>;
     download(): Promise<AppUpdateDownloadResult>;
     /** `allowDowngrade`: install the older stable release last checked (a nightly moving back). */
-    apply(version: string, ifIdle: boolean, allowDowngrade: boolean): Promise<AppUpdateApplyResult>;
+    apply(version: string, allowDowngrade: boolean): Promise<AppUpdateApplyResult>;
   };
   /** Desktop window chrome and native window controls (absent in a browser). */
   readonly window?: WindowControls;

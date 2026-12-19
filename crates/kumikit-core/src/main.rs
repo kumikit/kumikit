@@ -10,7 +10,7 @@ use kumikit_core::{cli, transport};
 
 /// Kumikit core: a headless server for working with coding agents.
 #[derive(Debug, Parser)]
-#[command(name = "kumikit", version = kumikit_protocol::APP_VERSION)]
+#[command(name = "kumikit", version = kumikit_core::VERSION)]
 struct Cli {
     #[command(subcommand)]
     command: Command,

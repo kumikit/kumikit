@@ -3,19 +3,14 @@
 // Integration-test crate: clippy's allow-*-in-tests does not cover helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use kumikit_protocol::PROTOCOL_VERSION;
 use kumikit_shell::local::{
-    CORE_BIN, LOCAL_IDLE_EXIT_MS, LocalCore, LocalError, connect_or_start, wait_until_stopped,
+    CORE_BIN, LOCAL_IDLE_EXIT_MS, LocalCore, LocalError, Seed, connect_or_start,
 };
 use kumikit_shell::ssh::{SshStream, Stderr};
-use kumikit_shell::updater::{
-    AppUpdater, DetectedInstall, UpdateApplyRequest, local_data_schema, shutdown_local_core_full,
-};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, ChildStdout};
@@ -67,6 +62,7 @@ fn dirs() -> Dirs {
     let core = LocalCore {
         address,
         core_bin: core_bin(),
+        seed: None,
         data_dir: Some(root.path().join("data")),
         bundled_plugins: None,
         idle_exit_ms: Some(LOCAL_IDLE_EXIT_MS),
@@ -228,117 +224,49 @@ async fn a_core_refusing_newer_data_says_why() {
     .unwrap();
 }
 
-/// A nightly desktop app moves back to an older stable release only when that release
-/// reads the data schema the running local core reports.
+/// First run (ADR 0053): no core is installed, so the desktop installs its bundled one and
+/// starts that installed core, which then answers like any other.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_nightly_moves_back_to_stable_when_the_local_data_allows() {
-    use std::collections::BTreeMap;
-
-    use kumikit_package::signature::SigningKey;
-    use kumikit_registry::fetch::Fetcher;
-    use kumikit_registry::release::{
-        RELEASE_MANIFEST_FORMAT, ReleaseAsset, ReleaseChannel, ReleaseClient, ReleaseManifest,
-        sha256_bytes_hex, sign_manifest,
-    };
-
+async fn the_first_run_installs_the_bundled_core_and_starts_it() {
     tokio::time::timeout(DEADLINE, async {
-        let d = dirs();
-        let stream = connect_or_start(&d.core).await.unwrap();
-        drop(hello(stream).await);
-        let data = local_data_schema(&d.core.address).await.unwrap();
-
-        let root = tempfile::tempdir().unwrap();
-        let (key, _) = SigningKey::generate().unwrap();
-        let app = root.path().join("Kumikit.AppImage");
-        std::fs::write(&app, b"nightly").unwrap();
-        let payload = b"stable-appimage";
-        let asset = root.path().join("Kumikit-v0.2.0-x86_64.AppImage");
-        std::fs::write(&asset, payload).unwrap();
-        let url = |p: &std::path::Path| {
-            let s = p.to_string_lossy().replace('\\', "/");
-            if s.starts_with('/') {
-                format!("file://{s}")
-            } else {
-                format!("file:///{s}")
-            }
-        };
-        let updater = |name: &str, readable: u32| {
-            let mut desktop = BTreeMap::new();
-            desktop.insert(
-                "linux-x86_64-appimage".to_owned(),
-                ReleaseAsset {
-                    url: url(&asset),
-                    sha256: sha256_bytes_hex(payload),
-                    size: payload.len() as u64,
-                    format: "appimage".into(),
-                },
-            );
-            let manifest = ReleaseManifest {
-                format: RELEASE_MANIFEST_FORMAT,
-                version: "0.2.0".into(),
-                tag: "v0.2.0".into(),
-                published_at: "2026-12-01T00:00:00Z".into(),
-                notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.2.0".into(),
-                notes: None,
-                channel: Some(ReleaseChannel::Stable),
-                data_schema: Some(readable),
-                core: BTreeMap::new(),
-                desktop,
-            };
-            let dir = root.path().join(name);
-            std::fs::create_dir_all(&dir).unwrap();
-            let (json, sig) = sign_manifest(&manifest, &key).unwrap();
-            std::fs::write(dir.join("release.json"), &json).unwrap();
-            std::fs::write(dir.join("release.json.sig"), &sig).unwrap();
-            let client = ReleaseClient::with_config(
-                Fetcher::default(),
-                url(&dir.join("release.json")),
-                key.public(),
-            );
-            AppUpdater::with_client(
-                &dir.join("client"),
-                d.core.address.clone(),
-                "0.3.0-nightly.20270105",
-                DetectedInstall::AppImage(app.clone()),
-                client,
-            )
-        };
-        let back = UpdateApplyRequest {
-            version: "0.2.0".into(),
-            if_idle: true,
-            allow_downgrade: true,
-        };
-
-        // The release reads an older schema than the core's data: refused, app untouched.
-        let old = updater("old", data - 1);
-        let check = old.check(Some(ReleaseChannel::Stable)).await.unwrap();
-        assert!(!check.update_available);
-        let offer = check.downgrade.unwrap();
-        assert!(!offer.allowed);
-        assert!(
-            offer
-                .reason
-                .unwrap()
-                .contains("past what Kumikit 0.2.0 can read")
+        let mut d = dirs();
+        let bin = d._root.path().join("home/.local/bin");
+        d.core.seed = Some(Seed {
+            core_bin: core_bin(),
+            core_plugins: None,
+        });
+        d.core.core_bin = bin.join(CORE_BIN);
+        assert!(!d.core.core_bin.exists());
+        let conn = hello(connect_or_start(&d.core).await.unwrap()).await;
+        assert!(d.core.core_bin.is_file(), "the seed was installed");
+        assert_eq!(
+            std::fs::metadata(&d.core.core_bin).unwrap().len(),
+            std::fs::metadata(core_bin()).unwrap().len()
         );
-        old.download().await.unwrap();
-        let err = old.apply(back.clone()).await.unwrap_err();
-        assert_eq!(err.code, "conflict", "{}", err.message);
-        assert_eq!(std::fs::read(&app).unwrap(), b"nightly");
-
-        // It reads the data: installed over the nightly, after stopping the core.
-        let ok = updater("ok", data);
-        let check = ok.check(Some(ReleaseChannel::Stable)).await.unwrap();
-        let offer = check.downgrade.unwrap();
-        assert!(offer.allowed, "{:?}", offer.reason);
-        ok.download().await.unwrap();
-        let applied = ok.apply(back).await.unwrap();
-        assert!(applied.applied, "{}", applied.message);
-        assert_eq!(std::fs::read(&app).unwrap(), payload);
-        assert!(local_data_schema(&d.core.address).await.is_none());
+        shutdown(conn).await;
     })
     .await
     .unwrap();
+}
+
+/// Waits until the core at `address` has exited: `core.lock` is free and nothing answers.
+async fn wait_until_stopped(address: &str, data_dir: &Path) -> bool {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let lock = data_dir.join("core.lock");
+    loop {
+        let free = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&lock)
+            .map(|f| f.try_lock().is_ok())
+            .unwrap_or(true);
+        if free && kumikit_shell::transport::connect(address).await.is_err() {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 #[tokio::test]
@@ -357,62 +285,13 @@ async fn desktop_started_core_exits_when_last_client_disconnects() {
     tokio::time::timeout(DEADLINE, async {
         let mut d = dirs();
         d.core.idle_exit_ms = Some(150);
-        // On Windows a running program locks its executable, and `wait_until_stopped`
-        // counts that lock as a running core. Other tests run cores from the shared
-        // target/debug/kumikit.exe at the same time, so this core runs from its own copy.
-        if cfg!(windows) {
-            let own = d._root.path().join(CORE_BIN);
-            std::fs::copy(&d.core.core_bin, &own).unwrap();
-            d.core.core_bin = own;
-        }
         let stream = connect_or_start(&d.core).await.unwrap();
         let first = hello(stream).await;
         drop(first);
         assert!(
-            wait_until_stopped(
-                &d.core.address,
-                d.core.data_dir.as_deref(),
-                Some(&d.core.core_bin),
-                Duration::from_secs(5),
-            )
-            .await,
+            wait_until_stopped(&d.core.address, d.core.data_dir.as_deref().unwrap()).await,
             "core started by the shell should exit once all clients disconnect"
         );
-    })
-    .await
-    .unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn shutdown_local_core_full_closes_core_and_releases_lock() {
-    tokio::time::timeout(DEADLINE, async {
-        let d = dirs();
-        let stream = connect_or_start(&d.core).await.unwrap();
-        let mut ui_conn = hello(stream).await;
-
-        let hook_called = Arc::new(AtomicBool::new(false));
-        let hook_flag = Arc::clone(&hook_called);
-        let stopped = shutdown_local_core_full(
-            &d.core.address,
-            true,
-            d.core.data_dir.as_deref(),
-            Some(&d.core.core_bin),
-            move || {
-                hook_flag.store(true, Ordering::SeqCst);
-            },
-        )
-        .await
-        .unwrap();
-        assert!(stopped);
-        assert!(hook_called.load(Ordering::SeqCst));
-
-        // The existing UI connection observes EOF and `core.lock` is already free.
-        assert!(ui_conn.closed().await);
-        let lock_file = std::fs::OpenOptions::new()
-            .write(true)
-            .open(d.core.data_dir.as_ref().unwrap().join("core.lock"))
-            .unwrap();
-        lock_file.try_lock().unwrap();
     })
     .await
     .unwrap();

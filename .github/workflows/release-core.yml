@@ -1,5 +1,10 @@
-name: Release
+name: Release core
 
+# The core's release train (ADR 0053, docs/spec/10-distribution.md#release-channels): a
+# `vX.Y.Z` or `vX.Y.0-nightly.YYYYMMDD` tag builds the `kumikit` archives, the registry
+# tool, the test and conformance kits and the protocol schema, and publishes the core's
+# entry in its channel's signed manifest. It builds no desktop installers: those have their
+# own train (release-desktop.yml).
 on:
   push:
     tags:
@@ -7,14 +12,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing v* tag to build and publish assets for'
+        description: 'Existing v* core tag to build and publish assets for'
         required: true
         type: string
   # Called by nightly.yml after it tags main (tags pushed with GITHUB_TOKEN start no workflow).
   workflow_call:
     inputs:
       tag:
-        description: 'Existing v* tag to build and publish assets for'
+        description: 'Existing v* core tag to build and publish assets for'
         required: true
         type: string
     secrets:
@@ -28,19 +33,17 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  bundle:
+  schema:
     runs-on: ubuntu-latest
-    env:
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
     steps:
       - name: Resolve release tag
         id: tag
         run: |
           tag="${{ inputs.tag || github.ref_name }}"
           case "$tag" in
-            v*) ;;
+            v[0-9]*) ;;
             *)
-              echo "::error::Release tag must start with 'v', got: $tag"
+              echo "::error::A core release tag is vX.Y.Z[-pre], got: $tag"
               exit 1
               ;;
           esac
@@ -49,30 +52,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ steps.tag.outputs.tag }}
-
-      - run: rustup show active-toolchain
-
-      - run: sudo apt-get update && sudo apt-get install -y mold
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: ci-bundle
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-
-      - run: npm ci
-
-      - name: Assemble OS-independent UI bundle
-        run: node scripts/bundle.mjs
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ui-bundle
-          path: target/bundle
-          retention-days: 1
 
       - name: Stage the protocol schema
         env:
@@ -268,148 +247,13 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  installers:
-    needs: bundle
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Build Linux installers on Ubuntu 22.04 so the AppImage runs on glibc 2.35 and newer.
-          - os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            bundles: deb,rpm,appimage
-            bin_ext: ''
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            bundles: app,dmg
-            bin_ext: ''
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            bundles: nsis
-            bin_ext: .exe
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Resolve release tag
-        id: tag
-        run: |
-          tag="${{ inputs.tag || github.ref_name }}"
-          case "$tag" in
-            v*) ;;
-            *)
-              echo "::error::Release tag must start with 'v', got: $tag"
-              exit 1
-              ;;
-          esac
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ steps.tag.outputs.tag }}
-
-      - name: Verify toolchain
-        run: |
-          rustup show active-toolchain
-          host=$(rustc -vV | sed -n 's/^host: //p')
-          if [ "$host" != "${{ matrix.target }}" ]; then
-            echo "::error::Expected host ${{ matrix.target }}, got $host"
-            exit 1
-          fi
-
-      - if: runner.os == 'Linux'
-        name: Install Linux WebKitGTK and packaging dependencies
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev rpm squashfs-tools file patchelf xvfb
-
-      # The core (root) and the client (crates/kumikit-shell) are separate workspaces.
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: release-installer-${{ matrix.target }}
-          workspaces: |
-            . -> target
-            crates/kumikit-shell -> ../../target
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: ui-bundle
-          path: target/bundle
-
-      - name: Build bundled release core
-        env:
-          TARGET: ${{ matrix.target }}
-          BIN_EXT: ${{ matrix.bin_ext }}
-          KUMIKIT_RELEASE_VERSION: ${{ steps.tag.outputs.tag }}
-        run: |
-          set -euo pipefail
-          cargo build --locked --release -p kumikit-core
-          mkdir -p crates/kumikit-shell/binaries
-          cp "target/release/kumikit${BIN_EXT}" "crates/kumikit-shell/binaries/kumikit-${TARGET}${BIN_EXT}"
-
-      # tauri.conf.json carries a placeholder version; the packages carry the release's.
-      - name: Write the release version for the installers
-        env:
-          TAG: ${{ steps.tag.outputs.tag }}
-        run: node scripts/package-version.mjs tauri-config "$TAG" crates/kumikit-shell/tauri.version.conf.json
-
-      # Tauri builds the client workspace; .cargo/config.toml keeps its output in ./target.
-      - name: Build desktop installers
-        run: npx -y @tauri-apps/cli@2.12.5 build --config tauri.bundle.conf.json --config tauri.version.conf.json --bundles ${{ matrix.bundles }}
-        working-directory: crates/kumikit-shell
-        # linuxdeploy is itself an AppImage; run it without FUSE.
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: '1'
-          KUMIKIT_RELEASE_VERSION: ${{ steps.tag.outputs.tag }}
-
-      - if: runner.os == 'Linux'
-        name: AppImage repack and smoke test
-        run: |
-          set -euo pipefail
-          img=$(ls target/release/bundle/appimage/*.AppImage)
-          node scripts/repack-appimage.mjs "$img"
-          sh scripts/smoke-appimage.sh "$img" target/release/kumikit
-
-      - if: runner.os == 'Linux'
-        name: Set and check the Linux package versions
-        env:
-          TAG: ${{ steps.tag.outputs.tag }}
-        run: sh scripts/set-package-versions.sh "$TAG" target/release/bundle
-
-      - name: Check installer size budgets
-        run: node scripts/check-installer-size.mjs target/release/bundle
-
-      - name: Stage release installers
-        env:
-          TAG: ${{ steps.tag.outputs.tag }}
-        run: |
-          set -euo pipefail
-          mkdir -p dist-installers
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            cp target/release/bundle/deb/*.deb "dist-installers/Kumikit-${TAG}-x86_64.deb"
-            cp target/release/bundle/rpm/*.rpm "dist-installers/Kumikit-${TAG}-x86_64.rpm"
-            cp target/release/bundle/appimage/*.AppImage "dist-installers/Kumikit-${TAG}-x86_64.AppImage"
-          elif [ "$RUNNER_OS" = "macOS" ]; then
-            cp target/release/bundle/dmg/*.dmg "dist-installers/Kumikit-${TAG}-aarch64.dmg"
-            app_name=$(basename target/release/bundle/macos/*.app)
-            tar -C target/release/bundle/macos -czf "dist-installers/Kumikit-${TAG}-aarch64.app.tar.gz" "$app_name"
-          elif [ "$RUNNER_OS" = "Windows" ]; then
-            cp target/release/bundle/nsis/*-setup.exe "dist-installers/Kumikit-${TAG}-x86_64-setup.exe"
-          fi
-          ls -lh dist-installers/
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: installers-${{ matrix.target }}
-          path: dist-installers/*
-          if-no-files-found: error
-
   publish:
-    needs: [build, installers]
+    needs: [schema, build]
     runs-on: ubuntu-24.04
+    # One manifest publish at a time; the script also retries a raced push.
+    concurrency:
+      group: release-manifest
+      cancel-in-progress: false
     permissions:
       contents: write
       id-token: write
@@ -420,6 +264,12 @@ jobs:
         run: |
           tag="${{ inputs.tag || github.ref_name }}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          path: src
 
       - uses: actions/download-artifact@v4
         with:
@@ -427,22 +277,18 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: installers-*
-          path: release-assets
-          merge-multiple: true
-
-      - name: Generate and sign release.json
+      - name: Generate and sign the core's release.json
         env:
           TAG: ${{ steps.tag.outputs.tag }}
+          VERSION: ${{ steps.tag.outputs.version }}
           KUMIKIT_SIGNING_KEY: ${{ secrets.KUMIKIT_SIGNING_KEY }}
         run: |
           set -euo pipefail
           mkdir -p tools
           tar -xzf "release-assets/kumikit-registry-${TAG}-x86_64-unknown-linux-gnu.tar.gz" -C tools
           ./tools/kumikit-registry release-manifest \
-            --tag "$TAG" \
+            --product core \
+            --version "$VERSION" \
             --assets-dir release-assets \
             --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}" \
             --notes-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}" \
@@ -453,7 +299,7 @@ jobs:
         run: |
           set -euo pipefail
           cd release-assets
-          LC_ALL=C sha256sum *.tar.gz *.zip *.deb *.rpm *.AppImage *.dmg *.exe *.schema.json release.json* > SHA256SUMS.txt
+          LC_ALL=C sha256sum *.tar.gz *.zip *.schema.json release.json* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Attest build provenance
@@ -462,11 +308,6 @@ jobs:
           subject-path: |
             release-assets/*.tar.gz
             release-assets/*.zip
-            release-assets/*.deb
-            release-assets/*.rpm
-            release-assets/*.AppImage
-            release-assets/*.dmg
-            release-assets/*.exe
             release-assets/*.schema.json
             release-assets/release.json
             release-assets/SHA256SUMS.txt
@@ -478,20 +319,15 @@ jobs:
         run: |
           set -euo pipefail
           notes=$(printf '%s\n' \
-            "Desktop installers, CLI, registry tool, plugin test kit, client conformance kit and protocol schema for \`${TAG}\`." \
+            "The Kumikit core and CLI, registry tool, plugin test kit, client conformance kit and protocol schema for \`${TAG}\`. The desktop app releases separately (\`desktop-v*\` tags) and installs a core for you on first run; that core then updates itself." \
             "" \
-            "### Desktop installers (unsigned OS packages; Ed25519-signed release manifest)" \
-            "- **Linux (x86_64):** \`Kumikit-${TAG}-x86_64.deb\`, \`Kumikit-${TAG}-x86_64.rpm\`, \`Kumikit-${TAG}-x86_64.AppImage\`" \
-            "- **macOS (Apple Silicon):** \`Kumikit-${TAG}-aarch64.dmg\`, \`Kumikit-${TAG}-aarch64.app.tar.gz\`" \
-            "- **Windows (x86_64):** \`Kumikit-${TAG}-x86_64-setup.exe\`" \
-            "" \
-            "### CLI, registry tool, test kits and protocol schema" \
+            "### Core, registry tool, test kits and protocol schema" \
             "- \`kumikit-${TAG}-<target>\`: production \`kumikit\` core and CLI binary" \
             "- \`kumikit-registry-${TAG}-<target>\`: \`kumikit-registry\` checker and index builder" \
             "- \`kumikit-test-kit-${TAG}-<target>\`: prebuilt \`KUMIKIT_DIR\` bundle for plugin e2e tests and UI builds" \
             "- \`kumikit-conformance-kit-${TAG}-<target>\`: a test core, the protocol schema and recorded messages for writing a client ([guide](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/conformance-kit.md))" \
             "- \`kumikit-protocol-${TAG}.schema.json\`: the client–core protocol as JSON Schema 2020-12" \
-            "- \`release.json\` & \`release.json.sig\`: Ed25519-signed release manifest for desktop/CLI updates and SSH remote sync" \
+            "- \`release.json\` & \`release.json.sig\`: this core release in the Ed25519-signed manifest format, for \`kumikit update\`, \`core.update\` and \`kumikit remote install\`" \
             "- \`SHA256SUMS.txt\`: SHA-256 checksums for every asset (also attested via GitHub build provenance)" \
             "" \
             "### Use in GitHub Actions" \
@@ -504,60 +340,25 @@ jobs:
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" release-assets/* --clobber
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes "$notes"
           else
-            # Nightlies and older milestone tags are pre-releases and never "latest";
-            # stable vX.Y.Z releases are marked latest (ADR 0044).
+            # Nightlies are pre-releases. The repository's "latest" release is the desktop
+            # app's (what most people download), so core releases never take it.
             case "$TAG" in
               *-*) extra_flags="--prerelease --latest=false" ;;
-              *) extra_flags="--latest" ;;
+              *) extra_flags="--latest=false" ;;
             esac
             # shellcheck disable=SC2086
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" release-assets/* \
-              --title "Kumikit ${TAG}" \
+              --title "Kumikit core ${TAG#v}" \
               --notes "$notes" \
               $extra_flags
           fi
 
-      - name: Publish signed release manifest branch
-        # Stable releases (vX.Y.Z) update the root release.json, the URL every release before
-        # channels checks; nightlies (vX.Y.Z-nightly.N) update nightly/release.json. Other
-        # pre-release tags publish no manifest (ADR 0044).
-        if: hashFiles('release-assets/release.json.sig') != ''
+      - name: Merge into the channel's signed manifest
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.tag.outputs.tag }}
-        run: |
-          set -euo pipefail
-          case "$TAG" in
-            v[0-9]*.[0-9]*.[0-9]*-nightly.*) dir=nightly ;;
-            v[0-9]*.[0-9]*.[0-9]*-*) echo "No channel for $TAG; manifest branch unchanged"; exit 0 ;;
-            v[0-9]*.[0-9]*.[0-9]*) dir=. ;;
-            *) echo "::error::Unexpected tag $TAG"; exit 1 ;;
-          esac
-          assets="$PWD/release-assets"
-          work=$(mktemp -d)
-          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          for attempt in 1 2 3; do
-            rm -rf "$work/m"
-            git clone --quiet --depth 1 --branch release-manifest "$remote" "$work/m"
-            cd "$work/m"
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            mkdir -p "$dir"
-            cp "$assets/release.json" "$assets/release.json.sig" "$dir/"
-            git add "$dir/release.json" "$dir/release.json.sig"
-            if git diff --cached --quiet; then
-              echo "Manifest already published"
-              exit 0
-            fi
-            git commit --quiet -m "chore: publish signed release manifest for ${TAG}"
-            if git push --quiet origin release-manifest; then
-              exit 0
-            fi
-            cd - >/dev/null
-            echo "Push raced another release; retrying ($attempt)"
-          done
-          echo "::error::Could not publish the release manifest"
-          exit 1
+          VERSION: ${{ steps.tag.outputs.version }}
+          KUMIKIT_SIGNING_KEY: ${{ secrets.KUMIKIT_SIGNING_KEY }}
+        run: sh src/scripts/publish-manifest.sh tools/kumikit-registry release-assets/release.json "$VERSION"
 
   publish-sdks:
     # The plugin SDKs (docs/spec/04-plugin-host.md#rust-sdk, docs/spec/07-ui-plugins.md#sdk-packages)

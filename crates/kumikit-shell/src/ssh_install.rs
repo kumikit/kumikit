@@ -2,9 +2,9 @@
 //! (`docs/spec/06-client.md#multiple-cores`,
 //! [ADR 0053](../../../docs/decisions/0053-core-and-client-release-independently.md)).
 //!
-//! The work is done by the bundled `kumikit` CLI: `kumikit remote probe|install
-//! <destination> --json`, which downloads and verifies the release on this machine and
-//! streams it over the system `ssh` ([ADR 0032](../../../docs/decisions/0032-ssh-remote-core-sync.md)).
+//! The work is done by the local core's `kumikit` CLI (the installed one): `kumikit
+//! remote probe|install <destination> --json`, which downloads and verifies the release
+//! on this machine and streams it over the system `ssh` ([ADR 0032](../../../docs/decisions/0032-ssh-remote-core-sync.md)).
 //! The shell only resolves a saved profile to its destination, so the webview never
 //! learns it, and points the profile at the installed binary afterwards.
 
@@ -69,7 +69,7 @@ pub struct SshProbeResult {
     /// Its `kumikit --version`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_version: Option<String>,
-    /// The bundled `kumikit`'s version: the one `ssh_sync` installs.
+    /// The local `kumikit`'s version: the one `ssh_sync` installs.
     pub local_version: String,
     /// `match`, `missing`, `mismatch` or `unsupported`.
     pub status: String,
@@ -173,7 +173,7 @@ pub async fn probe(
     run_cli(core_bin, ssh_program, &probe_args(&target.destination)).await
 }
 
-/// Installs the bundled `kumikit`'s version on the host and starts its core, then points a
+/// Installs the local `kumikit`'s version on the host and starts its core, then points a
 /// saved profile that used the default command at the installed binary (non-interactive
 /// SSH shells often leave `$HOME/.local/bin` off `PATH`).
 pub async fn sync(
@@ -204,7 +204,7 @@ pub async fn sync(
     Ok(result)
 }
 
-/// Runs the bundled `kumikit` with `args` and `KUMIKIT_SSH`, and reads its one JSON line.
+/// Runs the local `kumikit` with `args` and `KUMIKIT_SSH`, and reads its one JSON line.
 async fn run_cli<T: DeserializeOwned>(
     core_bin: &Path,
     ssh_program: &Path,
@@ -213,7 +213,7 @@ async fn run_cli<T: DeserializeOwned>(
     if !core_bin.is_file() {
         return Err(CommandError::new(
             "internal",
-            format!("the bundled kumikit is missing: {}", core_bin.display()),
+            format!("the local kumikit is missing: {}", core_bin.display()),
         ));
     }
     let mut cmd = Command::new(core_bin);

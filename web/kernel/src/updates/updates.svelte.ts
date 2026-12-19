@@ -1,7 +1,8 @@
 /**
- * Application update manager (ADR 0031): displays the current version, checks the signed
- * release manifest on demand or (when opted in) periodically, downloads & verifies updates,
- * and applies automatic updates only after `core.activity` reports every agent is idle.
+ * Desktop app update manager (ADR 0031, ADR 0053): displays the app's own version, checks
+ * the signed release manifest's desktop release on demand or (when opted in) periodically,
+ * downloads & verifies updates, and relaunches into an automatic update only after
+ * `core.activity` reports every agent is idle. Cores update themselves (`core-updates`).
  */
 import type { CoreConnection, Timers } from '../connections/connection.svelte';
 import {
@@ -151,7 +152,7 @@ export class UpdateManager {
     } finally {
       this.#busy = false;
     }
-    return this.#apply(version, false, true);
+    return this.#apply(version, true);
   }
 
   get hasAttention(): boolean {
@@ -295,10 +296,10 @@ export class UpdateManager {
   }
 
   /**
-   * Manual install action: downloads if needed, then applies (`ifIdle` defaults to false for
-   * explicit user clicks, or true if waiting for agents).
+   * Manual install action: downloads if needed, then applies. The local core is not
+   * stopped: it runs apart from the app and updates itself.
    */
-  async installNow(options: { ifIdle?: boolean } = {}): Promise<boolean> {
+  async installNow(): Promise<boolean> {
     if (!this.#platform.updates) return false;
     if (!this.downloaded || (this.checkResult && this.downloaded.version !== this.checkResult.latestVersion)) {
       const dl = await this.download({ autoApplyWhenIdle: false });
@@ -306,12 +307,13 @@ export class UpdateManager {
     }
     const version = this.downloaded?.version;
     if (!version) return false;
-    return this.#apply(version, options.ifIdle ?? false, false);
+    return this.#apply(version, false);
   }
 
   /**
-   * Checks whether all agents on the home core are idle; if so, applies the staged update
-   * with `ifIdle: true`. Otherwise stays in `waiting_idle` and schedules another check.
+   * Checks whether all agents on the home core are idle; if so, applies the staged update.
+   * Otherwise stays in `waiting_idle` and schedules another check, so an automatic
+   * relaunch never closes the window on working agents (they keep running in the core).
    */
   async tryApplyWhenIdle(): Promise<boolean> {
     if (this.#stopped || !this.#platform.updates || !this.autoUpdate) return false;
@@ -340,20 +342,20 @@ export class UpdateManager {
       return false;
     }
 
-    const ok = await this.#apply(version, true, false);
+    const ok = await this.#apply(version, false);
     if (!ok && this.phase === 'waiting_idle' && this.autoUpdate && !this.#stopped) {
       this.#scheduleIdlePoll(this.#idlePollMs);
     }
     return ok;
   }
 
-  async #apply(version: string, ifIdle: boolean, allowDowngrade: boolean): Promise<boolean> {
+  async #apply(version: string, allowDowngrade: boolean): Promise<boolean> {
     if (!this.#platform.updates || this.#busy) return false;
     this.#busy = true;
     this.error = undefined;
     this.phase = 'applying';
     try {
-      const res = await this.#platform.updates.apply(version, ifIdle, allowDowngrade);
+      const res = await this.#platform.updates.apply(version, allowDowngrade);
       this.appliedMessage = res.message;
       this.packagePath = res.packagePath;
       this.phase = 'applied';
@@ -365,10 +367,6 @@ export class UpdateManager {
       return true;
     } catch (e) {
       const err = asConnectError(e);
-      if (err.code === 'busy') {
-        this.phase = 'waiting_idle';
-        return false;
-      }
       this.error = err.message;
       this.phase = 'error';
       this.#notify(`Update install failed: ${err.message}`, 'danger');

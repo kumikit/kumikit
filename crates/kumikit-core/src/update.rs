@@ -17,7 +17,7 @@ use kumikit_protocol::methods::{
 };
 use kumikit_protocol::{ErrorCode, RpcError};
 use kumikit_registry::release::{
-    DowngradeRefused, ExtractedCore, ReleaseChannel, ReleaseClient, ReleaseError, ReleaseManifest,
+    DowngradeRefused, ExtractedCore, Product, Release, ReleaseChannel, ReleaseClient, ReleaseError,
     UpdateCheck, check_downgrade, current_target, extract_core_bundle, is_newer, normalize_version,
 };
 use tokio::sync::broadcast;
@@ -92,7 +92,7 @@ pub fn plan(
     }
     let older = is_newer(&check.latest_version, current_version).unwrap_or(false);
     if older && allow_downgrade {
-        check_downgrade(current_version, &check.manifest, data()?).map_err(|e| {
+        check_downgrade(current_version, check.channel, &check.release, data()?).map_err(|e| {
             UpdateError::new(
                 ErrorCode::Conflict,
                 format!("not moving back to Kumikit {}: {e}", check.latest_version),
@@ -114,20 +114,20 @@ pub fn busy(activity: &CoreActivityResult) -> Option<String> {
     })
 }
 
-/// Downloads `manifest`'s core archive for `target_triple` into `stage`, verifies its
-/// signature and hash, and extracts the binary and bundled plugins.
+/// Downloads the core `release`'s archive for `target_triple` into `stage`, verifies its
+/// hash against the signed manifest, and extracts the binary and bundled plugins.
 pub async fn download(
     client: &ReleaseClient,
-    manifest: &ReleaseManifest,
+    release: &Release,
     target_triple: &str,
     stage: &Path,
 ) -> Result<ExtractedCore, UpdateError> {
-    let Some(asset) = manifest.core.get(target_triple) else {
+    let Some(asset) = release.assets.get(target_triple) else {
         return Err(UpdateError::new(
             ErrorCode::Unsupported,
             format!(
                 "release {} does not include a binary for {target_triple}",
-                manifest.version
+                release.version
             ),
         ));
     };
@@ -232,28 +232,20 @@ pub fn replace_binary(new_bin: &Path, target_exe: &Path) -> std::io::Result<()> 
     Ok(())
 }
 
-/// Returns `(appimage_path, desktop_asset_key)` when `exe` runs from inside a mounted
-/// AppImage (`APPIMAGE` and `APPDIR` are set and `exe` lives under `APPDIR`).
-pub fn appimage_update_target(
-    exe: &Path,
-    env: &dyn Fn(&str) -> Option<String>,
-    target_triple: &str,
-) -> Option<(PathBuf, &'static str)> {
-    let appimage = env("APPIMAGE").filter(|s| !s.is_empty())?;
-    let appdir = env("APPDIR").filter(|s| !s.is_empty())?;
+/// Whether `exe` runs from inside a mounted AppImage (`APPIMAGE` and `APPDIR` are set and
+/// `exe` lives under `APPDIR`): the desktop app's bundled core, which the app updates.
+pub fn in_appimage(exe: &Path, env: &dyn Fn(&str) -> Option<String>) -> bool {
+    let (Some(_), Some(appdir)) = (
+        env("APPIMAGE").filter(|s| !s.is_empty()),
+        env("APPDIR").filter(|s| !s.is_empty()),
+    ) else {
+        return false;
+    };
     let appdir_path = Path::new(&appdir);
     let exe_canon = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
     let dir_canon =
         std::fs::canonicalize(appdir_path).unwrap_or_else(|_| appdir_path.to_path_buf());
-    if !exe_canon.starts_with(&dir_canon) {
-        return None;
-    }
-    let key = match target_triple {
-        "x86_64-unknown-linux-gnu" => "linux-x86_64-appimage",
-        "aarch64-unknown-linux-gnu" => "linux-aarch64-appimage",
-        _ => return None,
-    };
-    Some((PathBuf::from(appimage), key))
+    exe_canon.starts_with(&dir_canon)
 }
 
 /// The registry's channel for a protocol channel.
@@ -270,6 +262,10 @@ fn protocol_channel(channel: ReleaseChannel) -> UpdateChannel {
         ReleaseChannel::Nightly => UpdateChannel::Nightly,
     }
 }
+
+/// Why a core inside the desktop's AppImage does not update itself.
+pub const IN_APPIMAGE: &str = "this kumikit is the one bundled in the desktop AppImage; \
+     the desktop updates itself (Settings → About), and the core it installs for you updates on its own";
 
 /// What `core.update.*` needs in a serving core: its own binary, whether it may replace
 /// it, the progress channel every connection forwards, and the binary to restart into.
@@ -291,25 +287,21 @@ pub struct CoreUpdates {
 }
 
 impl CoreUpdates {
-    /// For this process. `no_self_update` is `kumikit serve --no-self-update`: the core is
-    /// updated with the app that bundles it, never by `core.update.apply`.
+    /// For this process. `no_self_update` is `kumikit serve --no-self-update`: whoever
+    /// installed the core updates it (a package manager, an image), never `core.update.apply`.
     pub fn current(no_self_update: bool) -> Self {
         let env = crate::paths::process_env;
         let exe = std::env::current_exe().ok();
         let managed = if no_self_update {
-            Some(
-                "this core is updated together with the app that started it; update the app".into(),
-            )
+            Some("this core is updated by whatever installed it, not by itself".into())
         } else {
             match &exe {
                 None => Some("cannot find the core's binary".into()),
-                Some(exe) if appimage_update_target(exe, &env, current_target()).is_some() => {
-                    Some("this core runs inside an AppImage; update the AppImage".into())
-                }
+                Some(exe) if in_appimage(exe, &env) => Some(IN_APPIMAGE.into()),
                 Some(_) => None,
             }
         };
-        Self::with(kumikit_protocol::APP_VERSION.to_owned(), exe, managed, env)
+        Self::with(crate::VERSION.to_owned(), exe, managed, env)
     }
 
     /// With explicit parts (tests).
@@ -404,18 +396,18 @@ impl CoreUpdates {
         local: bool,
     ) -> Result<CoreUpdateCheckResult, UpdateError> {
         let client = self.client(self.channel_of(params.channel))?;
-        let check = client.check_update(&self.version).await?;
+        let check = client.check_update(Product::Core, &self.version).await?;
         let cannot = self.cannot_apply(local);
-        let downgrade = self.downgrade_offer(&check.manifest);
+        let downgrade = self.downgrade_offer(check.channel, &check.release);
         Ok(CoreUpdateCheckResult {
             current_version: check.current_version,
             latest_version: check.latest_version,
             update_available: check.update_available,
             channel: protocol_channel(client.channel()),
-            tag: check.manifest.tag.clone(),
-            published_at: check.manifest.published_at.clone(),
-            notes_url: check.manifest.notes_url.clone(),
-            notes: check.manifest.notes.clone(),
+            tag: check.release.tag.clone(),
+            published_at: check.release.published_at.clone(),
+            notes_url: check.release.notes_url.clone(),
+            notes: check.release.notes.clone(),
             can_apply: cannot.is_none(),
             reason: cannot.map(|(_, why)| why),
             downgrade,
@@ -423,30 +415,35 @@ impl CoreUpdates {
     }
 
     /// Whether this nightly can move back to `manifest`'s older stable release.
-    fn downgrade_offer(&self, manifest: &ReleaseManifest) -> Option<CoreDowngradeOffer> {
+    fn downgrade_offer(
+        &self,
+        channel: ReleaseChannel,
+        release: &Release,
+    ) -> Option<CoreDowngradeOffer> {
         let refused = |reason: String| {
             Some(CoreDowngradeOffer {
                 allowed: false,
                 reason: Some(reason),
             })
         };
-        match check_downgrade(&self.version, manifest, None) {
+        match check_downgrade(&self.version, channel, release, None) {
             Err(DowngradeRefused::NotNightlyToStable | DowngradeRefused::NotOlder { .. }) => {
                 return None;
             }
             Err(e) => return refused(e.to_string()),
             Ok(()) => {}
         }
-        if !manifest.core.contains_key(current_target()) {
+        if !release.assets.contains_key(current_target()) {
             return refused(format!(
                 "Kumikit {} has no binary for {}",
-                manifest.version,
+                release.version,
                 current_target()
             ));
         }
         match check_downgrade(
             &self.version,
-            manifest,
+            channel,
+            release,
             Some(kumikit_kernel::store::DATA_SCHEMA),
         ) {
             Ok(()) => Some(CoreDowngradeOffer {
@@ -498,7 +495,7 @@ impl CoreUpdates {
         gate().await?;
         let want = normalize_version(&params.version).to_owned();
         let client = self.client(self.channel_of(params.channel))?;
-        let check = client.check_update(&self.version).await?;
+        let check = client.check_update(Product::Core, &self.version).await?;
         if check.latest_version != want {
             return Err(UpdateError::new(
                 ErrorCode::Conflict,
@@ -544,7 +541,7 @@ impl CoreUpdates {
         self.announce(CoreUpdatePhase::Downloading, version, None);
         let stage = tempfile::tempdir()
             .map_err(|e| UpdateError::new(ErrorCode::Internal, e.to_string()))?;
-        let extracted = download(client, &check.manifest, current_target(), stage.path()).await?;
+        let extracted = download(client, &check.release, current_target(), stage.path()).await?;
         // Agents may have started while the release downloaded.
         gate().await?;
         self.announce(CoreUpdatePhase::Installing, version, None);
@@ -578,17 +575,13 @@ pub fn spawn_restarted(exe: &Path) -> std::io::Result<()> {
 mod tests {
     use std::collections::BTreeMap;
 
-    use kumikit_registry::release::{RELEASE_MANIFEST_FORMAT, ReleaseAsset};
+    use kumikit_registry::release::ReleaseAsset;
 
     use super::*;
 
-    fn manifest(
-        version: &str,
-        channel: ReleaseChannel,
-        data_schema: Option<u32>,
-    ) -> ReleaseManifest {
-        let mut core = BTreeMap::new();
-        core.insert(
+    fn release(version: &str, data_schema: Option<u32>) -> Release {
+        let mut assets = BTreeMap::new();
+        assets.insert(
             current_target().to_owned(),
             ReleaseAsset {
                 url: "https://example.invalid/kumikit.tar.gz".into(),
@@ -597,39 +590,39 @@ mod tests {
                 format: "tar.gz".into(),
             },
         );
-        ReleaseManifest {
-            format: RELEASE_MANIFEST_FORMAT,
+        Release {
             version: version.into(),
             tag: format!("v{version}"),
             published_at: "2026-12-01T00:00:00Z".into(),
             notes_url: format!("https://github.com/kumikit/kumikit/releases/tag/v{version}"),
             notes: None,
-            channel: Some(channel),
+            protocol: kumikit_protocol::PROTOCOL_VERSION.to_string(),
             data_schema,
-            core,
-            desktop: BTreeMap::new(),
+            seed_core: None,
+            assets,
         }
     }
 
-    fn check(current: &str, m: ReleaseManifest) -> UpdateCheck {
+    fn check(current: &str, r: Release) -> UpdateCheck {
         UpdateCheck {
             current_version: current.into(),
-            latest_version: m.version.clone(),
-            update_available: is_newer(current, &m.version).unwrap(),
-            manifest: m,
+            latest_version: r.version.clone(),
+            update_available: is_newer(current, &r.version).unwrap(),
+            channel: ReleaseChannel::of_version(&r.version),
+            release: r,
         }
     }
 
     #[test]
     fn newer_releases_update_and_older_ones_need_permission_and_readable_data() {
         let nightly = "0.3.0-nightly.20270105";
-        let newer = check("0.1.0", manifest("0.2.0", ReleaseChannel::Stable, None));
+        let newer = check("0.1.0", release("0.2.0", None));
         assert_eq!(
             plan(&newer, "0.1.0", false, || unreachable!()),
             Ok(Plan::Update)
         );
 
-        let older = check(nightly, manifest("0.2.0", ReleaseChannel::Stable, Some(23)));
+        let older = check(nightly, release("0.2.0", Some(23)));
         assert_eq!(
             plan(&older, nightly, false, || unreachable!()),
             Ok(Plan::UpToDate)
