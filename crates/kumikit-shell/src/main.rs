@@ -25,7 +25,7 @@ use kumikit_shell::client_registry::{
 use kumikit_shell::connections::{
     CommandError, Connections, Keepalive, PairRequest, Removed, SshRequest, SshUpdateRequest,
 };
-use kumikit_shell::local::{self, LocalConnectGate, LocalCore, LocalError};
+use kumikit_shell::local::{self, LocalConnectGate, LocalCore};
 use kumikit_shell::profiles::{LOCAL, ProfileInfo, Profiles};
 use kumikit_shell::proxy::LocalProxies;
 use kumikit_shell::secrets::TokenStore;
@@ -77,25 +77,6 @@ impl Shell {
     ) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, String>> {
         // The map stays consistent even if a holder panicked.
         self.conn_profiles.lock().unwrap_or_else(|p| p.into_inner())
-    }
-
-    fn close_local_bridges(&self) {
-        let local_ids: Vec<String> = {
-            let mut profiles = self.conn_profiles();
-            let ids: Vec<String> = profiles
-                .iter()
-                .filter(|(_, p)| p.as_str() == LOCAL)
-                .map(|(id, _)| id.clone())
-                .collect();
-            for id in &ids {
-                profiles.remove(id);
-            }
-            ids
-        };
-        for id in local_ids {
-            self.proxies.close_prefix(&format!("{id}/"));
-            self.bridge.close(&id);
-        }
     }
 }
 
@@ -165,13 +146,7 @@ async fn bridge_connect(
         .local_gate
         .connect_or_start(&shell.local)
         .await
-        .map_err(|e| CommandError {
-            code: match e {
-                LocalError::Updating => "updating",
-                _ => "unreachable",
-            },
-            message: e.to_string(),
-        })?;
+        .map_err(|e| CommandError::new("unreachable", e.to_string()))?;
     #[cfg(feature = "test-hooks")]
     {
         #[allow(clippy::print_stdout)]
@@ -235,6 +210,11 @@ async fn ssh_probe(
     shell: State<'_, Shell>,
     request: SshTargetRequest,
 ) -> Result<SshProbeResult, CommandError> {
+    shell
+        .local_gate
+        .ensure_installed(&shell.local)
+        .await
+        .map_err(|e| CommandError::new("unavailable", e.to_string()))?;
     ssh_install::probe(
         &shell.local.core_bin,
         &shell.connections.ssh,
@@ -244,12 +224,17 @@ async fn ssh_probe(
     .await
 }
 
-/// Installs the bundled `kumikit`'s version on an SSH host (`kumikit remote install`).
+/// Installs the local core's version on an SSH host (`kumikit remote install`).
 #[tauri::command]
 async fn ssh_sync(
     shell: State<'_, Shell>,
     request: SshTargetRequest,
 ) -> Result<SshSyncResult, CommandError> {
+    shell
+        .local_gate
+        .ensure_installed(&shell.local)
+        .await
+        .map_err(|e| CommandError::new("unavailable", e.to_string()))?;
     ssh_install::sync(
         &shell.local.core_bin,
         &shell.connections.ssh,
@@ -287,21 +272,14 @@ async fn app_update_download(
     shell.updater.download().await
 }
 
-/// Applies a verified staged update (shutting down the local core cleanly first).
+/// Applies a verified staged desktop update. The local core keeps running: it is
+/// installed apart from the app and updates itself.
 #[tauri::command]
 async fn app_update_apply(
     shell: State<'_, Shell>,
     request: UpdateApplyRequest,
 ) -> Result<UpdateApplyResult, CommandError> {
-    let mut gate = shell.local_gate.begin_shutdown().await;
-    let res = shell
-        .updater
-        .apply_with_hook(request, || shell.close_local_bridges())
-        .await?;
-    if res.relaunching {
-        gate.disarm();
-    }
-    Ok(res)
+    shell.updater.apply(request).await
 }
 
 /// Window decoration and tiling WM metadata for the UI kernel's title bar.
@@ -1237,7 +1215,7 @@ fn main() {
                 keepalive: keepalive(),
                 device_name: local::host_name(),
             };
-            let updater = AppUpdater::from_env(&client, &local, &env, false);
+            let updater = AppUpdater::from_env(&client, &env, false);
             let chrome = WindowChrome::current(&env);
             app.manage(Shell {
                 bridge: Bridge::default(),

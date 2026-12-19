@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use kumikit_protocol::{APP_VERSION, ErrorCode, PROTOCOL_VERSION};
+use kumikit_protocol::{ErrorCode, PROTOCOL_VERSION};
+
+use crate::VERSION;
 use kumikit_registry::release::{ReleaseClient, normalize_version, target_for_uname};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -255,7 +257,7 @@ async fn run(
 /// `kumikit remote probe`: the remote host's OS, architecture and installed `kumikit`.
 pub async fn probe(ssh: &Path, destination: &str) -> Result<Probe, RemoteError> {
     let stdout = run(ssh, destination, PROBE_SCRIPT, None).await?;
-    Ok(parse_probe_output(&stdout, APP_VERSION))
+    Ok(parse_probe_output(&stdout, VERSION))
 }
 
 /// Parses the `OS=`, `ARCH=`, `BIN=`, `VER=` lines of [`PROBE_SCRIPT`].
@@ -338,12 +340,12 @@ pub async fn install(
             ),
         ));
     };
-    let version = normalize_version(options.version.as_deref().unwrap_or(APP_VERSION)).to_owned();
-    let manifest = release
-        .fetch_version(&version)
+    let version = normalize_version(options.version.as_deref().unwrap_or(VERSION)).to_owned();
+    let core = release
+        .fetch_core_version(&version)
         .await
         .map_err(|e| RemoteError::new("unavailable", e.to_string()))?;
-    let Some(asset) = manifest.core.get(target) else {
+    let Some(asset) = core.assets.get(target) else {
         return Err(RemoteError::new(
             "unsupported",
             format!("release {version} has no core archive for {target}"),
@@ -454,7 +456,7 @@ async fn hello_any(rpc: &mut Rpc) -> Result<(), String> {
     let mut protocol = PROTOCOL_VERSION.to_string();
     for _ in 0..2 {
         let params = json!({"protocol": protocol,
-                            "client": {"name": "kumikit-cli", "version": APP_VERSION}});
+                            "client": {"name": "kumikit-cli", "version": VERSION}});
         let answer =
             tokio::time::timeout(Duration::from_secs(15), rpc.request("core.hello", params))
                 .await
@@ -549,7 +551,7 @@ pub async fn command(destination: &str, action: Action, json: bool) -> anyhow::R
         }),
         Action::Install(options) => {
             let channel = kumikit_registry::release::ReleaseChannel::of_version(
-                options.version.as_deref().unwrap_or(APP_VERSION),
+                options.version.as_deref().unwrap_or(VERSION),
             );
             match ReleaseClient::from_env(&crate::paths::process_env, channel) {
                 Err(e) => Err(RemoteError::new("unavailable", e.to_string())),
@@ -688,8 +690,8 @@ mod tests {
         use kumikit_package::signature::SigningKey;
         use kumikit_registry::fetch::Fetcher;
         use kumikit_registry::release::{
-            RELEASE_MANIFEST_FORMAT, ReleaseAsset, ReleaseManifest, current_target,
-            sha256_bytes_hex, sign_manifest,
+            Product, Release, ReleaseAsset, ReleaseManifest, current_target, sha256_bytes_hex,
+            sign_manifest,
         };
 
         let dir = tempfile::tempdir().unwrap();
@@ -749,18 +751,20 @@ fi
                 format: "tar.gz".into(),
             },
         );
-        let manifest = ReleaseManifest {
-            format: RELEASE_MANIFEST_FORMAT,
-            version: "0.1.0-m8".into(),
-            tag: "v0.1.0-m8".into(),
-            published_at: "2026-11-25T00:00:00Z".into(),
-            notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.1.0-m8".into(),
-            notes: None,
-            channel: None,
-            data_schema: None,
-            core,
-            desktop: BTreeMap::new(),
-        };
+        let manifest = ReleaseManifest::single(
+            Product::Core,
+            Release {
+                version: "0.1.0-m8".into(),
+                tag: "v0.1.0-m8".into(),
+                published_at: "2026-11-25T00:00:00Z".into(),
+                notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.1.0-m8".into(),
+                notes: None,
+                protocol: kumikit_protocol::PROTOCOL_VERSION.to_string(),
+                data_schema: None,
+                seed_core: None,
+                assets: core,
+            },
+        );
         let (json, sig) = sign_manifest(&manifest, &key).unwrap();
         let manifest_path = dir.path().join("release.json");
         std::fs::write(&manifest_path, &json).unwrap();

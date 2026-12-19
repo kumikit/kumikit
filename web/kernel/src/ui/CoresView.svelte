@@ -51,7 +51,9 @@
   let problem = $state<string | undefined>();
   let removing = $state.raw<CoreConnection | undefined>();
 
-  const appVersion = $derived(kernel.updates.info?.currentVersion ?? kernel.connections[0]?.hello?.core.version);
+  /** The local core's version: `kumikit remote install` installs the local core's release
+   * on SSH hosts (the desktop has a version of its own, ADR 0053). */
+  const localCoreVersion = $derived(kernel.connections.find((c) => c.kind === 'local')?.hello?.core.version);
 
   /** A connection id from a label: lowercase letters, digits and dashes, unique here. */
   function nameFor(text: string): string {
@@ -176,7 +178,7 @@
     kernel.dialog = {
       kind: 'confirm',
       title: `Install matching Kumikit on ${c.label}?`,
-      message: `Downloads Kumikit v${appVersion ?? 'current'} locally, verifies its Ed25519 signature, streams it over SSH into ~/.local/bin/kumikit, and restarts the remote core only if remote agents are idle.`,
+      message: `Downloads Kumikit core v${localCoreVersion ?? 'current'} (this computer's core) locally, verifies its Ed25519 signature, streams it over SSH into ~/.local/bin/kumikit, and restarts the remote core only if remote agents are idle.`,
       confirmLabel: 'Download & install',
       tone: 'primary',
       onConfirm: async () => {

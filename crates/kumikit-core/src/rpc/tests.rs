@@ -264,6 +264,28 @@ async fn hello_describes_the_core() {
     );
 }
 
+/// The core and its clients have versions of their own (ADR 0053): any client version is
+/// accepted when the protocol matches, and the core reports its own version, not the
+/// client's.
+#[tokio::test]
+async fn only_the_protocol_decides_compatibility() {
+    for client_version in ["0.0.1", "99.0.0-nightly.20991231", "not semver"] {
+        let mut c = client().await;
+        let r = c
+            .call(
+                "core.hello",
+                json!({"protocol": PROTOCOL_VERSION.to_string(),
+                       "client": {"name": "kumikit-desktop", "version": client_version}}),
+            )
+            .await;
+        assert_eq!(r["result"]["protocol"], PROTOCOL_VERSION.to_string(), "{r}");
+        assert_eq!(r["result"]["core"]["version"], "0.0.0", "{r}");
+    }
+    // The real core reports its own stamped version.
+    assert_eq!(ServerInfo::current().version, crate::VERSION);
+    assert!(semver::Version::parse(crate::VERSION).is_ok());
+}
+
 #[tokio::test]
 async fn core_fs_list_returns_subdirectories() {
     let mut c = client().await;

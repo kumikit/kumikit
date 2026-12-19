@@ -118,8 +118,8 @@ export function relayPlatform(): Platform {
       info: () => profileCall<AppUpdateInfo>('/updates/info'),
       check: (channel) => profileCall<AppUpdateCheckResult>('/updates/check', post({ channel })),
       download: () => profileCall<AppUpdateDownloadResult>('/updates/download', post({})),
-      apply: (version, ifIdle, allowDowngrade) =>
-        profileCall<AppUpdateApplyResult>('/updates/apply', post({ version, ifIdle, allowDowngrade })),
+      apply: (version, allowDowngrade) =>
+        profileCall<AppUpdateApplyResult>('/updates/apply', post({ version, allowDowngrade })),
     },
     safeMode: safeModeFromUrl(location.href),
   };

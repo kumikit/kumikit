@@ -129,8 +129,8 @@ drops.
 
 ### Installing or syncing matching `kumikit` over SSH
 
-If `kumikit` is missing on the remote machine or is on a different version than your
-desktop app:
+If `kumikit` is missing on the remote machine or is on a different version than the core
+on your computer (the one the desktop app runs, in `~/.local/bin`):
 
 - When adding an SSH core, Kumikit probes the remote host (`uname -s`, `uname -m`) and
   offers to download the matching `kumikit` archive **locally on your computer**, verify

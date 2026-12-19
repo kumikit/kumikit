@@ -4,8 +4,8 @@
 //                  the browser build, bundled.json, themes/, and the bundled UI plugins in ui-plugins/
 //   ui-browser-test/ the browser-test build, for Playwright
 //   ui-plugins/<id>/ the bundled UI plugins, unpacked (read-only)
-//   core-plugins/  the bundled core plugins (scripts/core-plugins.mjs) as .kkp packages, seeded
-//                  with --bundled-plugins
+//   core-plugins/  the bundled core plugins (scripts/core-plugins.mjs) as .kkp packages: the
+//                  desktop installs them with its seed core; tests pass them as --bundled-plugins
 //   test-ui-plugins/<id>/ UI plugins for the tests only, unpacked (never shipped)
 // Usage: node scripts/bundle.mjs   (from the repository root)
 import { execFileSync } from 'node:child_process';
@@ -86,13 +86,16 @@ for (const dir of ['test-plugins/ui-web']) {
 cpSync(join(OUT, 'ui-plugins'), join(OUT, 'ui-browser', 'ui-plugins'), { recursive: true });
 
 // Bundled core plugins: release components, packed like `kumikit plugin pack`. CI can pass
-// KUMIKIT_BIN to reuse an already-built core.
-buildCorePlugins();
-let kumikit = process.env.KUMIKIT_BIN;
-if (!kumikit) {
-  run('cargo', ['build', '-q', '-p', 'kumikit-core']);
-  const target = process.env.CARGO_TARGET_DIR ?? 'target';
-  kumikit = join(target, 'debug', process.platform === 'win32' ? 'kumikit.exe' : 'kumikit');
+// KUMIKIT_BIN to reuse an already-built core. A desktop release passes
+// KUMIKIT_SKIP_CORE_PLUGINS=1: it bundles the plugins of the released seed core instead.
+if (process.env.KUMIKIT_SKIP_CORE_PLUGINS !== '1') {
+  buildCorePlugins();
+  let kumikit = process.env.KUMIKIT_BIN;
+  if (!kumikit) {
+    run('cargo', ['build', '-q', '-p', 'kumikit-core']);
+    const target = process.env.CARGO_TARGET_DIR ?? 'target';
+    kumikit = join(target, 'debug', process.platform === 'win32' ? 'kumikit.exe' : 'kumikit');
+  }
+  packCorePlugins(kumikit, join(OUT, 'core-plugins'));
 }
-packCorePlugins(kumikit, join(OUT, 'core-plugins'));
 console.log(`bundle ready in ${OUT}`);

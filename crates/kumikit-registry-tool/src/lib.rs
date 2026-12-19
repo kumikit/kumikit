@@ -6,6 +6,8 @@
 //! immutable versions, and confusable ids. `build-index` writes the `index.json` clients
 //! read. The fixture registries of Kumikit's own tests use the same code.
 
+pub mod release;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 

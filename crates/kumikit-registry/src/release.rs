@@ -1,11 +1,12 @@
-//! Signed Kumikit application and core release manifests
-//! (`docs/spec/10-distribution.md#application-updates`,
-//! [ADR 0031](../../../docs/decisions/0031-signed-release-manifest-and-updates.md)).
+//! Signed Kumikit release manifests (`docs/spec/10-distribution.md#application-updates`,
+//! [ADR 0031](../../../docs/decisions/0031-signed-release-manifest-and-updates.md),
+//! [ADR 0053](../../../docs/decisions/0053-core-and-client-release-independently.md)).
 //!
-//! Shared by the desktop shell (Settings → Updates and SSH remote sync), the core CLI
-//! (`kumikit update`), and CI (`kumikit-registry release-manifest`). Every manifest is
-//! verified against a pinned Ed25519 public key before any URL or SHA-256 hash inside it
-//! is trusted.
+//! A channel's manifest lists the latest core release and the latest desktop release,
+//! each with its own version: the two release independently. Shared by the desktop shell
+//! (Settings → About), the core (`kumikit update`, `core.update.*`, `kumikit remote
+//! install`) and CI (`kumikit-registry release-manifest`). Every manifest is verified
+//! against a pinned Ed25519 public key before any URL or SHA-256 hash inside it is trusted.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -21,8 +22,8 @@ use sha2::{Digest, Sha256};
 
 use crate::fetch::{FetchError, Fetched, Fetcher, Limits};
 
-/// Schema version of `release.json`.
-pub const RELEASE_MANIFEST_FORMAT: u32 = 1;
+/// Schema version of `release.json`. Format 1 (one version for core and desktop) is gone.
+pub const RELEASE_MANIFEST_FORMAT: u32 = 2;
 
 /// Canonical file name signed inside `release.json.sig`.
 pub const RELEASE_MANIFEST_NAME: &str = "release.json";
@@ -94,6 +95,58 @@ impl std::fmt::Display for ReleaseChannel {
     }
 }
 
+/// What a release entry is for: the core or the desktop app. They release independently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Product {
+    /// The `kumikit` core and CLI.
+    Core,
+    /// The desktop app.
+    Desktop,
+}
+
+impl Product {
+    /// `core` or `desktop`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Core => "core",
+            Self::Desktop => "desktop",
+        }
+    }
+
+    /// Parses `core` or `desktop`.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "core" => Some(Self::Core),
+            "desktop" => Some(Self::Desktop),
+            _ => None,
+        }
+    }
+
+    /// The release tag of `version`: `vX.Y.Z` for the core, `desktop-vX.Y.Z` for the desktop.
+    pub fn tag(self, version: &str) -> String {
+        let version = normalize_version(version);
+        match self {
+            Self::Core => format!("v{version}"),
+            Self::Desktop => format!("desktop-v{version}"),
+        }
+    }
+
+    /// The version in a release tag of this product, if the tag is one.
+    pub fn version_of_tag(self, tag: &str) -> Option<&str> {
+        let rest = match self {
+            Self::Core => tag.strip_prefix('v')?,
+            Self::Desktop => tag.strip_prefix("desktop-v")?,
+        };
+        semver::Version::parse(rest).ok().map(|_| rest)
+    }
+}
+
+impl std::fmt::Display for Product {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Default URL prefix for per-tag GitHub Release assets (`{prefix}{tag}/release.json`).
 pub const DEFAULT_TAG_URL_PREFIX: &str = "https://github.com/kumikit/kumikit/releases/download/";
 
@@ -149,50 +202,85 @@ pub struct ReleaseAsset {
     pub format: String,
 }
 
-/// Signed release manifest describing one Kumikit release across platforms.
+/// One release of the core or the desktop app, as listed in `release.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ReleaseManifest {
-    /// Manifest format version (must be `1`).
-    pub format: u32,
-    /// Semver release version without leading `v` (for example `0.1.0-m8` or `1.0.0`).
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Release {
+    /// Semver version without leading `v` (for example `0.2.1` or `0.3.0-nightly.20270105`).
     pub version: String,
-    /// Git release tag (for example `v0.1.0-m8`).
+    /// Git release tag (`v0.2.1` for the core, `desktop-v0.2.0` for the desktop).
     pub tag: String,
-    /// RFC 3339 UTC timestamp when the manifest was produced.
+    /// RFC 3339 UTC timestamp when the release was published.
     pub published_at: String,
     /// Human-readable release notes URL.
     pub notes_url: String,
     /// Optional short release summary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
-    /// Channel this manifest was published to. Signed, so a nightly manifest cannot be
-    /// served as a stable one. Absent in manifests from before channels: those are stable.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub channel: Option<ReleaseChannel>,
-    /// Schema version of the data this release's core reads and writes. Signed, so a client
-    /// can tell before moving back to this release whether it can read the local data.
-    /// Absent in manifests from before it was added: no downgrade goes to those.
+    /// The protocol version (`MAJOR.MINOR`) this release speaks.
+    pub protocol: String,
+    /// Core only: the schema version of the data this core reads and writes. Signed, so a
+    /// nightly can tell before moving back to this release whether it reads the data.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_schema: Option<u32>,
-    /// Standalone `kumikit` core/CLI archives keyed by Rust target triple.
+    /// Desktop only: the core version the desktop bundles to seed a first install.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed_core: Option<String>,
+    /// Downloads: core archives keyed by Rust target triple, desktop installers keyed by
+    /// `<os>-<arch>-<kind>` (for example `linux-x86_64-appimage`, `linux-x86_64-deb`,
+    /// `linux-x86_64-rpm`, `macos-aarch64-app`, `macos-aarch64-dmg`, `windows-x86_64-nsis`).
     #[serde(default)]
-    pub core: BTreeMap<String, ReleaseAsset>,
-    /// Desktop installers keyed by `<os>-<arch>-<kind>` (for example `linux-x86_64-appimage`,
-    /// `linux-x86_64-deb`, `linux-x86_64-rpm`, `macos-aarch64-app`, `macos-aarch64-dmg`,
-    /// `windows-x86_64-nsis`).
-    #[serde(default)]
-    pub desktop: BTreeMap<String, ReleaseAsset>,
+    pub assets: BTreeMap<String, ReleaseAsset>,
+}
+
+/// The signed `release.json`: the latest core and desktop releases of one channel. A
+/// release's own `release.json` (attached to its GitHub release) lists only that release.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReleaseManifest {
+    /// Manifest format version (must be [`RELEASE_MANIFEST_FORMAT`]).
+    pub format: u32,
+    /// Channel this manifest was published to. Signed, so a nightly manifest cannot be
+    /// served as a stable one.
+    pub channel: ReleaseChannel,
+    /// The latest core release on this channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub core: Option<Release>,
+    /// The latest desktop release on this channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop: Option<Release>,
 }
 
 impl ReleaseManifest {
-    /// The channel this manifest belongs to (`stable` when the field is absent).
-    pub fn effective_channel(&self) -> ReleaseChannel {
-        self.channel.unwrap_or_default()
+    /// A manifest holding only `release` of `product`, on the channel of its version.
+    pub fn single(product: Product, release: Release) -> Self {
+        let mut manifest = ReleaseManifest {
+            format: RELEASE_MANIFEST_FORMAT,
+            channel: ReleaseChannel::of_version(&release.version),
+            core: None,
+            desktop: None,
+        };
+        *manifest.slot(product) = Some(release);
+        manifest
+    }
+
+    /// The release of `product`, if this manifest lists one.
+    pub fn release(&self, product: Product) -> Option<&Release> {
+        match product {
+            Product::Core => self.core.as_ref(),
+            Product::Desktop => self.desktop.as_ref(),
+        }
+    }
+
+    fn slot(&mut self, product: Product) -> &mut Option<Release> {
+        match product {
+            Product::Core => &mut self.core,
+            Product::Desktop => &mut self.desktop,
+        }
     }
 }
 
-/// Result of comparing a running version against the latest signed release manifest.
+/// Result of comparing a running version against the latest signed release of a product.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateCheck {
     /// Currently running version (without leading `v`).
@@ -201,8 +289,10 @@ pub struct UpdateCheck {
     pub latest_version: String,
     /// True when `latest_version > current_version` by semver ordering.
     pub update_available: bool,
-    /// The verified manifest.
-    pub manifest: ReleaseManifest,
+    /// The channel the release was published to.
+    pub channel: ReleaseChannel,
+    /// The verified release.
+    pub release: Release,
 }
 
 /// The Rust target triple of the current binary.
@@ -305,16 +395,18 @@ pub enum DowngradeRefused {
     },
 }
 
-/// Checks that a build running `current` may move back to the older stable `release`:
-/// `current` is a nightly, `release` is an older stable release, and its signed
-/// `data_schema` is at least the local data's `data` schema (`None`: there is no data yet).
+/// Checks that a core running `current` may move back to the older stable core `release`
+/// (published on `channel`): `current` is a nightly, `release` is an older stable release,
+/// and its signed `data_schema` is at least the local data's `data` schema (`None`: there
+/// is no data yet) (ADR 0046).
 pub fn check_downgrade(
     current: &str,
-    release: &ReleaseManifest,
+    channel: ReleaseChannel,
+    release: &Release,
     data: Option<u32>,
 ) -> Result<(), DowngradeRefused> {
     if ReleaseChannel::of_version(current) != ReleaseChannel::Nightly
-        || release.effective_channel() != ReleaseChannel::Stable
+        || channel != ReleaseChannel::Stable
         || ReleaseChannel::of_version(&release.version) != ReleaseChannel::Stable
     {
         return Err(DowngradeRefused::NotNightlyToStable);
@@ -507,7 +599,7 @@ impl ReleaseClient {
         self.channel
     }
 
-    /// Overrides the per-tag URL prefix used by [`Self::fetch_version`].
+    /// Overrides the per-tag URL prefix used by [`Self::fetch_core_version`].
     pub fn with_tag_url_prefix(mut self, prefix: impl Into<String>) -> Self {
         self.tag_url_prefix = Some(prefix.into());
         self
@@ -564,64 +656,78 @@ impl ReleaseClient {
     /// manifest signed for another channel is refused.
     pub async fn fetch_latest(&self) -> Result<ReleaseManifest, ReleaseError> {
         let manifest = self.fetch_url(&self.manifest_url).await?;
-        if manifest.effective_channel() != self.channel {
+        if manifest.channel != self.channel {
             return Err(ReleaseError::Untrusted(format!(
                 "release manifest at {} is for the {} channel, expected {}",
-                self.manifest_url,
-                manifest.effective_channel(),
-                self.channel
+                self.manifest_url, manifest.channel, self.channel
             )));
         }
         Ok(manifest)
     }
 
-    /// Fetches and verifies the signed release manifest for a specific `version` (used by
-    /// SSH remote sync to install the exact matching version).
-    pub async fn fetch_version(&self, version: &str) -> Result<ReleaseManifest, ReleaseError> {
+    /// Fetches and verifies the signed release of one exact core `version`, whatever its
+    /// channel (`kumikit remote install --version`).
+    pub async fn fetch_core_version(&self, version: &str) -> Result<Release, ReleaseError> {
         let norm = normalize_version(version);
+        let matching = |m: ReleaseManifest| {
+            m.core
+                .filter(|core| normalize_version(&core.version) == norm)
+        };
         if let Some(prefix) = &self.tag_url_prefix {
-            let tag_url = format!("{prefix}v{norm}/{RELEASE_MANIFEST_NAME}");
+            let tag = Product::Core.tag(norm);
+            let tag_url = format!("{prefix}{tag}/{RELEASE_MANIFEST_NAME}");
             match self.fetch_url(&tag_url).await {
-                Ok(m) if normalize_version(&m.version) == norm => return Ok(m),
                 Ok(m) => {
-                    return Err(ReleaseError::Untrusted(format!(
-                        "release manifest at {tag_url} declared version {}, expected {norm}",
-                        m.version
-                    )));
+                    return matching(m).ok_or_else(|| {
+                        ReleaseError::Untrusted(format!(
+                            "release manifest at {tag_url} does not list core {norm}"
+                        ))
+                    });
                 }
                 Err(first_err) => {
-                    // Fall back to the configured manifest URL if it happens to be the requested version.
+                    // Fall back to the configured manifest if its core is that version.
                     if let Ok(m) = self.fetch_url(&self.manifest_url).await
-                        && normalize_version(&m.version) == norm
+                        && let Some(core) = matching(m)
                     {
-                        return Ok(m);
+                        return Ok(core);
                     }
                     return Err(first_err);
                 }
             }
         }
-        // An exact version is wanted, whatever its channel: SSH sync matches the client.
         let manifest = self.fetch_url(&self.manifest_url).await?;
-        if normalize_version(&manifest.version) != norm {
-            return Err(ReleaseError::Unsupported(format!(
-                "manifest offers version {}, but matching version {norm} was requested",
-                manifest.version
-            )));
-        }
-        Ok(manifest)
+        let offered = manifest.core.as_ref().map(|c| c.version.clone());
+        matching(manifest).ok_or_else(|| {
+            ReleaseError::Unsupported(format!(
+                "the manifest offers core {}, but version {norm} was requested",
+                offered.as_deref().unwrap_or("none")
+            ))
+        })
     }
 
-    /// Checks whether a newer signed release than `current_version` is available.
-    pub async fn check_update(&self, current_version: &str) -> Result<UpdateCheck, ReleaseError> {
+    /// Checks whether a newer signed release of `product` than `current_version` is
+    /// available on the client's channel. Only that product's entry is read.
+    pub async fn check_update(
+        &self,
+        product: Product,
+        current_version: &str,
+    ) -> Result<UpdateCheck, ReleaseError> {
         let manifest = self.fetch_latest().await?;
+        let channel = manifest.channel;
+        let Some(release) = manifest.release(product).cloned() else {
+            return Err(ReleaseError::Unsupported(format!(
+                "the {channel} channel has no {product} release yet"
+            )));
+        };
         let current = normalize_version(current_version).to_owned();
-        let latest = normalize_version(&manifest.version).to_owned();
+        let latest = normalize_version(&release.version).to_owned();
         let update_available = is_newer(&current, &latest)?;
         Ok(UpdateCheck {
             current_version: current,
             latest_version: latest,
             update_available,
-            manifest,
+            channel,
+            release,
         })
     }
 
@@ -704,7 +810,8 @@ pub fn sign_manifest(
     Ok((json, sig))
 }
 
-/// Validates a parsed [`ReleaseManifest`].
+/// Validates a parsed [`ReleaseManifest`]: the format, at least one release, and each
+/// release's fields for its product and channel.
 pub fn validate_manifest(manifest: &ReleaseManifest) -> Result<(), ReleaseError> {
     if manifest.format != RELEASE_MANIFEST_FORMAT {
         return Err(ReleaseError::Invalid(format!(
@@ -712,42 +819,102 @@ pub fn validate_manifest(manifest: &ReleaseManifest) -> Result<(), ReleaseError>
             manifest.format
         )));
     }
-    semver::Version::parse(normalize_version(&manifest.version)).map_err(|e| {
-        ReleaseError::Invalid(format!(
-            "invalid release version `{}`: {e}",
-            manifest.version
-        ))
-    })?;
-    if manifest.tag.trim().is_empty() {
-        return Err(ReleaseError::Invalid("release tag is empty".into()));
+    if manifest.core.is_none() && manifest.desktop.is_none() {
+        return Err(ReleaseError::Invalid(
+            "release manifest lists no release".into(),
+        ));
     }
-    for (k, asset) in manifest.core.iter().chain(manifest.desktop.iter()) {
-        validate_sha256(&asset.sha256).map_err(|_| {
-            ReleaseError::Invalid(format!("asset `{k}` has invalid sha256 `{}`", asset.sha256))
-        })?;
-        if asset.url.trim().is_empty() {
-            return Err(ReleaseError::Invalid(format!("asset `{k}` has empty url")));
+    for product in [Product::Core, Product::Desktop] {
+        if let Some(release) = manifest.release(product) {
+            validate_release(product, manifest.channel, release)?;
         }
     }
     Ok(())
 }
 
-/// Builds a [`ReleaseManifest`] by scanning staged release assets in `assets_dir`.
+fn validate_release(
+    product: Product,
+    channel: ReleaseChannel,
+    release: &Release,
+) -> Result<(), ReleaseError> {
+    let invalid = |what: String| ReleaseError::Invalid(format!("{product} release: {what}"));
+    semver::Version::parse(normalize_version(&release.version))
+        .map_err(|e| invalid(format!("invalid version `{}`: {e}", release.version)))?;
+    if ReleaseChannel::of_version(&release.version) != channel {
+        return Err(invalid(format!(
+            "version {} does not belong to the {channel} channel",
+            release.version
+        )));
+    }
+    if release.tag.trim().is_empty() {
+        return Err(invalid("the tag is empty".into()));
+    }
+    if kumikit_protocol::ProtocolVersion::parse(&release.protocol).is_none() {
+        return Err(invalid(format!(
+            "invalid protocol version `{}`",
+            release.protocol
+        )));
+    }
+    match product {
+        Product::Core if release.seed_core.is_some() => {
+            return Err(invalid("a core has no seed core".into()));
+        }
+        Product::Desktop if release.data_schema.is_some() => {
+            return Err(invalid("only a core has a data schema".into()));
+        }
+        Product::Desktop => {
+            let seed = release.seed_core.as_deref().unwrap_or_default();
+            semver::Version::parse(normalize_version(seed))
+                .map_err(|e| invalid(format!("invalid seed core `{seed}`: {e}")))?;
+        }
+        Product::Core => {}
+    }
+    for (k, asset) in &release.assets {
+        validate_sha256(&asset.sha256)
+            .map_err(|_| invalid(format!("asset `{k}` has invalid sha256 `{}`", asset.sha256)))?;
+        if asset.url.trim().is_empty() {
+            return Err(invalid(format!("asset `{k}` has empty url")));
+        }
+    }
+    Ok(())
+}
+
+/// What [`build_manifest_from_dir`] needs besides the staged assets.
+#[derive(Debug, Clone)]
+pub struct BuildRelease {
+    /// The core or the desktop.
+    pub product: Product,
+    /// The release version (a leading `v` is dropped).
+    pub version: String,
+    /// Base download URL of the release's assets.
+    pub base_url: String,
+    /// RFC 3339 publication time.
+    pub published_at: String,
+    /// Release notes URL.
+    pub notes_url: String,
+    /// Optional short summary.
+    pub notes: Option<String>,
+    /// The protocol version the release speaks.
+    pub protocol: String,
+    /// Core only: the data schema the core reads.
+    pub data_schema: Option<u32>,
+    /// Desktop only: the bundled seed core's version.
+    pub seed_core: Option<String>,
+}
+
+/// Builds a release's own [`ReleaseManifest`] (that release only) by scanning staged
+/// assets in `assets_dir`: `kumikit-v<version>-<target>.tar.gz|zip` for the core,
+/// `Kumikit-v<version>-<suffix>` installers for the desktop. Other files are ignored.
 pub fn build_manifest_from_dir(
-    tag: &str,
+    build: &BuildRelease,
     assets_dir: &Path,
-    base_url: &str,
-    published_at: &str,
-    notes_url: &str,
-    notes: Option<String>,
-    data_schema: Option<u32>,
 ) -> Result<ReleaseManifest, ReleaseError> {
-    let version = normalize_version(tag).to_owned();
-    semver::Version::parse(&version)
-        .map_err(|e| ReleaseError::Invalid(format!("tag `{tag}` is not valid semver: {e}")))?;
-    let base = base_url.trim_end_matches('/');
-    let mut core = BTreeMap::new();
-    let mut desktop = BTreeMap::new();
+    let version = normalize_version(&build.version).to_owned();
+    semver::Version::parse(&version).map_err(|e| {
+        ReleaseError::Invalid(format!("version `{version}` is not valid semver: {e}"))
+    })?;
+    let base = build.base_url.trim_end_matches('/');
+    let mut assets = BTreeMap::new();
 
     for entry in std::fs::read_dir(assets_dir)? {
         let entry = entry?;
@@ -758,77 +925,104 @@ pub fn build_manifest_from_dir(
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        let meta = std::fs::metadata(&path)?;
-        let size = meta.len();
-
-        let core_prefix = format!("kumikit-{tag}-");
-        if let Some(rest) = name.strip_prefix(&core_prefix) {
-            if let Some(target) = rest.strip_suffix(".tar.gz") {
-                core.insert(
-                    target.to_owned(),
-                    ReleaseAsset {
-                        url: format!("{base}/{name}"),
-                        sha256: sha256_file_hex(&path)?,
-                        size,
-                        format: "tar.gz".into(),
-                    },
-                );
-                continue;
+        let found: Option<(String, &str)> = match build.product {
+            Product::Core => name
+                .strip_prefix(&format!("kumikit-v{version}-"))
+                .and_then(|rest| {
+                    rest.strip_suffix(".tar.gz")
+                        .map(|t| (t.to_owned(), "tar.gz"))
+                        .or_else(|| rest.strip_suffix(".zip").map(|t| (t.to_owned(), "zip")))
+                }),
+            Product::Desktop => {
+                name.strip_prefix(&format!("Kumikit-v{version}-"))
+                    .and_then(|rest| match rest {
+                        "x86_64.AppImage" => Some(("linux-x86_64-appimage".to_owned(), "appimage")),
+                        "x86_64.deb" => Some(("linux-x86_64-deb".to_owned(), "deb")),
+                        "x86_64.rpm" => Some(("linux-x86_64-rpm".to_owned(), "rpm")),
+                        "aarch64.app.tar.gz" => {
+                            Some(("macos-aarch64-app".to_owned(), "app.tar.gz"))
+                        }
+                        "aarch64.dmg" => Some(("macos-aarch64-dmg".to_owned(), "dmg")),
+                        "x86_64-setup.exe" => Some(("windows-x86_64-nsis".to_owned(), "nsis")),
+                        _ => None,
+                    })
             }
-            if let Some(target) = rest.strip_suffix(".zip") {
-                core.insert(
-                    target.to_owned(),
-                    ReleaseAsset {
-                        url: format!("{base}/{name}"),
-                        sha256: sha256_file_hex(&path)?,
-                        size,
-                        format: "zip".into(),
-                    },
-                );
-                continue;
-            }
-        }
-
-        let desktop_prefix = format!("Kumikit-{tag}-");
-        if let Some(rest) = name.strip_prefix(&desktop_prefix) {
-            let mapping: Option<(&str, &str)> = match rest {
-                "x86_64.AppImage" => Some(("linux-x86_64-appimage", "appimage")),
-                "x86_64.deb" => Some(("linux-x86_64-deb", "deb")),
-                "x86_64.rpm" => Some(("linux-x86_64-rpm", "rpm")),
-                "aarch64.app.tar.gz" => Some(("macos-aarch64-app", "app.tar.gz")),
-                "aarch64.dmg" => Some(("macos-aarch64-dmg", "dmg")),
-                "x86_64-setup.exe" => Some(("windows-x86_64-nsis", "nsis")),
-                _ => None,
-            };
-            if let Some((key, format)) = mapping {
-                desktop.insert(
-                    key.to_owned(),
-                    ReleaseAsset {
-                        url: format!("{base}/{name}"),
-                        sha256: sha256_file_hex(&path)?,
-                        size,
-                        format: format.into(),
-                    },
-                );
-            }
+        };
+        if let Some((key, format)) = found {
+            assets.insert(
+                key,
+                ReleaseAsset {
+                    url: format!("{base}/{name}"),
+                    sha256: sha256_file_hex(&path)?,
+                    size: std::fs::metadata(&path)?.len(),
+                    format: format.into(),
+                },
+            );
         }
     }
+    if assets.is_empty() {
+        return Err(ReleaseError::Invalid(format!(
+            "no {} assets for {version} in {}",
+            build.product,
+            assets_dir.display()
+        )));
+    }
 
-    let channel = Some(ReleaseChannel::of_version(&version));
-    let manifest = ReleaseManifest {
-        format: RELEASE_MANIFEST_FORMAT,
+    let release = Release {
+        tag: build.product.tag(&version),
         version,
-        tag: tag.to_owned(),
-        published_at: published_at.to_owned(),
-        notes_url: notes_url.to_owned(),
-        notes,
-        channel,
-        data_schema,
-        core,
-        desktop,
+        published_at: build.published_at.clone(),
+        notes_url: build.notes_url.clone(),
+        notes: build.notes.clone(),
+        protocol: build.protocol.clone(),
+        data_schema: build.data_schema,
+        seed_core: build.seed_core.clone(),
+        assets,
     };
+    let manifest = ReleaseManifest::single(build.product, release);
     validate_manifest(&manifest)?;
     Ok(manifest)
+}
+
+/// Puts the releases of `update` (a release's own manifest) into the channel manifest
+/// `base`, keeping `base`'s other product. Refuses another channel, and a release older
+/// than the one `base` lists (a re-run of an old release must not move a channel back).
+/// `None` starts a new channel manifest.
+pub fn merge_manifest(
+    base: Option<ReleaseManifest>,
+    update: ReleaseManifest,
+) -> Result<ReleaseManifest, ReleaseError> {
+    let mut merged = match base {
+        Some(base) if base.channel != update.channel => {
+            return Err(ReleaseError::Invalid(format!(
+                "cannot merge a {} release into the {} channel's manifest",
+                update.channel, base.channel
+            )));
+        }
+        Some(base) => base,
+        None => ReleaseManifest {
+            format: RELEASE_MANIFEST_FORMAT,
+            channel: update.channel,
+            core: None,
+            desktop: None,
+        },
+    };
+    for product in [Product::Core, Product::Desktop] {
+        let Some(new) = update.release(product) else {
+            continue;
+        };
+        if let Some(old) = merged.release(product)
+            && is_newer(&new.version, &old.version)?
+        {
+            return Err(ReleaseError::Invalid(format!(
+                "the {} channel already lists {product} {}, newer than {}",
+                merged.channel, old.version, new.version
+            )));
+        }
+        *merged.slot(product) = Some(new.clone());
+    }
+    validate_manifest(&merged)?;
+    Ok(merged)
 }
 
 /// Extracted contents of a verified core release archive.
@@ -1028,9 +1222,9 @@ fn write_atomic(dest: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    fn sample_manifest(version: &str, asset_url: &str, asset_bytes: &[u8]) -> ReleaseManifest {
-        let mut core = BTreeMap::new();
-        core.insert(
+    fn sample_release(version: &str, asset_url: &str, asset_bytes: &[u8]) -> Release {
+        let mut assets = BTreeMap::new();
+        assets.insert(
             current_target().to_owned(),
             ReleaseAsset {
                 url: asset_url.to_owned(),
@@ -1039,17 +1233,32 @@ mod tests {
                 format: "tar.gz".into(),
             },
         );
-        ReleaseManifest {
-            format: RELEASE_MANIFEST_FORMAT,
+        Release {
             version: version.to_owned(),
             tag: format!("v{version}"),
             published_at: "2026-11-25T00:00:00Z".into(),
             notes_url: format!("https://github.com/kumikit/kumikit/releases/tag/v{version}"),
             notes: Some("Test release".into()),
-            channel: None,
+            protocol: "0.27".into(),
             data_schema: None,
-            core,
-            desktop: BTreeMap::new(),
+            seed_core: None,
+            assets,
+        }
+    }
+
+    fn sample_manifest(version: &str, asset_url: &str, asset_bytes: &[u8]) -> ReleaseManifest {
+        ReleaseManifest::single(
+            Product::Core,
+            sample_release(version, asset_url, asset_bytes),
+        )
+    }
+
+    fn desktop_release(version: &str, seed: &str) -> Release {
+        Release {
+            tag: Product::Desktop.tag(version),
+            seed_core: Some(seed.into()),
+            assets: BTreeMap::new(),
+            ..sample_release(version, "file:///x", b"x")
         }
     }
 
@@ -1113,27 +1322,27 @@ mod tests {
 
     #[test]
     fn a_nightly_moves_back_only_to_a_stable_release_that_reads_its_data() {
-        let stable = |version: &str, schema: Option<u32>| ReleaseManifest {
-            channel: Some(ReleaseChannel::Stable),
+        let stable = |version: &str, schema: Option<u32>| Release {
             data_schema: schema,
-            ..sample_manifest(version, "file:///x", b"x")
+            ..sample_release(version, "file:///x", b"x")
         };
+        let s = ReleaseChannel::Stable;
         let nightly = "0.3.0-nightly.20270105";
         assert_eq!(
-            check_downgrade(nightly, &stable("0.2.1", Some(21)), Some(21)),
+            check_downgrade(nightly, s, &stable("0.2.1", Some(21)), Some(21)),
             Ok(())
         );
         assert_eq!(
-            check_downgrade(nightly, &stable("0.2.1", Some(22)), Some(21)),
+            check_downgrade(nightly, s, &stable("0.2.1", Some(22)), Some(21)),
             Ok(())
         );
         // No data yet: nothing to protect.
         assert_eq!(
-            check_downgrade(nightly, &stable("0.2.1", Some(19)), None),
+            check_downgrade(nightly, s, &stable("0.2.1", Some(19)), None),
             Ok(())
         );
         assert_eq!(
-            check_downgrade(nightly, &stable("0.2.1", Some(19)), Some(21)),
+            check_downgrade(nightly, s, &stable("0.2.1", Some(19)), Some(21)),
             Err(DowngradeRefused::DataTooNew {
                 release: "0.2.1".into(),
                 data: 21,
@@ -1141,68 +1350,178 @@ mod tests {
             })
         );
         assert_eq!(
-            check_downgrade(nightly, &stable("0.1.0", None), Some(19)),
+            check_downgrade(nightly, s, &stable("0.1.0", None), Some(19)),
             Err(DowngradeRefused::UnknownDataSchema {
                 release: "0.1.0".into()
             })
         );
         // Not a downgrade: the stable release is newer than the nightly series.
         assert!(matches!(
-            check_downgrade(nightly, &stable("0.3.0", Some(21)), Some(21)),
+            check_downgrade(nightly, s, &stable("0.3.0", Some(21)), Some(21)),
             Err(DowngradeRefused::NotOlder { .. })
         ));
         // Only nightly → stable.
         assert_eq!(
-            check_downgrade("0.2.1", &stable("0.2.0", Some(21)), Some(21)),
+            check_downgrade("0.2.1", s, &stable("0.2.0", Some(21)), Some(21)),
             Err(DowngradeRefused::NotNightlyToStable)
         );
-        let other_nightly = ReleaseManifest {
-            channel: Some(ReleaseChannel::Nightly),
+        let other_nightly = Release {
             data_schema: Some(21),
-            ..sample_manifest("0.3.0-nightly.20270101", "file:///x", b"x")
+            ..sample_release("0.3.0-nightly.20270101", "file:///x", b"x")
         };
         assert_eq!(
-            check_downgrade(nightly, &other_nightly, Some(21)),
+            check_downgrade(nightly, ReleaseChannel::Nightly, &other_nightly, Some(21)),
             Err(DowngradeRefused::NotNightlyToStable)
         );
     }
 
+    fn build(product: Product, version: &str) -> BuildRelease {
+        BuildRelease {
+            product,
+            version: version.into(),
+            base_url: "https://example.invalid/dl".into(),
+            published_at: "2026-12-06T00:00:00Z".into(),
+            notes_url: "https://example.invalid/notes".into(),
+            notes: None,
+            protocol: "0.28".into(),
+            data_schema: (product == Product::Core).then_some(19),
+            seed_core: (product == Product::Desktop).then(|| "0.2.0".to_owned()),
+        }
+    }
+
     #[test]
-    fn built_manifests_carry_their_channel() {
+    fn built_manifests_carry_their_channel_and_product() {
         let dir = tempfile::tempdir().unwrap();
-        let nightly = build_manifest_from_dir(
-            "v0.2.0-nightly.20261206",
-            dir.path(),
-            "https://example.invalid",
-            "2026-12-06T00:00:00Z",
-            "https://example.invalid/notes",
-            None,
-            Some(19),
-        )
-        .unwrap();
-        assert_eq!(nightly.channel, Some(ReleaseChannel::Nightly));
-        let stable = build_manifest_from_dir(
-            "v0.2.0",
-            dir.path(),
-            "https://example.invalid",
-            "2026-12-06T00:00:00Z",
-            "https://example.invalid/notes",
-            None,
-            Some(19),
-        )
-        .unwrap();
-        assert_eq!(stable.channel, Some(ReleaseChannel::Stable));
-        assert_eq!(stable.data_schema, Some(19));
-        assert!(
-            serde_json::to_string(&stable)
-                .unwrap()
-                .contains(r#""dataSchema":19"#)
+        for name in [
+            "kumikit-v0.2.0-nightly.20261206-x86_64-unknown-linux-gnu.tar.gz",
+            "kumikit-v0.2.0-x86_64-pc-windows-msvc.zip",
+            "Kumikit-v0.2.0-x86_64.AppImage",
+            "Kumikit-v0.2.0-aarch64.app.tar.gz",
+            "Kumikit-v0.2.0-x86_64-setup.exe",
+            "Kumikit-v0.1.0-x86_64.deb",
+        ] {
+            std::fs::write(dir.path().join(name), name).unwrap();
+        }
+        let nightly =
+            build_manifest_from_dir(&build(Product::Core, "v0.2.0-nightly.20261206"), dir.path())
+                .unwrap();
+        assert_eq!(nightly.channel, ReleaseChannel::Nightly);
+        let core = nightly.core.unwrap();
+        assert_eq!(core.tag, "v0.2.0-nightly.20261206");
+        assert_eq!(
+            core.assets.keys().collect::<Vec<_>>(),
+            ["x86_64-unknown-linux-gnu"]
         );
-        // Manifests from before channels have no field and count as stable.
-        let json = serde_json::to_string(&sample_manifest("0.1.0", "file:///x", b"x")).unwrap();
-        assert!(!json.contains("channel"));
-        let old: ReleaseManifest = serde_json::from_str(&json).unwrap();
-        assert_eq!(old.effective_channel(), ReleaseChannel::Stable);
+        assert!(nightly.desktop.is_none());
+
+        let stable = build_manifest_from_dir(&build(Product::Core, "0.2.0"), dir.path()).unwrap();
+        assert_eq!(stable.channel, ReleaseChannel::Stable);
+        let json = String::from_utf8(serde_json::to_vec(&stable).unwrap()).unwrap();
+        assert!(json.contains(r#""format":2"#), "{json}");
+        assert!(json.contains(r#""dataSchema":19"#), "{json}");
+        assert!(json.contains(r#""protocol":"0.28""#), "{json}");
+        assert!(!json.contains("desktop"), "{json}");
+        assert_eq!(
+            stable.core.unwrap().assets["x86_64-pc-windows-msvc"].format,
+            "zip"
+        );
+
+        // A desktop release lists only installers, under its own tag, with its seed core.
+        let desktop =
+            build_manifest_from_dir(&build(Product::Desktop, "0.2.0"), dir.path()).unwrap();
+        assert!(desktop.core.is_none());
+        let d = desktop.desktop.unwrap();
+        assert_eq!(d.tag, "desktop-v0.2.0");
+        assert_eq!(d.seed_core.as_deref(), Some("0.2.0"));
+        assert_eq!(d.data_schema, None);
+        assert_eq!(
+            d.assets.keys().collect::<Vec<_>>(),
+            [
+                "linux-x86_64-appimage",
+                "macos-aarch64-app",
+                "windows-x86_64-nsis"
+            ]
+        );
+
+        // No assets for the version: refused.
+        assert!(build_manifest_from_dir(&build(Product::Core, "0.9.0"), dir.path()).is_err());
+    }
+
+    #[test]
+    fn tags_name_the_product() {
+        assert_eq!(Product::Core.tag("0.2.1"), "v0.2.1");
+        assert_eq!(Product::Desktop.tag("v0.2.0"), "desktop-v0.2.0");
+        assert_eq!(
+            Product::Desktop.version_of_tag("desktop-v0.3.0-nightly.20270101"),
+            Some("0.3.0-nightly.20270101")
+        );
+        assert_eq!(Product::Core.version_of_tag("desktop-v0.2.0"), None);
+        assert_eq!(Product::Desktop.version_of_tag("v0.2.0"), None);
+        assert_eq!(Product::parse("desktop"), Some(Product::Desktop));
+        assert_eq!(Product::parse("app"), None);
+    }
+
+    #[test]
+    fn manifests_are_validated_per_product_and_channel() {
+        let ok = sample_manifest("0.2.0", "file:///x", b"x");
+        assert!(validate_manifest(&ok).is_ok());
+        let bad = |m: ReleaseManifest| validate_manifest(&m).unwrap_err().to_string();
+
+        // Format 1 manifests (one version for everything) are not read any more.
+        let old = r#"{"format":1,"version":"0.1.0","tag":"v0.1.0","publishedAt":"x","notesUrl":"x","core":{},"desktop":{}}"#;
+        assert!(serde_json::from_str::<ReleaseManifest>(old).is_err());
+        let mut v1 = ok.clone();
+        v1.format = 1;
+        assert!(bad(v1).contains("format 1"));
+
+        let empty = ReleaseManifest {
+            core: None,
+            ..ok.clone()
+        };
+        assert!(bad(empty).contains("no release"));
+        let wrong_channel = ReleaseManifest {
+            channel: ReleaseChannel::Nightly,
+            ..ok.clone()
+        };
+        assert!(bad(wrong_channel).contains("nightly channel"));
+        let mut no_protocol = ok.clone();
+        no_protocol.core.as_mut().unwrap().protocol = "27".into();
+        assert!(bad(no_protocol).contains("protocol"));
+        let mut seeded_core = ok.clone();
+        seeded_core.core.as_mut().unwrap().seed_core = Some("0.1.0".into());
+        assert!(bad(seeded_core).contains("no seed core"));
+        let mut unseeded =
+            ReleaseManifest::single(Product::Desktop, desktop_release("0.2.0", "0.2.0"));
+        unseeded.desktop.as_mut().unwrap().seed_core = None;
+        assert!(bad(unseeded).contains("seed core"));
+        let mut desktop_schema =
+            ReleaseManifest::single(Product::Desktop, desktop_release("0.2.0", "0.2.0"));
+        desktop_schema.desktop.as_mut().unwrap().data_schema = Some(3);
+        assert!(bad(desktop_schema).contains("data schema"));
+    }
+
+    #[test]
+    fn a_release_merges_into_its_channel_and_keeps_the_other_product() {
+        let core = |v: &str| sample_manifest(v, "file:///x", b"x");
+        let desktop =
+            |v: &str| ReleaseManifest::single(Product::Desktop, desktop_release(v, "0.2.0"));
+
+        let first = merge_manifest(None, core("0.2.0")).unwrap();
+        let both = merge_manifest(Some(first), desktop("0.2.0")).unwrap();
+        // A core patch release keeps the desktop entry.
+        let patched = merge_manifest(Some(both), core("0.2.1")).unwrap();
+        assert_eq!(patched.core.as_ref().unwrap().version, "0.2.1");
+        assert_eq!(patched.desktop.as_ref().unwrap().version, "0.2.0");
+        // Re-running the same release is fine; an older one is refused.
+        assert!(merge_manifest(Some(patched.clone()), core("0.2.1")).is_ok());
+        let err = merge_manifest(Some(patched.clone()), core("0.2.0")).unwrap_err();
+        assert!(err.to_string().contains("newer than 0.2.0"), "{err}");
+        // Another channel is refused.
+        let err = merge_manifest(Some(patched), core("0.3.0-nightly.20270101")).unwrap_err();
+        assert!(
+            err.to_string().contains("nightly release into the stable"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -1227,8 +1546,8 @@ mod tests {
     async fn a_manifest_for_another_channel_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let (key, _) = SigningKey::generate().unwrap();
-        let mut manifest = sample_manifest("0.3.0-nightly.20270101", "file:///x", b"x");
-        manifest.channel = Some(ReleaseChannel::Nightly);
+        let manifest = sample_manifest("0.3.0-nightly.20270101", "file:///x", b"x");
+        assert_eq!(manifest.channel, ReleaseChannel::Nightly);
         let (json, sig) = sign_manifest(&manifest, &key).unwrap();
         let manifest_path = dir.path().join("release.json");
         std::fs::write(&manifest_path, &json).unwrap();
@@ -1238,23 +1557,55 @@ mod tests {
         // A stable client served a (validly signed) nightly manifest refuses it.
         let stable = ReleaseClient::with_config(Fetcher::default(), url.clone(), key.public());
         assert!(matches!(
-            stable.check_update("0.2.0").await,
+            stable.check_update(Product::Core, "0.2.0").await,
             Err(ReleaseError::Untrusted(_))
         ));
         // The same manifest is fine for a nightly client.
         let nightly = stable.with_channel(ReleaseChannel::Nightly);
-        let check = nightly.check_update("0.2.0").await.unwrap();
+        let check = nightly.check_update(Product::Core, "0.2.0").await.unwrap();
         assert!(check.update_available);
-        // SSH sync asks for an exact version and accepts it from any channel.
+        assert_eq!(check.channel, ReleaseChannel::Nightly);
+        // It lists no desktop: the desktop finds nothing to update to.
+        assert!(matches!(
+            nightly.check_update(Product::Desktop, "0.2.0").await,
+            Err(ReleaseError::Unsupported(_))
+        ));
+        // `kumikit remote install --version` asks for an exact core from any channel.
         let exact = ReleaseClient::with_config(Fetcher::default(), url, key.public());
         assert_eq!(
             exact
-                .fetch_version("0.3.0-nightly.20270101")
+                .fetch_core_version("0.3.0-nightly.20270101")
                 .await
                 .unwrap()
                 .version,
             "0.3.0-nightly.20270101"
         );
+        assert!(exact.fetch_core_version("0.2.0").await.is_err());
+    }
+
+    /// Each product's check reads only its own entry, with its own version.
+    #[tokio::test]
+    async fn core_and_desktop_versions_are_checked_independently() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, _) = SigningKey::generate().unwrap();
+        let mut manifest = sample_manifest("0.2.3", "file:///x", b"x");
+        manifest.desktop = Some(desktop_release("0.2.0", "0.2.1"));
+        let (json, sig) = sign_manifest(&manifest, &key).unwrap();
+        let path = dir.path().join("release.json");
+        std::fs::write(&path, &json).unwrap();
+        std::fs::write(dir.path().join("release.json.sig"), &sig).unwrap();
+        let client = ReleaseClient::with_config(Fetcher::default(), file_url(&path), key.public());
+
+        let core = client.check_update(Product::Core, "0.2.0").await.unwrap();
+        assert!(core.update_available);
+        assert_eq!(core.latest_version, "0.2.3");
+        let desktop = client
+            .check_update(Product::Desktop, "0.2.0")
+            .await
+            .unwrap();
+        assert!(!desktop.update_available);
+        assert_eq!(desktop.latest_version, "0.2.0");
+        assert_eq!(desktop.release.seed_core.as_deref(), Some("0.2.1"));
     }
 
     #[test]
@@ -1345,11 +1696,14 @@ mod tests {
 
         let manifest_url = file_url(&manifest_path);
         let client = ReleaseClient::with_config(Fetcher::default(), manifest_url, key.public());
-        let check = client.check_update("0.1.0-m7.4").await.unwrap();
+        let check = client
+            .check_update(Product::Core, "0.1.0-m7.4")
+            .await
+            .unwrap();
         assert!(check.update_available);
         assert_eq!(check.latest_version, "0.1.0-m8");
 
-        let asset = check.manifest.core.get(current_target()).unwrap();
+        let asset = check.release.assets.get(current_target()).unwrap();
         let dest = dir.path().join("cache/archive.tar.gz");
         client.download_verified(asset, &dest).await.unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), archive_bytes);
@@ -1369,48 +1723,5 @@ mod tests {
                 .await,
             Err(ReleaseError::Untrusted(_))
         ));
-    }
-
-    #[test]
-    fn build_manifest_scans_staged_assets() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path()
-                .join("kumikit-v0.1.0-m8-x86_64-unknown-linux-gnu.tar.gz"),
-            b"core-linux",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.path().join("Kumikit-v0.1.0-m8-x86_64.AppImage"),
-            b"appimage",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.path().join("Kumikit-v0.1.0-m8-aarch64.app.tar.gz"),
-            b"mac-app",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.path().join("Kumikit-v0.1.0-m8-x86_64-setup.exe"),
-            b"win-nsis",
-        )
-        .unwrap();
-
-        let manifest = build_manifest_from_dir(
-            "v0.1.0-m8",
-            dir.path(),
-            "https://github.com/kumikit/kumikit/releases/download/v0.1.0-m8",
-            "2026-11-25T00:00:00Z",
-            "https://github.com/kumikit/kumikit/releases/tag/v0.1.0-m8",
-            None,
-            None,
-        )
-        .unwrap();
-
-        assert_eq!(manifest.version, "0.1.0-m8");
-        assert!(manifest.core.contains_key("x86_64-unknown-linux-gnu"));
-        assert!(manifest.desktop.contains_key("linux-x86_64-appimage"));
-        assert!(manifest.desktop.contains_key("macos-aarch64-app"));
-        assert!(manifest.desktop.contains_key("windows-x86_64-nsis"));
     }
 }

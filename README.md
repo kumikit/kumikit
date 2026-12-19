@@ -51,13 +51,16 @@ from them, import a lockfile or check for updates: a core contacts them for core
 the desktop app for UI plugins and themes. Nothing is checked in the background, and the
 first-run screen asks before it shows the registry's starter pack.
 
-Application update checks (`Settings → About` and `kumikit update`) contact GitHub
+Application update checks (`Settings → About` for the desktop app, the **Cores** view or
+`kumikit update` for a core) contact GitHub
 (`raw.githubusercontent.com` and `github.com`) only when you ask, or periodically if you
 explicitly opt into **Automatic updates** (off by default). They read the manifest of one
 release channel, stable or nightly, and changing the channel in `Settings → About` checks
 the new channel at once. Every release manifest is
 verified against Kumikit's pinned Ed25519 public key before downloading, and automatic
-updates install only after all agents are idle. SSH remote core sync downloads the matching
+desktop updates relaunch the app only after all agents are idle. On first run the desktop
+app installs the core it bundles for your user (`~/.local/bin/kumikit`, or
+`%LOCALAPPDATA%\Programs\kumikit` on Windows) from the installer itself, with no download. SSH remote core sync downloads the matching
 signed archive locally only when you confirm (or opt into SSH auto-sync) and streams it
 over your existing `ssh` connection.
 

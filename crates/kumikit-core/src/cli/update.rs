@@ -6,14 +6,14 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use kumikit_protocol::APP_VERSION;
 use kumikit_protocol::methods::{CoreActivity, CoreShutdown, Empty, ShutdownParams};
 use kumikit_registry::release::{
-    ReleaseChannel, ReleaseClient, UpdateCheck, check_downgrade, current_target, is_newer,
+    Product, ReleaseChannel, ReleaseClient, UpdateCheck, check_downgrade, current_target, is_newer,
 };
 
 use super::{Out, Rpc, Target, confirm};
-use crate::update::{Plan, UpdateError, appimage_update_target, download, install, replace_binary};
+use crate::VERSION;
+use crate::update::{IN_APPIMAGE, Plan, UpdateError, download, in_appimage, install};
 
 /// Options for `kumikit update`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -57,7 +57,7 @@ fn plan(
             check.current_version, check.latest_version
         ));
         let older = is_newer(&check.latest_version, current_version).unwrap_or(false);
-        if older && check_downgrade(current_version, &check.manifest, None).is_ok() {
+        if older && check_downgrade(current_version, check.channel, &check.release, None).is_ok() {
             out.line("Pass --allow-downgrade to move back to it now.");
         }
     }
@@ -73,36 +73,25 @@ fn announce(plan: Plan, check: &UpdateCheck) -> String {
     };
     format!(
         "{what}: {} -> {} ({})",
-        check.current_version, check.latest_version, check.manifest.notes_url
+        check.current_version, check.latest_version, check.release.notes_url
     )
 }
 
-/// Checks for and installs a newer signed `kumikit` binary (or the enclosing AppImage
-/// when invoked through an AppImage's CLI forwarding) for the current platform.
+/// Checks for and installs a newer signed `kumikit` core for the current platform. Only
+/// the manifest's core entry is read: the desktop releases on its own (ADR 0053).
 pub async fn self_update(target: &Target, options: UpdateOptions, out: &mut dyn Out) -> Result<()> {
     let channel = options
         .channel
-        .unwrap_or_else(|| ReleaseChannel::of_version(APP_VERSION));
+        .unwrap_or_else(|| ReleaseChannel::of_version(VERSION));
     let client = ReleaseClient::from_env(&crate::paths::process_env, channel)
         .context("cannot configure release client")?;
     let exe = std::env::current_exe().context("cannot determine current kumikit binary path")?;
-    if let Some((appimage_path, asset_key)) =
-        appimage_update_target(&exe, &crate::paths::process_env, current_target())
-    {
-        return self_update_appimage_with(
-            &client,
-            APP_VERSION,
-            asset_key,
-            &appimage_path,
-            target,
-            options,
-            out,
-        )
-        .await;
+    if in_appimage(&exe, &crate::paths::process_env) {
+        bail!("{IN_APPIMAGE}");
     }
     self_update_with(
         &client,
-        APP_VERSION,
+        VERSION,
         current_target(),
         &exe,
         target,
@@ -110,67 +99,6 @@ pub async fn self_update(target: &Target, options: UpdateOptions, out: &mut dyn 
         out,
     )
     .await
-}
-
-/// Testable AppImage self-update path used when `kumikit update` runs through an AppImage.
-pub async fn self_update_appimage_with(
-    client: &ReleaseClient,
-    current_version: &str,
-    asset_key: &str,
-    appimage_path: &Path,
-    core_target: &Target,
-    options: UpdateOptions,
-    out: &mut dyn Out,
-) -> Result<()> {
-    let check = client
-        .check_update(current_version)
-        .await
-        .context("update check failed")?;
-    let plan = plan(&check, current_version, options, &core_target.data_dir, out)?;
-    if plan == Plan::UpToDate {
-        return Ok(());
-    }
-    let Some(asset) = check.manifest.desktop.get(asset_key) else {
-        bail!(
-            "release {} does not include an AppImage for {asset_key}",
-            check.latest_version
-        );
-    };
-    out.line(&announce(plan, &check));
-    if options.check {
-        return Ok(());
-    }
-    if !options.yes
-        && !confirm(&format!(
-            "Download and install Kumikit {} to {}?",
-            check.latest_version,
-            appimage_path.display()
-        ))
-    {
-        out.line("Update cancelled.");
-        return Ok(());
-    }
-
-    let stage = tempfile::tempdir().context("cannot create staging directory")?;
-    let downloaded = stage.path().join("Kumikit.AppImage");
-    out.line(&format!("Downloading and verifying {}...", asset.url));
-    client
-        .download_verified(asset, &downloaded)
-        .await
-        .context("failed to download or verify AppImage release")?;
-
-    let was_running = stop_running_core(core_target, options, out).await?;
-    replace_binary(&downloaded, appimage_path)
-        .with_context(|| format!("failed to replace {}", appimage_path.display()))?;
-    out.line(&format!(
-        "Installed Kumikit {} to {}.",
-        check.latest_version,
-        appimage_path.display()
-    ));
-    if was_running {
-        out.line("Stopped the previous running core. Start it again with `kumikit serve` (or relaunch the AppImage).");
-    }
-    Ok(())
 }
 
 /// Testable core of [`self_update`].
@@ -184,14 +112,14 @@ pub async fn self_update_with(
     out: &mut dyn Out,
 ) -> Result<()> {
     let check = client
-        .check_update(current_version)
+        .check_update(Product::Core, current_version)
         .await
         .context("update check failed")?;
     let plan = plan(&check, current_version, options, &core_target.data_dir, out)?;
     if plan == Plan::UpToDate {
         return Ok(());
     }
-    if !check.manifest.core.contains_key(target_triple) {
+    if !check.release.assets.contains_key(target_triple) {
         bail!(
             "release {} does not include a binary for {target_triple}",
             check.latest_version
@@ -216,7 +144,7 @@ pub async fn self_update_with(
         "Downloading and verifying Kumikit {}...",
         check.latest_version
     ));
-    let extracted = download(client, &check.manifest, target_triple, stage.path())
+    let extracted = download(client, &check.release, target_triple, stage.path())
         .await
         .context("failed to download or verify the release")?;
 
@@ -325,10 +253,28 @@ mod tests {
     use kumikit_package::signature::SigningKey;
     use kumikit_registry::fetch::Fetcher;
     use kumikit_registry::release::{
-        RELEASE_MANIFEST_FORMAT, ReleaseAsset, ReleaseManifest, sha256_bytes_hex, sign_manifest,
+        Release, ReleaseAsset, ReleaseManifest, sha256_bytes_hex, sign_manifest,
     };
 
     use super::*;
+
+    fn core_release(
+        version: &str,
+        data_schema: Option<u32>,
+        assets: BTreeMap<String, ReleaseAsset>,
+    ) -> Release {
+        Release {
+            version: version.into(),
+            tag: format!("v{version}"),
+            published_at: "2026-12-01T00:00:00Z".into(),
+            notes_url: format!("https://github.com/kumikit/kumikit/releases/tag/v{version}"),
+            notes: None,
+            protocol: kumikit_protocol::PROTOCOL_VERSION.to_string(),
+            data_schema,
+            seed_core: None,
+            assets,
+        }
+    }
 
     struct Capture(Vec<String>);
     impl Out for Capture {
@@ -384,8 +330,8 @@ mod tests {
         let archive = make_archive(dir.path(), payload);
         let archive_bytes = std::fs::read(&archive).unwrap();
 
-        let mut core = BTreeMap::new();
-        core.insert(
+        let mut assets = BTreeMap::new();
+        assets.insert(
             current_target().to_owned(),
             ReleaseAsset {
                 url: file_url(&archive),
@@ -394,18 +340,16 @@ mod tests {
                 format: "tar.gz".into(),
             },
         );
-        let manifest = ReleaseManifest {
-            format: RELEASE_MANIFEST_FORMAT,
-            version: "0.2.0".into(),
-            tag: "v0.2.0".into(),
-            published_at: "2026-11-25T00:00:00Z".into(),
-            notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.2.0".into(),
-            notes: None,
-            channel: None,
+        // The channel's desktop is newer: `kumikit update` reads only the core entry.
+        let mut manifest =
+            ReleaseManifest::single(Product::Core, core_release("0.2.0", None, assets));
+        manifest.desktop = Some(Release {
+            tag: "desktop-v0.9.0".into(),
+            seed_core: Some("0.2.0".into()),
             data_schema: None,
-            core,
-            desktop: BTreeMap::new(),
-        };
+            assets: BTreeMap::new(),
+            ..core_release("0.9.0", None, BTreeMap::new())
+        });
         let (json, sig) = sign_manifest(&manifest, &key).unwrap();
         let manifest_path = dir.path().join("release.json");
         std::fs::write(&manifest_path, &json).unwrap();
@@ -488,8 +432,8 @@ mod tests {
         let payload = b"#!/bin/sh\necho stable-binary\n";
         let archive = make_archive(dir.path(), payload);
         let archive_bytes = std::fs::read(&archive).unwrap();
-        let mut core = BTreeMap::new();
-        core.insert(
+        let mut assets = BTreeMap::new();
+        assets.insert(
             current_target().to_owned(),
             ReleaseAsset {
                 url: file_url(&archive),
@@ -499,18 +443,8 @@ mod tests {
             },
         );
         let readable = kumikit_kernel::store::DATA_SCHEMA;
-        let manifest = ReleaseManifest {
-            format: RELEASE_MANIFEST_FORMAT,
-            version: "0.2.0".into(),
-            tag: "v0.2.0".into(),
-            published_at: "2026-12-01T00:00:00Z".into(),
-            notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.2.0".into(),
-            notes: None,
-            channel: Some(ReleaseChannel::Stable),
-            data_schema: Some(readable),
-            core,
-            desktop: BTreeMap::new(),
-        };
+        let manifest =
+            ReleaseManifest::single(Product::Core, core_release("0.2.0", Some(readable), assets));
         let (json, sig) = sign_manifest(&manifest, &key).unwrap();
         let manifest_path = dir.path().join("release.json");
         std::fs::write(&manifest_path, &json).unwrap();
@@ -609,7 +543,7 @@ mod tests {
     }
 
     #[test]
-    fn appimage_target_requires_exe_inside_appdir() {
+    fn a_kumikit_inside_an_appimage_is_found() {
         let dir = tempfile::tempdir().unwrap();
         let appdir = dir.path().join("mount");
         let bin_dir = appdir.join("usr/bin");
@@ -625,87 +559,8 @@ mod tests {
             "APPDIR" => Some(appdir.to_string_lossy().into_owned()),
             _ => None,
         };
-        assert_eq!(
-            appimage_update_target(&inside, &env, "x86_64-unknown-linux-gnu"),
-            Some((appimage.clone(), "linux-x86_64-appimage"))
-        );
-        assert_eq!(
-            appimage_update_target(&outside, &env, "x86_64-unknown-linux-gnu"),
-            None
-        );
-        assert_eq!(
-            appimage_update_target(&inside, &env, "aarch64-apple-darwin"),
-            None
-        );
-    }
-
-    #[tokio::test]
-    async fn self_update_appimage_verifies_and_replaces_appimage_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let (key, _) = SigningKey::generate().unwrap();
-        let new_image_bytes = b"#!/bin/sh\necho new-appimage\n";
-        let source_image = dir.path().join("Kumikit-0.2.0.AppImage");
-        std::fs::write(&source_image, new_image_bytes).unwrap();
-
-        let mut desktop = BTreeMap::new();
-        desktop.insert(
-            "linux-x86_64-appimage".to_owned(),
-            ReleaseAsset {
-                url: file_url(&source_image),
-                sha256: sha256_bytes_hex(new_image_bytes),
-                size: new_image_bytes.len() as u64,
-                format: "appimage".into(),
-            },
-        );
-        let manifest = ReleaseManifest {
-            format: RELEASE_MANIFEST_FORMAT,
-            version: "0.2.0".into(),
-            tag: "v0.2.0".into(),
-            published_at: "2026-11-27T00:00:00Z".into(),
-            notes_url: "https://github.com/kumikit/kumikit/releases/tag/v0.2.0".into(),
-            notes: None,
-            channel: None,
-            data_schema: None,
-            core: BTreeMap::new(),
-            desktop,
-        };
-        let (json, sig) = sign_manifest(&manifest, &key).unwrap();
-        let manifest_path = dir.path().join("release.json");
-        std::fs::write(&manifest_path, &json).unwrap();
-        std::fs::write(dir.path().join("release.json.sig"), &sig).unwrap();
-
-        let client =
-            ReleaseClient::with_config(Fetcher::default(), file_url(&manifest_path), key.public());
-        let appimage_path = dir.path().join("Kumikit.AppImage");
-        std::fs::write(&appimage_path, b"old-appimage").unwrap();
-        let core_target = Target {
-            data_dir: dir.path().join("data"),
-            address: dir
-                .path()
-                .join("no-core.sock")
-                .to_string_lossy()
-                .into_owned(),
-        };
-
-        let mut out = Capture(Vec::new());
-        self_update_appimage_with(
-            &client,
-            "0.1.0",
-            "linux-x86_64-appimage",
-            &appimage_path,
-            &core_target,
-            UpdateOptions {
-                check: false,
-                yes: true,
-                wait_idle: false,
-                force: false,
-                channel: None,
-                allow_downgrade: false,
-            },
-            &mut out,
-        )
-        .await
-        .unwrap();
-        assert_eq!(std::fs::read(&appimage_path).unwrap(), new_image_bytes);
+        assert!(in_appimage(&inside, &env));
+        assert!(!in_appimage(&outside, &env));
+        assert!(!in_appimage(&inside, &|_| None));
     }
 }

@@ -75,7 +75,7 @@
   {#if conn && conn.status !== 'ready'}
     <div class="banner" role={conn.status === 'reconnecting' || conn.status === 'connecting' ? 'status' : 'alert'} data-core={conn.id}>
       {#if conn.status === 'mismatch'}
-        <span>{conn.error}. This window and {conn.label} run different versions of Kumikit.</span>
+        <span>{conn.error}. This window and {conn.label} speak different protocol versions.</span>
         {#if conn.kind === 'local'}
           <button type="button" class="kk-button" onclick={() => kernel.commands.run('core.restart')}>Restart the core</button>
         {/if}

@@ -1,6 +1,6 @@
-//! Build script: stamps the release version (`KUMIKIT_RELEASE_VERSION`, falling back to
-//! `CARGO_PKG_VERSION`) into `KUMIKIT_APP_VERSION` so `kumikit`, `core.hello`, and the
-//! desktop shell all report the exact release version.
+//! Build script: stamps the core's release version (`KUMIKIT_RELEASE_VERSION`, falling back
+//! to `CARGO_PKG_VERSION`) into `KUMIKIT_CORE_VERSION`, so `kumikit --version`, `core.hello`
+//! and updates report the exact release. The desktop has its own version (ADR 0053).
 
 fn main() {
     println!("cargo:rerun-if-env-changed=KUMIKIT_RELEASE_VERSION");
@@ -12,5 +12,5 @@ fn main() {
     } else {
         version
     };
-    println!("cargo:rustc-env=KUMIKIT_APP_VERSION={effective}");
+    println!("cargo:rustc-env=KUMIKIT_CORE_VERSION={effective}");
 }

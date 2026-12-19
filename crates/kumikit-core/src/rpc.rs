@@ -94,7 +94,7 @@ impl ServerInfo {
     /// Info for this process and machine.
     pub fn current() -> Self {
         ServerInfo {
-            version: kumikit_protocol::APP_VERSION.to_owned(),
+            version: crate::VERSION.to_owned(),
             name: crate::paths::host_name(),
             os: std::env::consts::OS.to_owned(),
             shutdown: Arc::new(Notify::new()),

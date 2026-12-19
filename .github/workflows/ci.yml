@@ -785,7 +785,7 @@ jobs:
           ext=""; [ "$RUNNER_OS" = Windows ] && ext=.exe
           mkdir -p crates/kumikit-shell/binaries
           cp "target/release/kumikit$ext" "crates/kumikit-shell/binaries/kumikit-$triple$ext"
-      # As release.yml does, with a pre-release version so the package version rules are
+      # As release-desktop.yml does, with a pre-release version so the package version rules are
       # checked on every installer change, not first at the next nightly.
       - run: node scripts/package-version.mjs tauri-config v0.0.0-ci.${{ github.run_number }} crates/kumikit-shell/tauri.version.conf.json
       - run: npx -y @tauri-apps/cli@2.12.5 build --config tauri.bundle.conf.json --config tauri.version.conf.json --bundles ${{ matrix.bundles }}

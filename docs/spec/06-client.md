@@ -30,8 +30,8 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   override detection. On undecorated Linux stacking desktops, thin edge strips call
   `startResizeDragging` while not maximized.
 - **Local core.** The shell reaches the local core the way it reaches an SSH core: it runs
-  the core binary bundled with it (never one from `PATH`) as `kumikit bridge --start
-  --socket <address> --bundled-plugins <dir> --exit-when-idle-ms 2000`, without a window,
+  the user's installed core ([The local core](#the-local-core)), never one from `PATH`, as
+  `kumikit bridge --start --socket <address> --exit-when-idle-ms 2000`, without a window,
   and the connection is the bridge's stdio ([02](02-protocol.md#starting-a-core)). The
   bridge starts the core detached when none answers, so running agent turns keep going
   when the window closes. When the core refuses to start, the connection closes with the
@@ -190,7 +190,8 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
 The shell holds the client data directory ([01](01-architecture.md#data-directories)) and
 puts the webview's storage inside it. For tests and development, environment variables
 override the defaults: `KUMIKIT_SOCKET` (the local address), `KUMIKIT_CORE_DATA_DIR`,
-`KUMIKIT_CLIENT_DATA_DIR`, `KUMIKIT_CORE_BIN` (the core binary to start),
+`KUMIKIT_CLIENT_DATA_DIR`, `KUMIKIT_CORE_BIN` (the core binary to start, with no
+seeding), `KUMIKIT_CORE_INSTALL_DIR` (where the seed core is installed and run from),
 `KUMIKIT_LOCAL_IDLE_EXIT_MS` (idle-exit grace in milliseconds for the desktop-started
 local core, or `0`/`off` to disable), `KUMIKIT_SSH`
 (the `ssh` program), `KUMIKIT_CLIENT_SECRETS=file`, `KUMIKIT_DEFAULT_REGISTRY` (the
@@ -204,6 +205,39 @@ and the shell prints `ui-connected` once the UI kernel's first connection is up.
 When a WebDriver starts the app on Windows (msedgedriver sets `WEBVIEW2_USER_DATA_FOLDER`
 or `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`), the shell leaves the webview's folder and
 arguments to the driver, so the driver can attach.
+
+### The local core
+
+The desktop app and the core are separate programs with their own versions and updates
+([ADR 0053](../decisions/0053-core-and-client-release-independently.md)). The installers
+bundle a **seed core** ([10](10-distribution.md#seed-core)) only to install one the first
+time; the desktop never runs the bundled copy and never updates the core.
+
+- **Where it lives.** `~/.local/bin/kumikit` with its core plugins in
+  `~/.local/share/kumikit/core-plugins/` on Linux and macOS;
+  `%LOCALAPPDATA%\Programs\kumikit\kumikit.exe` with `core-plugins\` next to it on
+  Windows. `KUMIKIT_CORE_INSTALL_DIR` puts the binary elsewhere (its plugins go to
+  `<dir>/../share/kumikit/core-plugins/` when the directory is named `bin`, else to
+  `core-plugins/` inside it). These are
+  the places `kumikit remote install` and the CLI archives use, so the core the desktop
+  runs is the one on the user's `PATH`, and it finds its own plugins: the shell passes no
+  `--bundled-plugins`.
+- **Seeding.** Before it connects to the local core (and before the **Cores** view runs
+  `kumikit remote`), the shell runs `<installed> --version`. When nothing is installed, or
+  the installed core is older than the seed, it copies the seed's plugins, then the seed
+  binary, each through a temporary file and a rename (on Windows a running `kumikit.exe`
+  is first renamed aside). A newer installed core, or one whose version cannot be read, is
+  left alone. So the seed is a floor: a desktop update that brings a newer protocol also
+  brings a core that speaks it, which the **Restart the core** action of a `mismatch`
+  connection then starts. A seed that cannot be installed closes the connection with the
+  reason.
+- **Updates.** The installed core updates itself (`core.update.*`,
+  [10](10-distribution.md#application-updates)), offered in the **Cores** view; the
+  desktop's own updater replaces only the app and leaves the core running.
+- **Developer override.** `KUMIKIT_CORE_BIN` names a core binary to run as it is: nothing
+  is seeded, and `KUMIKIT_BUNDLED_CORE_PLUGINS`, when set, is passed as
+  `--bundled-plugins`. Without it, a build that bundles no seed (`cargo run`) runs the
+  installed core, and reports a missing core when there is none.
 
 ## UI kernel (Svelte, `web/kernel`)
 

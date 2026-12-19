@@ -1,9 +1,10 @@
 #!/bin/sh
-# Starts the AppImage under Xvfb and checks that it works end to end: the shell starts
-# its bundled core only when the UI kernel's JavaScript asks for a connection, so a core
-# that comes up with the bundled provider-acp enabled means WebKit loaded and ran the UI,
-# and the AppImage's resources were found. Needs xvfb-run and a kumikit binary for the
-# check (any build; it only talks to the core).
+# Starts the AppImage under Xvfb and checks that it works end to end: the shell installs
+# its bundled seed core (and core plugins) for the user and starts that installed core
+# only when the UI kernel's JavaScript asks for a connection, so a core that comes up with
+# the bundled provider-acp enabled means WebKit loaded and ran the UI, the AppImage's
+# resources were found and the seed install worked (ADR 0053). Needs xvfb-run and a
+# kumikit binary for the check (any build; it only talks to the core).
 # Usage: sh scripts/smoke-appimage.sh <file.AppImage> <kumikit binary>
 set -eu
 app=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
@@ -17,6 +18,8 @@ cleanup() {
 }
 trap cleanup EXIT
 export KUMIKIT_SOCKET="$work/s.sock" KUMIKIT_CORE_DATA_DIR="$work/core" KUMIKIT_CLIENT_DATA_DIR="$work/client"
+# Where the seed core is installed: a bin/ directory, so its plugins go to share/kumikit.
+export KUMIKIT_CORE_INSTALL_DIR="$work/bin"
 # No FUSE needed: the runtime extracts itself.
 export APPIMAGE_EXTRACT_AND_RUN=1
 # CLI arguments forward directly to the bundled kumikit binary without needing a display.
@@ -34,6 +37,10 @@ until "$kumikit" plugin list --socket "$KUMIKIT_SOCKET" --data-dir "$work/none" 
   fi
   sleep 0.5
 done
+# The core runs from its install, with its plugins next to it, not from the AppImage.
+test -x "$work/bin/kumikit"
+ls "$work/share/kumikit/core-plugins/"*.kkp >/dev/null
+"$work/bin/kumikit" --version | grep -q "^kumikit "
 # Verify the AppImage CLI itself can also talk to the running core.
 "$app" plugin list --socket "$KUMIKIT_SOCKET" --data-dir "$work/none" | grep -q "kumikit.provider-acp .* enabled"
-echo "AppImage smoke test ok: the UI connected, CLI forwarding works, and the bundled core and plugins work"
+echo "AppImage smoke test ok: the UI connected, the seed core was installed and runs, CLI forwarding works"

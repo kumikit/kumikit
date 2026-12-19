@@ -1,0 +1,398 @@
+name: Release desktop
+
+# The desktop app's release train (ADR 0053, docs/spec/10-distribution.md#release-channels):
+# a `desktop-vX.Y.Z` or `desktop-vX.Y.0-nightly.YYYYMMDD` tag builds the installers and
+# publishes the desktop's entry in its channel's signed manifest. The installers bundle an
+# already released core to seed a first install: the one pinned in
+# crates/kumikit-shell/seed-core.toml, or the `seed_core` input (nightlies). It is downloaded
+# and checked against that core's signed manifest, never rebuilt here.
+on:
+  push:
+    tags:
+      - 'desktop-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing desktop-v* tag to build and publish installers for'
+        required: true
+        type: string
+      seed_core:
+        description: 'Core version to bundle (default: crates/kumikit-shell/seed-core.toml)'
+        required: false
+        type: string
+  # Called by nightly.yml after it tags main (tags pushed with GITHUB_TOKEN start no workflow).
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Existing desktop-v* tag to build and publish installers for'
+        required: true
+        type: string
+      seed_core:
+        description: 'Core version to bundle (default: crates/kumikit-shell/seed-core.toml)'
+        required: false
+        type: string
+    secrets:
+      KUMIKIT_SIGNING_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  seed:
+    # Resolves the tag and the seed core, downloads the seed core's archives and checks
+    # them against its signed release.json (protocol and hashes), and builds the release
+    # tool the publish job uses, from this desktop's commit.
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      seed: ${{ steps.plan.outputs.seed }}
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
+    steps:
+      - name: Resolve release tag
+        id: tag
+        run: |
+          tag="${{ inputs.tag || github.ref_name }}"
+          case "$tag" in
+            desktop-v[0-9]*) ;;
+            *)
+              echo "::error::A desktop release tag is desktop-vX.Y.Z[-pre], got: $tag"
+              exit 1
+              ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+
+      - name: Plan versions
+        id: plan
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          SEED_INPUT: ${{ inputs.seed_core }}
+        run: |
+          set -euo pipefail
+          seed="${SEED_INPUT#v}"
+          if [ -z "$seed" ]; then
+            seed=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/kumikit-shell/seed-core.toml)
+          fi
+          [ -n "$seed" ] || { echo "::error::No seed core version"; exit 1; }
+          {
+            echo "tag=$TAG"
+            echo "version=${TAG#desktop-v}"
+            echo "seed=$seed"
+          } >> "$GITHUB_OUTPUT"
+          echo "Desktop ${TAG#desktop-v} bundles core $seed"
+
+      - run: rustup show active-toolchain
+      - run: sudo apt-get update && sudo apt-get install -y mold
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-desktop-tool
+
+      - name: Build the release tool
+        run: cargo build --locked --release -p kumikit-registry-tool
+
+      - name: Download and check the seed core
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SEED: ${{ steps.plan.outputs.seed }}
+          KUMIKIT_SIGNING_KEY: ${{ secrets.KUMIKIT_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p seed-dl
+          gh release download "v$SEED" --repo "$GITHUB_REPOSITORY" --dir seed-dl \
+            --pattern release.json --pattern release.json.sig \
+            --pattern "kumikit-v$SEED-x86_64-unknown-linux-gnu.tar.gz" \
+            --pattern "kumikit-v$SEED-aarch64-apple-darwin.tar.gz" \
+            --pattern "kumikit-v$SEED-x86_64-pc-windows-msvc.zip"
+          # Its signature, its protocol (this desktop's) and every archive's hash.
+          target/release/kumikit-registry release-seed --manifest seed-dl/release.json --assets-dir seed-dl
+          for t in x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-pc-windows-msvc; do
+            mkdir -p "seed/$t"
+            case "$t" in
+              *windows*) unzip -q "seed-dl/kumikit-v$SEED-$t.zip" -d "seed/$t" ;;
+              *) tar -xzf "seed-dl/kumikit-v$SEED-$t.tar.gz" -C "seed/$t" ;;
+            esac
+            ls "seed/$t" "seed/$t/core-plugins"
+          done
+          mkdir -p tool
+          cp target/release/kumikit-registry tool/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seed-core
+          path: seed
+          retention-days: 1
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-tool
+          path: tool
+          retention-days: 1
+          if-no-files-found: error
+
+  bundle:
+    needs: seed
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.seed.outputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # The UI only: the core plugins come with the seed core.
+      - name: Assemble OS-independent UI bundle
+        run: node scripts/bundle.mjs
+        env:
+          KUMIKIT_SKIP_CORE_PLUGINS: '1'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-bundle
+          path: target/bundle
+          retention-days: 1
+
+  installers:
+    needs: [seed, bundle]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Build Linux installers on Ubuntu 22.04 so the AppImage runs on glibc 2.35 and newer.
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,rpm,appimage
+            bin_ext: ''
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: app,dmg
+            bin_ext: ''
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+            bin_ext: .exe
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ needs.seed.outputs.tag }}
+      VERSION: ${{ needs.seed.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.seed.outputs.tag }}
+
+      - name: Verify toolchain
+        run: |
+          rustup show active-toolchain
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          if [ "$host" != "${{ matrix.target }}" ]; then
+            echo "::error::Expected host ${{ matrix.target }}, got $host"
+            exit 1
+          fi
+
+      - if: runner.os == 'Linux'
+        name: Install Linux WebKitGTK and packaging dependencies
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev rpm squashfs-tools file patchelf xvfb
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-installer-${{ matrix.target }}
+          workspaces: |
+            crates/kumikit-shell -> ../../target
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ui-bundle
+          path: target/bundle
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: seed-core
+          path: seed
+
+      - name: Bundle the seed core and its plugins
+        env:
+          TARGET: ${{ matrix.target }}
+          BIN_EXT: ${{ matrix.bin_ext }}
+        run: |
+          set -euo pipefail
+          mkdir -p crates/kumikit-shell/binaries target/bundle/core-plugins
+          cp "seed/$TARGET/kumikit${BIN_EXT}" "crates/kumikit-shell/binaries/kumikit-${TARGET}${BIN_EXT}"
+          chmod +x "crates/kumikit-shell/binaries/kumikit-${TARGET}${BIN_EXT}"
+          cp seed/"$TARGET"/core-plugins/*.kkp target/bundle/core-plugins/
+          "crates/kumikit-shell/binaries/kumikit-${TARGET}${BIN_EXT}" --version
+
+      # tauri.conf.json carries a placeholder version; the packages carry the release's.
+      - name: Write the release version for the installers
+        run: node scripts/package-version.mjs tauri-config "v$VERSION" crates/kumikit-shell/tauri.version.conf.json
+
+      # Tauri builds the client workspace; .cargo/config.toml keeps its output in ./target.
+      - name: Build desktop installers
+        run: npx -y @tauri-apps/cli@2.12.5 build --config tauri.bundle.conf.json --config tauri.version.conf.json --bundles ${{ matrix.bundles }}
+        working-directory: crates/kumikit-shell
+        # linuxdeploy is itself an AppImage; run it without FUSE.
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          KUMIKIT_RELEASE_VERSION: ${{ needs.seed.outputs.version }}
+
+      - if: runner.os == 'Linux'
+        name: AppImage repack and smoke test (installs the seed core)
+        run: |
+          set -euo pipefail
+          img=$(ls target/release/bundle/appimage/*.AppImage)
+          node scripts/repack-appimage.mjs "$img"
+          sh scripts/smoke-appimage.sh "$img" "seed/x86_64-unknown-linux-gnu/kumikit"
+
+      - if: runner.os == 'Linux'
+        name: Set and check the Linux package versions
+        run: sh scripts/set-package-versions.sh "v$VERSION" target/release/bundle
+
+      - name: Check installer size budgets
+        run: node scripts/check-installer-size.mjs target/release/bundle
+
+      - name: Stage release installers
+        run: |
+          set -euo pipefail
+          mkdir -p dist-installers
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            cp target/release/bundle/deb/*.deb "dist-installers/Kumikit-v${VERSION}-x86_64.deb"
+            cp target/release/bundle/rpm/*.rpm "dist-installers/Kumikit-v${VERSION}-x86_64.rpm"
+            cp target/release/bundle/appimage/*.AppImage "dist-installers/Kumikit-v${VERSION}-x86_64.AppImage"
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            cp target/release/bundle/dmg/*.dmg "dist-installers/Kumikit-v${VERSION}-aarch64.dmg"
+            app_name=$(basename target/release/bundle/macos/*.app)
+            tar -C target/release/bundle/macos -czf "dist-installers/Kumikit-v${VERSION}-aarch64.app.tar.gz" "$app_name"
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            cp target/release/bundle/nsis/*-setup.exe "dist-installers/Kumikit-v${VERSION}-x86_64-setup.exe"
+          fi
+          ls -lh dist-installers/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.target }}
+          path: dist-installers/*
+          if-no-files-found: error
+
+  publish:
+    needs: [seed, installers]
+    runs-on: ubuntu-24.04
+    # One manifest publish at a time; the script also retries a raced push.
+    concurrency:
+      group: release-manifest
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ needs.seed.outputs.tag }}
+      VERSION: ${{ needs.seed.outputs.version }}
+      SEED: ${{ needs.seed.outputs.seed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.seed.outputs.tag }}
+          path: src
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: release-assets
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-tool
+          path: tools
+
+      - name: Generate and sign the desktop's release.json
+        env:
+          KUMIKIT_SIGNING_KEY: ${{ secrets.KUMIKIT_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          chmod +x tools/kumikit-registry
+          ./tools/kumikit-registry release-manifest \
+            --product desktop \
+            --version "$VERSION" \
+            --seed-core "$SEED" \
+            --assets-dir release-assets \
+            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}" \
+            --notes-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}" \
+            --out-dir release-assets
+          ls -la release-assets/release.json*
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cd release-assets
+          LC_ALL=C sha256sum *.deb *.rpm *.AppImage *.dmg *.app.tar.gz *.exe release.json* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/*.deb
+            release-assets/*.rpm
+            release-assets/*.AppImage
+            release-assets/*.dmg
+            release-assets/*.app.tar.gz
+            release-assets/*.exe
+            release-assets/release.json
+            release-assets/SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          notes=$(printf '%s\n' \
+            "The Kumikit desktop app ${VERSION}. On first run it installs the Kumikit core it bundles (core ${SEED}) for you; from then on that core updates itself, separately from the app." \
+            "" \
+            "### Installers (unsigned OS packages; Ed25519-signed release manifest)" \
+            "- **Linux (x86_64):** \`Kumikit-v${VERSION}-x86_64.deb\`, \`Kumikit-v${VERSION}-x86_64.rpm\`, \`Kumikit-v${VERSION}-x86_64.AppImage\`" \
+            "- **macOS (Apple Silicon):** \`Kumikit-v${VERSION}-aarch64.dmg\`, \`Kumikit-v${VERSION}-aarch64.app.tar.gz\`" \
+            "- **Windows (x86_64):** \`Kumikit-v${VERSION}-x86_64-setup.exe\`" \
+            "" \
+            "- \`release.json\` & \`release.json.sig\`: this desktop release in the Ed25519-signed manifest format" \
+            "- \`SHA256SUMS.txt\`: SHA-256 checksums for every asset (also attested via GitHub build provenance)" \
+            "" \
+            "The bundled core, the CLI and the kits: [core ${SEED}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/v${SEED}).")
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" release-assets/* --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes "$notes"
+          else
+            # Nightlies are pre-releases and never "latest"; a stable desktop release is the
+            # repository's latest release, what most people download (ADR 0044).
+            case "$VERSION" in
+              *-*) extra_flags="--prerelease --latest=false" ;;
+              *) extra_flags="--latest" ;;
+            esac
+            # shellcheck disable=SC2086
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" release-assets/* \
+              --title "Kumikit desktop ${VERSION}" \
+              --notes "$notes" \
+              $extra_flags
+          fi
+
+      - name: Merge into the channel's signed manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KUMIKIT_SIGNING_KEY: ${{ secrets.KUMIKIT_SIGNING_KEY }}
+        run: sh src/scripts/publish-manifest.sh tools/kumikit-registry release-assets/release.json "$VERSION"

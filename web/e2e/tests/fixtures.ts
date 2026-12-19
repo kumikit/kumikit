@@ -150,20 +150,34 @@ function createSignedReleaseFixture(work: string): {
   writeFileSync(assetPath, newPayload);
   const assetSha = createHash('sha256').update(newPayload).digest('hex');
 
+  // Format 2 (ADR 0053): the channel's latest core and desktop, each with its own version.
+  // The desktop reads only its own entry; the newer core here is not an update for it.
   const manifest = {
-    format: 1,
-    version: '0.1.0-m8',
-    tag: 'v0.1.0-m8',
-    publishedAt: '2026-11-25T00:00:00Z',
-    notesUrl: 'https://github.com/kumikit/kumikit/releases/tag/v0.1.0-m8',
-    notes: 'Signed updates and SSH remote sync.',
-    core: {},
+    format: 2,
+    channel: 'stable',
+    core: {
+      version: '0.9.0',
+      tag: 'v0.9.0',
+      publishedAt: '2026-11-25T00:00:00Z',
+      notesUrl: 'https://github.com/kumikit/kumikit/releases/tag/v0.9.0',
+      protocol: '0.1',
+      assets: {},
+    },
     desktop: {
-      'linux-x86_64-appimage': {
-        url: `file://${assetPath}`,
-        sha256: assetSha,
-        size: Buffer.byteLength(newPayload),
-        format: 'appimage',
+      version: '0.1.0-m8',
+      tag: 'desktop-v0.1.0-m8',
+      publishedAt: '2026-11-25T00:00:00Z',
+      notesUrl: 'https://github.com/kumikit/kumikit/releases/tag/desktop-v0.1.0-m8',
+      notes: 'Signed updates and SSH remote sync.',
+      protocol: '0.1',
+      seedCore: '0.9.0',
+      assets: {
+        'linux-x86_64-appimage': {
+          url: `file://${assetPath}`,
+          sha256: assetSha,
+          size: Buffer.byteLength(newPayload),
+          format: 'appimage',
+        },
       },
     },
   };

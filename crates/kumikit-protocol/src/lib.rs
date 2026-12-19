@@ -20,4 +20,4 @@ pub use event::{
 };
 pub use methods::{Method, NotificationMethod};
 pub use topic::Topic;
-pub use version::{APP_VERSION, PROTOCOL_VERSION, ProtocolVersion};
+pub use version::{PROTOCOL_VERSION, ProtocolVersion};

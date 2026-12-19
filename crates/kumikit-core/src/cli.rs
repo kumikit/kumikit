@@ -108,7 +108,7 @@ impl Rpc {
         rpc.request(
             "core.hello",
             json!({"protocol": PROTOCOL_VERSION.to_string(),
-                   "client": {"name": "kumikit-cli", "version": kumikit_protocol::APP_VERSION}}),
+                   "client": {"name": "kumikit-cli", "version": crate::VERSION}}),
         )
         .await
         .map_err(rpc_err)
