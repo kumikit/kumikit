@@ -25,6 +25,7 @@ use crate::lock::DataDirLock;
 
 mod authoring;
 mod registry;
+pub mod remote;
 mod update;
 pub use authoring::{EntryOptions, docs, init, registry_entry, skill};
 pub use registry::{

@@ -78,13 +78,14 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   command?, autoSync? })` (checks it with a `core.hello` over its own connection),
   `profile_update_ssh({ name, autoSync })` (updates an SSH profile's auto-sync preference),
   `profile_remove(name)` (revokes its own device on the core if it can reach it within 2 s,
-  then forgets the token and profile), and the SSH remote sync commands
-  ([ADR 0032](../decisions/0032-ssh-remote-core-sync.md)): `ssh_probe({ profile? | destination? })`
-  (inspects remote OS/arch and installed `kumikit` version over `ssh`) and
-  `ssh_sync({ profile? | destination?, ifIdle? })` (downloads and verifies the matching `kumikit`
-  archive locally from the signed release manifest, checks remote `core.activity` before stopping
-  an older core, streams the archive over `ssh` `stdin` to `$HOME/.local/bin/kumikit`, and starts
-  the remote core if needed).
+  then forgets the token and profile), and the SSH install commands
+  `ssh_probe({ profile? | destination? })` and `ssh_sync({ profile? | destination?, ifIdle? })`.
+  These two resolve a saved profile to its destination and run the bundled `kumikit remote
+  probe|install <destination> --json`
+  ([10](10-distribution.md#remote-installation)), with `KUMIKIT_SSH` set to the shell's `ssh`
+  and `--cache-dir <client data>/remote-cache`; `ifIdle: false` adds `--force`. The CLI does
+  the work; after an install, a saved profile on the default command is pointed at
+  `$HOME/.local/bin/kumikit bridge --start`.
   After a profile is added the webview never sees its address again.
 - **Application updates** ([ADR 0031](../decisions/0031-signed-release-manifest-and-updates.md)):
   `app_update_info` (current stamped version, target triple, install kind, whether in-place

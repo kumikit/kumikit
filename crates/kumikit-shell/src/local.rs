@@ -383,8 +383,14 @@ mod tests {
         };
         assert_eq!(
             bare.bridge_args(),
-            ["bridge", "--start", "--no-self-update", "--socket", "/tmp/s.sock"]
-                .map(OsString::from)
+            [
+                "bridge",
+                "--start",
+                "--no-self-update",
+                "--socket",
+                "/tmp/s.sock"
+            ]
+            .map(OsString::from)
         );
     }
 

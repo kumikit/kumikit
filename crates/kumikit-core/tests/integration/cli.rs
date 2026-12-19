@@ -593,6 +593,51 @@ async fn bridge_start_passes_options_ends_with_the_core_and_explains_refusals() 
     .await;
 }
 
+/// `kumikit remote probe --json` prints exactly one JSON line, the result or an error,
+/// which is what clients read; `KUMIKIT_SSH` picks the `ssh` program.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_probe_answers_in_one_json_line() {
+    use std::os::unix::fs::PermissionsExt;
+    within(async {
+        let dirs = Dirs::new();
+        let ssh = dirs.root().join("fake-ssh");
+        std::fs::write(
+            &ssh,
+            "#!/bin/sh\nprintf 'OS=Linux\\nARCH=x86_64\\nBIN=/home/me/.local/bin/kumikit\\nVER=kumikit 0.0.1\\n'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let run = |args: &'static [&'static str]| {
+            let ssh = ssh.clone();
+            async move {
+                let out = tokio::process::Command::new(env!("CARGO_BIN_EXE_kumikit"))
+                    .args(args)
+                    .env("KUMIKIT_SSH", &ssh)
+                    .stdin(Stdio::null())
+                    .output()
+                    .await
+                    .unwrap();
+                (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
+            }
+        };
+
+        let (ok, stdout) = run(&["remote", "probe", "--json", "--", "devbox"]).await;
+        assert!(ok, "{stdout}");
+        let probe: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+        assert_eq!(probe["os"], "Linux");
+        assert_eq!(probe["target"], "x86_64-unknown-linux-gnu");
+        assert_eq!(probe["remoteVersion"], "0.0.1");
+        assert_eq!(probe["status"], "mismatch");
+
+        let (ok, stdout) = run(&["remote", "probe", "--json", "--", "-oProxyCommand=x"]).await;
+        assert!(!ok);
+        let error: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+        assert_eq!(error["error"]["code"], "invalid", "{stdout}");
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn theme_check_explains_problems_for_files_and_directories() {
     within(async {

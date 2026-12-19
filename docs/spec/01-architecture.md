@@ -47,7 +47,7 @@ crates/
   kumikit-kernel/        # domain model, event log, storage, secrets, processes, permissions
   kumikit-plugin-host/   # wasmtime component host, WIT bindings, sidecar host (later)
   kumikit-core/          # the `kumikit` binary: transports, auth, CLI
-  kumikit-shell/         # Tauri desktop shell: window, bridge, updater, SSH sync, client plugin store;
+  kumikit-shell/         # Tauri desktop shell: window, bridge, updater, SSH install, client plugin store;
                          #   the client Cargo workspace (own Cargo.lock)
 wit/                     # WIT packages of plugin API 0.6: kumikit:host, kumikit:plugin
 web/

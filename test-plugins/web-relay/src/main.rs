@@ -38,7 +38,7 @@ use kumikit_shell::connections::{
 };
 use kumikit_shell::profiles::{LOCAL, Profiles};
 use kumikit_shell::secrets::TokenStore;
-use kumikit_shell::ssh_sync::{self, SshTargetRequest};
+use kumikit_shell::ssh_install::{self, SshTargetRequest};
 use kumikit_shell::store::Store;
 use kumikit_shell::updater::{AppUpdater, UpdateApplyRequest};
 use serde::Deserialize;
@@ -61,6 +61,8 @@ struct Relay {
     connections: Connections,
     updater: AppUpdater,
     client_dir: PathBuf,
+    /// The built `kumikit`, which `/ssh/probe` and `/ssh/sync` run.
+    core_bin: PathBuf,
     updating: std::sync::atomic::AtomicBool,
     remote: Option<RemoteSide>,
 }
@@ -236,6 +238,7 @@ async fn main() -> Result<()> {
         connections,
         updater,
         client_dir: client,
+        core_bin: core_bin()?,
         updating: std::sync::atomic::AtomicBool::new(false),
         remote,
     });
@@ -637,14 +640,7 @@ async fn ssh_probe(
     State(r): State<Arc<Relay>>,
     axum::Json(p): axum::Json<SshTargetRequest>,
 ) -> Response {
-    match ssh_sync::probe(
-        &r.connections.ssh,
-        &r.connections.profiles,
-        r.updater.current_version(),
-        &p,
-    )
-    .await
-    {
+    match ssh_install::probe(&r.core_bin, &r.connections.ssh, &r.connections.profiles, &p).await {
         Ok(res) => axum::Json(res).into_response(),
         Err(e) => command_err(e),
     }
@@ -654,16 +650,11 @@ async fn ssh_sync(
     State(r): State<Arc<Relay>>,
     axum::Json(p): axum::Json<SshTargetRequest>,
 ) -> Response {
-    let release = match r.updater.release_client() {
-        Ok(c) => c,
-        Err(e) => return command_err(e),
-    };
-    match ssh_sync::sync(
+    match ssh_install::sync(
+        &r.core_bin,
         &r.connections.ssh,
         &r.connections.profiles,
-        release,
         &r.client_dir,
-        r.updater.current_version(),
         &p,
     )
     .await

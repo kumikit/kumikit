@@ -152,6 +152,12 @@ enum Command {
         #[arg(long)]
         data_dir: Option<PathBuf>,
     },
+    /// Install a core on another machine over the system `ssh`: the release is downloaded
+    /// and verified here, then streamed to `$HOME/.local/bin/kumikit` on the host.
+    Remote {
+        #[command(subcommand)]
+        action: RemoteAction,
+    },
     /// Manage core plugins (local .kkp files).
     Plugin {
         /// The core's socket (Linux, macOS) or pipe (Windows). Default: per platform.
@@ -162,6 +168,43 @@ enum Command {
         data_dir: Option<PathBuf>,
         #[command(subcommand)]
         action: PluginAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum RemoteAction {
+    /// Show the host's OS, architecture and installed `kumikit` version.
+    Probe {
+        /// `user@host`, a host name, or a Host from ~/.ssh/config.
+        destination: String,
+        /// Print one JSON line (for clients).
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install this version of `kumikit` (or --version) on the host and start its core.
+    Install {
+        /// `user@host`, a host name, or a Host from ~/.ssh/config.
+        destination: String,
+        /// The release to install. Default: this `kumikit`'s version.
+        #[arg(long)]
+        version: Option<String>,
+        /// The remote command that reaches a running core, to stop it before replacing
+        /// it. Default: `<installed kumikit> bridge`.
+        #[arg(long)]
+        bridge_command: Option<String>,
+        /// Stop a running remote core even if agents are working.
+        #[arg(long)]
+        force: bool,
+        /// Wait until remote agents are idle instead of refusing.
+        #[arg(long)]
+        wait_idle: bool,
+        /// Keep verified archives in this directory, to install on more hosts without
+        /// downloading again.
+        #[arg(long)]
+        cache_dir: Option<PathBuf>,
+        /// Print one JSON line (for clients); progress goes to stderr.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -503,6 +546,32 @@ fn main() -> Result<()> {
         Command::Mcp { socket } => {
             runtime.block_on(async { cli::mcp(&target(socket, None)?).await })
         }
+        Command::Remote { action } => runtime.block_on(async {
+            use cli::remote::{Action, InstallOptions, command};
+            match action {
+                RemoteAction::Probe { destination, json } => {
+                    command(&destination, Action::Probe, json).await
+                }
+                RemoteAction::Install {
+                    destination,
+                    version,
+                    bridge_command,
+                    force,
+                    wait_idle,
+                    cache_dir,
+                    json,
+                } => {
+                    let options = InstallOptions {
+                        version,
+                        bridge_command,
+                        force,
+                        wait_idle,
+                        cache_dir,
+                    };
+                    command(&destination, Action::Install(options), json).await
+                }
+            }
+        }),
         Command::Update {
             socket,
             check,

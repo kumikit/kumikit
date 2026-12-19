@@ -368,6 +368,41 @@ placeholders filled in at build time.
 
 All take `--socket` (and `devices` and `bridge` take `--data-dir`).
 
+### Remote installation
+
+`kumikit remote` installs a core on another machine over the system `ssh`
+([ADR 0032](../decisions/0032-ssh-remote-core-sync.md),
+[ADR 0053](../decisions/0053-core-and-client-release-independently.md)). The desktop app's
+**Cores** view runs the same commands through its bundled `kumikit`.
+
+- `kumikit remote probe <destination> [--json]` runs one `uname -s`, `uname -m` and
+  `kumikit --version` over `ssh` and reports the host's OS, architecture, release target,
+  the `kumikit` it found (on `PATH` or in `$HOME/.local/bin`) and its version, and a
+  status: `match`, `missing`, `mismatch` (another version than this `kumikit`) or
+  `unsupported` (no release for that platform).
+- `kumikit remote install <destination> [--version <v>] [--bridge-command <cmd>] [--force]
+  [--wait-idle] [--cache-dir <dir>] [--json]` installs this `kumikit`'s version (or
+  `--version`). It downloads the release for the host's target **on this machine** and
+  checks its signature and hash, as `kumikit update` does, so the host needs no internet
+  access. If a `kumikit` is already there, it stops the running core through
+  `--bridge-command` (default `<found kumikit> bridge`; `--start` is dropped so stopping
+  never starts one) behind the idle gate of `core.shutdown { ifIdle }`: it refuses while
+  agents work, waits with `--wait-idle`, stops anyway with `--force`. Then it streams the
+  archive over `ssh` stdin into `$HOME/.local/bin/kumikit` (bundled plugins into
+  `$HOME/.local/share/kumikit/core-plugins/`) and starts the core with
+  `$HOME/.local/bin/kumikit bridge --start`. `--cache-dir` keeps verified archives, to
+  install on several hosts with one download.
+
+`ssh` runs with `-T -o BatchMode=yes` (it never prompts), and `KUMIKIT_SSH` picks another
+`ssh` program. A destination that is empty, holds spaces or starts with `-` is refused.
+The remote scripts run under `sh -c` with no single quotes or globs inside, so they work
+with any login shell.
+
+With `--json`, stdout holds exactly one JSON line, the result or
+`{"error":{"code":"…","message":"…"}}`, and progress goes to stderr. Error codes:
+`invalid`, `unreachable`, `unsupported`, `unavailable` (no release), `untrusted` (failed
+verification), `busy` (agents are working) and `internal`. The command fails on an error.
+
 ## Updates
 
 - Updates are proposed, never applied silently. `kumikit plugin update` and the plugin
@@ -504,12 +539,11 @@ Kumikit publishes a signed `release.json` manifest (with a sibling `release.json
   core that way, because the desktop app updates it (until the desktop only seeds a core,
   [ADR 0053](../decisions/0053-core-and-client-release-independently.md)). So does a core
   in an AppImage or in a directory it cannot write (a system package).
-- **SSH remote sync.** When connecting over SSH to a machine where `kumikit` is missing or on a
-  different version ([ADR 0032](../decisions/0032-ssh-remote-core-sync.md)), the desktop app can
-  download and verify the matching `kumikit` archive locally and stream it over `ssh` into
-  `~/.local/bin/kumikit` (installing bundled `core-plugins/*.kkp` into
-  `~/.local/share/kumikit/core-plugins/`), checking remote `core.activity` before restarting an
-  older running core. Prompted by default, with optional per-profile or global auto-sync.
+- **SSH remote install.** When connecting over SSH to a machine where `kumikit` is missing or
+  on a different version, the desktop app offers to install its bundled core's version
+  there with `kumikit remote install` ([remote installation](#remote-installation)).
+  Prompted by default, with optional per-profile or global auto-sync. An installed core
+  then updates itself like any other (`core.update.apply` over the SSH bridge).
 
 ## Versioning
 

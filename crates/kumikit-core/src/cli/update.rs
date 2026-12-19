@@ -244,36 +244,68 @@ async fn stop_running_core(
         Ok(r) => r,
         Err(_) => return Ok(false),
     };
+    stop_core(&mut rpc, options.force, options.wait_idle, out).await?;
+    drop(rpc);
+    // Give the core a moment to exit and release its socket/file handles.
+    for _ in 0..40 {
+        if crate::transport::connect(&target.address).await.is_err() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Ok(true)
+}
+
+/// Stops the core at the other end of `rpc` cleanly, behind the idle gate of
+/// `core.shutdown { ifIdle }`: refuses with `conflict` while agents are working, waits for
+/// them with `wait_idle`, or stops anyway with `force`. Shared by `kumikit update` and
+/// `kumikit remote install`.
+pub(super) async fn stop_core(
+    rpc: &mut Rpc,
+    force: bool,
+    wait_idle: bool,
+    out: &mut dyn Out,
+) -> Result<(), UpdateError> {
+    use kumikit_protocol::ErrorCode;
     let mut announced_wait = false;
     loop {
-        let activity = rpc
-            .call::<CoreActivity>(&Empty {})
-            .await
-            .context("cannot query running core activity")?;
-        if activity.idle || options.force {
+        let activity = rpc.call::<CoreActivity>(&Empty {}).await.map_err(|e| {
+            UpdateError::new(
+                ErrorCode::Internal,
+                format!("cannot query the running core's activity: {}", e.message),
+            )
+        })?;
+        if activity.idle || force {
             match rpc
                 .call::<CoreShutdown>(&ShutdownParams {
-                    if_idle: (!options.force).then_some(true),
+                    if_idle: (!force).then_some(true),
                 })
                 .await
             {
-                Ok(_) => break,
-                Err(e)
-                    if e.data.code == kumikit_protocol::ErrorCode::Conflict
-                        && options.wait_idle =>
-                {
+                Ok(_) => return Ok(()),
+                Err(e) if e.data.code == ErrorCode::Conflict && wait_idle => {
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     continue;
                 }
-                Err(e) => bail!("cannot stop running core: {}", e.message),
+                Err(e) if e.data.code == ErrorCode::Conflict => {
+                    return Err(UpdateError::new(ErrorCode::Conflict, e.message));
+                }
+                Err(e) => {
+                    return Err(UpdateError::new(
+                        ErrorCode::Internal,
+                        format!("cannot stop the running core: {}", e.message),
+                    ));
+                }
             }
         }
-        if !options.wait_idle {
-            bail!(
-                "refusing to interrupt {} active turn(s) and {} queued message(s); re-run with --wait-idle or --force",
-                activity.active_turns,
-                activity.ready_queued
-            );
+        if !wait_idle {
+            return Err(UpdateError::new(
+                ErrorCode::Conflict,
+                format!(
+                    "refusing to interrupt {} active turn(s) and {} queued message(s); re-run with --wait-idle or --force",
+                    activity.active_turns, activity.ready_queued
+                ),
+            ));
         }
         if !announced_wait {
             out.line(&format!(
@@ -284,15 +316,6 @@ async fn stop_running_core(
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
-    drop(rpc);
-    // Give the core a moment to exit and release its socket/file handles.
-    for _ in 0..40 {
-        if crate::transport::connect(&target.address).await.is_err() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    Ok(true)
 }
 
 #[cfg(test)]
