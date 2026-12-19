@@ -279,13 +279,20 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev
       - uses: taiki-e/install-action@nextest
+      # Only this workspace: rust-cache keeps just the listed workspaces' dependencies when it
+      # saves, cleaning each one's target in turn, so two workspaces sharing ./target keep only
+      # what they have in common (#137).
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci-client
-          workspaces: |
-            . -> target
-            crates/kumikit-shell -> ../../target
+          workspaces: crates/kumikit-shell -> ../../target
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The core's dependencies (saved by the rust job), for building the core below.
+      - if: needs.changes.outputs.nightly-core == ''
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-core
+          save-if: false
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # The shell's integration tests start a real core, found next to the test binaries.
@@ -356,13 +363,17 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup show active-toolchain
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev zstd
+      # Restore only: the rust job saves the core workspace's dependencies and the client job
+      # the client's (one workspace per cache, #137).
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ci-debug
-          workspaces: |
-            . -> target
-            crates/kumikit-shell -> ../../target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: ci-core
+          save-if: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-client
+          workspaces: crates/kumikit-shell -> ../../target
+          save-if: false
       # The core is the latest nightly's when the core sources are its (ADR 0053); the
       # registry fixture builds without the kernel or wasmtime (01-architecture).
       - name: Build Linux debug test binaries and test plugins
@@ -437,13 +448,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup show active-toolchain
+      # Restore only, saved by the rust and client jobs (#137).
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ci-debug
-          workspaces: |
-            . -> target
-            crates/kumikit-shell -> ../../target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: ci-core
+          save-if: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-client
+          workspaces: crates/kumikit-shell -> ../../target
+          save-if: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -532,13 +546,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup show active-toolchain
+      # Restore only, saved by the rust and client jobs (#137).
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ci-debug
-          workspaces: |
-            . -> target
-            crates/kumikit-shell -> ../../target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: ci-core
+          save-if: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-client
+          workspaces: crates/kumikit-shell -> ../../target
+          save-if: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -625,13 +642,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup show active-toolchain
+      # Restore only, saved by the client job (#137).
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ci-debug
-          workspaces: |
-            . -> target
-            crates/kumikit-shell -> ../../target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: ci-client
+          workspaces: crates/kumikit-shell -> ../../target
+          save-if: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -652,10 +668,7 @@ jobs:
       - run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ci-debug
-          workspaces: |
-            . -> target
-            crates/kumikit-shell -> ../../target
+          shared-key: ci-core
           save-if: false
       - uses: actions/setup-node@v4
         with:
@@ -683,10 +696,7 @@ jobs:
       - run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ci-debug
-          workspaces: |
-            . -> target
-            crates/kumikit-shell -> ../../target
+          shared-key: ci-core
           save-if: false
       - uses: actions/setup-node@v4
         with:
@@ -704,13 +714,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup show active-toolchain
+      # The core workspace's release dependencies; footprint-desktop restores them.
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci-release
-          workspaces: |
-            . -> target
-            crates/kumikit-shell -> ../../target
-          save-if: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: sh scripts/footprint.sh
 
   footprint-desktop:
@@ -725,9 +733,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci-release
-          workspaces: |
-            . -> target
-            crates/kumikit-shell -> ../../target
+          save-if: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-release-client
+          workspaces: crates/kumikit-shell -> ../../target
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/download-artifact@v4
         with:
@@ -753,12 +763,12 @@ jobs:
       - run: rustup show active-toolchain
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev rpm squashfs-tools file patchelf xvfb
+      # Its own cache per runner image: build scripts built on ubuntu-latest may need a newer
+      # glibc than ubuntu-22.04 has. The core workspace only; the shell builds uncached.
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ci-release
-          workspaces: |
-            . -> target
-            crates/kumikit-shell -> ../../target
+          shared-key: ci-installers
+          key: ${{ matrix.os }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@v4
         with:
