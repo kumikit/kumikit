@@ -10,15 +10,15 @@ use std::time::Duration;
 
 use kumikit_protocol::PROTOCOL_VERSION;
 use kumikit_shell::local::{
-    CORE_BIN, Found, LOCAL_IDLE_EXIT_MS, LocalCore, LocalError, connect_or_start,
-    wait_until_stopped,
+    CORE_BIN, LOCAL_IDLE_EXIT_MS, LocalCore, LocalError, connect_or_start, wait_until_stopped,
 };
-use kumikit_shell::transport::Stream;
+use kumikit_shell::ssh::{SshStream, Stderr};
 use kumikit_shell::updater::{
     AppUpdater, DetectedInstall, UpdateApplyRequest, local_data_schema, shutdown_local_core_full,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{ChildStdin, ChildStdout};
 
 /// Generous; only reached if something hangs.
 const DEADLINE: Duration = Duration::from_secs(60);
@@ -82,52 +82,88 @@ pub(crate) fn short_tmp() -> PathBuf {
     }
 }
 
-async fn call(stream: &mut BufReader<Stream>, id: u64, method: &str, params: Value) -> Value {
-    let msg = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    let w = stream.get_mut();
-    w.write_all(format!("{msg}\n").as_bytes()).await.unwrap();
-    w.flush().await.unwrap();
-    let mut line = String::new();
-    stream.read_line(&mut line).await.unwrap();
-    serde_json::from_str(&line).unwrap()
+/// A connection through `kumikit bridge --start`.
+struct Conn {
+    lines: tokio::io::Lines<BufReader<ChildStdout>>,
+    stdin: ChildStdin,
+    stderr: Stderr,
 }
 
-async fn hello(stream: Stream) -> BufReader<Stream> {
-    let mut s = BufReader::new(stream);
-    let r = call(
-        &mut s,
-        1,
-        "core.hello",
-        json!({"protocol": PROTOCOL_VERSION.to_string(), "client": {"name": "shell-test", "version": "0"}}),
-    )
-    .await;
+impl Conn {
+    fn new(s: SshStream) -> Self {
+        Conn {
+            lines: BufReader::new(s.stdout).lines(),
+            stdin: s.stdin,
+            stderr: s.stderr,
+        }
+    }
+
+    /// Sends a request and returns its response, skipping notifications.
+    async fn call(&mut self, id: u64, method: &str, params: Value) -> Value {
+        let msg = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        self.stdin
+            .write_all(format!("{msg}\n").as_bytes())
+            .await
+            .unwrap();
+        self.stdin.flush().await.unwrap();
+        loop {
+            let line = self.lines.next_line().await.unwrap().expect("a response");
+            let v: Value = serde_json::from_str(&line).unwrap();
+            if v["id"] == id {
+                return v;
+            }
+        }
+    }
+
+    /// Whether the core closed the connection.
+    async fn closed(&mut self) -> bool {
+        loop {
+            match self.lines.next_line().await {
+                Ok(Some(_)) => continue,
+                Ok(None) | Err(_) => return true,
+            }
+        }
+    }
+}
+
+async fn hello(stream: SshStream) -> Conn {
+    let mut s = Conn::new(stream);
+    let r = s
+        .call(
+            1,
+            "core.hello",
+            json!({"protocol": PROTOCOL_VERSION.to_string(), "client": {"name": "shell-test", "version": "0"}}),
+        )
+        .await;
     assert_eq!(r["result"]["protocol"], PROTOCOL_VERSION.to_string(), "{r}");
     s
 }
 
 /// Stops the core through the protocol and waits until it has closed the connection.
-async fn shutdown(mut s: BufReader<Stream>) {
-    let r = call(&mut s, 99, "core.shutdown", json!({})).await;
+async fn shutdown(mut s: Conn) {
+    let r = s.call(99, "core.shutdown", json!({})).await;
     assert_eq!(r["result"], json!({}), "{r}");
-    let mut rest = String::new();
-    assert_eq!(
-        s.read_line(&mut rest).await.unwrap(),
-        0,
-        "connection closed"
-    );
+    assert!(s.closed().await, "connection closed");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn starts_the_core_when_none_answers_then_reuses_it() {
     tokio::time::timeout(DEADLINE, async {
         let d = dirs();
-        let (stream, found) = connect_or_start(&d.core).await.unwrap();
-        assert_eq!(found, Found::Started);
-        let first = hello(stream).await;
+        let stream = connect_or_start(&d.core).await.unwrap();
+        let mut first = hello(stream).await;
+        let started = first.call(2, "core.stats", json!({})).await;
+        // A second window, while the first is open, reaches the same core.
+        let stream = connect_or_start(&d.core).await.unwrap();
+        let mut second = hello(stream).await;
+        let again = second.call(2, "core.stats", json!({})).await;
+        assert!(
+            again["result"]["uptimeSeconds"].as_u64()
+                >= started["result"]["uptimeSeconds"].as_u64(),
+            "{started} {again}"
+        );
         drop(first);
-        let (stream, found) = connect_or_start(&d.core).await.unwrap();
-        assert_eq!(found, Found::Running);
-        shutdown(hello(stream).await).await;
+        shutdown(second).await;
     })
     .await
     .unwrap();
@@ -138,12 +174,7 @@ async fn two_windows_starting_at_once_share_one_core() {
     tokio::time::timeout(DEADLINE, async {
         let d = dirs();
         let (a, b) = tokio::join!(connect_or_start(&d.core), connect_or_start(&d.core));
-        let (a, fa) = a.unwrap();
-        let (b, fb) = b.unwrap();
-        assert!(
-            fa == Found::Started || fb == Found::Started,
-            "one of them started it"
-        );
+        let (a, b) = (a.unwrap(), b.unwrap());
         let a = hello(a).await;
         let mut b = hello(b).await;
         // Both reach the same core: a workspace opened on one is listed on the other.
@@ -155,9 +186,9 @@ async fn two_windows_starting_at_once_share_one_core() {
             .parent()
             .unwrap()
             .to_owned();
-        call(&mut b, 2, "workspace.open", json!({"path": ws})).await;
+        b.call(2, "workspace.open", json!({"path": ws})).await;
         let mut a = a;
-        let list = call(&mut a, 2, "workspace.list", json!({})).await;
+        let list = a.call(2, "workspace.list", json!({})).await;
         assert_eq!(list["result"]["workspaces"].as_array().unwrap().len(), 1);
         drop(b);
         shutdown(a).await;
@@ -166,8 +197,8 @@ async fn two_windows_starting_at_once_share_one_core() {
     .unwrap();
 }
 
-/// A core that cannot read its data (written by a newer core) says why, and the shell
-/// passes that on instead of "the core exited before it was ready".
+/// A core that cannot read its data (written by a newer core) says why: the bridge
+/// passes its `error` line on as the reason the connection closed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_core_refusing_newer_data_says_why() {
     tokio::time::timeout(DEADLINE, async {
@@ -184,10 +215,9 @@ async fn a_core_refusing_newer_data_says_why() {
         db.pragma_update(None, "user_version", 999).unwrap();
         drop(db);
 
-        let err = connect_or_start(&d.core).await.unwrap_err();
-        let LocalError::Start(message) = &err else {
-            panic!("{err}");
-        };
+        let mut conn = Conn::new(connect_or_start(&d.core).await.unwrap());
+        assert!(conn.closed().await);
+        let message = conn.stderr.explain_local("closed".into()).await;
         assert!(
             message.contains("newer Kumikit (data schema 999;")
                 && message.contains(&data.display().to_string()),
@@ -213,7 +243,7 @@ async fn a_nightly_moves_back_to_stable_when_the_local_data_allows() {
 
     tokio::time::timeout(DEADLINE, async {
         let d = dirs();
-        let (stream, _) = connect_or_start(&d.core).await.unwrap();
+        let stream = connect_or_start(&d.core).await.unwrap();
         drop(hello(stream).await);
         let data = local_data_schema(&d.core.address).await.unwrap();
 
@@ -335,8 +365,7 @@ async fn desktop_started_core_exits_when_last_client_disconnects() {
             std::fs::copy(&d.core.core_bin, &own).unwrap();
             d.core.core_bin = own;
         }
-        let (stream, found) = connect_or_start(&d.core).await.unwrap();
-        assert_eq!(found, Found::Started);
+        let stream = connect_or_start(&d.core).await.unwrap();
         let first = hello(stream).await;
         drop(first);
         assert!(
@@ -358,8 +387,7 @@ async fn desktop_started_core_exits_when_last_client_disconnects() {
 async fn shutdown_local_core_full_closes_core_and_releases_lock() {
     tokio::time::timeout(DEADLINE, async {
         let d = dirs();
-        let (stream, found) = connect_or_start(&d.core).await.unwrap();
-        assert_eq!(found, Found::Started);
+        let stream = connect_or_start(&d.core).await.unwrap();
         let mut ui_conn = hello(stream).await;
 
         let hook_called = Arc::new(AtomicBool::new(false));
@@ -379,8 +407,7 @@ async fn shutdown_local_core_full_closes_core_and_releases_lock() {
         assert!(hook_called.load(Ordering::SeqCst));
 
         // The existing UI connection observes EOF and `core.lock` is already free.
-        let mut rest = String::new();
-        assert_eq!(ui_conn.read_line(&mut rest).await.unwrap(), 0);
+        assert!(ui_conn.closed().await);
         let lock_file = std::fs::OpenOptions::new()
             .write(true)
             .open(d.core.data_dir.as_ref().unwrap().join("core.lock"))

@@ -77,6 +77,8 @@ pub struct ServerInfo {
     pub registry: Option<Arc<crate::registry::CoreRegistry>>,
     /// Open port proxies of every connection (ADR 0042).
     pub proxies: crate::proxy::Proxies,
+    /// The core's own updates (`core.update.*`); set by `serve`.
+    pub updates: Option<Arc<crate::update::CoreUpdates>>,
 }
 
 /// Who is on the other end of a connection.
@@ -102,6 +104,7 @@ impl ServerInfo {
             remote: None,
             registry: None,
             proxies: crate::proxy::Proxies::default(),
+            updates: None,
         }
     }
 }
@@ -204,6 +207,7 @@ pub async fn serve_messages<R, W>(
         subs: HashMap::new(),
         deferred: None,
         plugins_watch: None,
+        update_watch: None,
         plugin_changes: None,
         confirmer,
         in_flight: Vec::new(),
@@ -304,6 +308,9 @@ pub async fn serve_messages<R, W>(
         task.abort();
     }
     if let Some(task) = conn.plugins_watch.take() {
+        task.abort();
+    }
+    if let Some(task) = conn.update_watch.take() {
         task.abort();
     }
     // A connection's port proxies, and their tunnels, end with it.
@@ -471,6 +478,8 @@ struct Conn {
     deferred: Option<(String, Deferred)>,
     /// Sends `core.pluginsChanged`; started after `core.hello`.
     plugins_watch: Option<JoinHandle<()>>,
+    /// Forwards `core.update.progress`; started after `core.hello`.
+    update_watch: Option<JoinHandle<()>>,
     /// Taken in `core.hello` before its plugin list is built, so no change between the
     /// two can be missed; handed to `plugins_watch` once the result is queued.
     plugin_changes: Option<watch::Receiver<u64>>,
@@ -503,6 +512,90 @@ async fn pump_client_tools(
             return;
         }
     }
+}
+
+/// Sends `core.update.progress` to this connection.
+async fn forward_update_progress(
+    mut rx: broadcast::Receiver<m::CoreUpdateProgressParams>,
+    tx: mpsc::Sender<String>,
+) {
+    loop {
+        let progress = match rx.recv().await {
+            Ok(p) => p,
+            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Closed) => return,
+        };
+        let Ok(params) = serde_json::to_value(progress) else {
+            continue;
+        };
+        let note = Notification::new(m::CoreUpdateProgress::NAME, params);
+        if tx.send(encode(&note)).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Serves `core.update.check` and `core.update.apply` on their own task (they download).
+/// After a successful apply the reply is queued first, then the core stops and restarts
+/// into the new binary; every connection closes and clients reconnect.
+async fn run_update_call(
+    kernel: &Kernel,
+    info: &ServerInfo,
+    local: bool,
+    method: &str,
+    params: Option<Value>,
+    id: RequestId,
+    tx: &mpsc::Sender<String>,
+) {
+    let Some(updates) = info.updates.clone() else {
+        let err = RpcError::new(ErrorCode::Unsupported, "this core does not update itself");
+        let _ = tx.send(encode(&Response::error(Some(id), err))).await;
+        return;
+    };
+    let response = if method == m::CoreUpdateCheck::NAME {
+        match parse::<m::CoreUpdateCheck>(params) {
+            Ok(p) => match updates.check(&p, local).await {
+                Ok(r) => reply::<m::CoreUpdateCheck>(r),
+                Err(e) => Err(e.into()),
+            },
+            Err(e) => Err(e),
+        }
+    } else {
+        let p = match parse::<m::CoreUpdateApply>(params) {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = tx.send(encode(&Response::error(Some(id), e))).await;
+                return;
+            }
+        };
+        let activity = || async {
+            kernel
+                .activity()
+                .await
+                .map_err(|e| crate::update::UpdateError::new(ErrorCode::Internal, e.to_string()))
+        };
+        match updates.apply(&p, local, activity).await {
+            Ok(exe) => {
+                let version = kumikit_registry::release::normalize_version(&p.version).to_owned();
+                tracing::info!(version = %version, "core updated; restarting");
+                updates.restarting(exe, &version);
+                let ok = reply::<m::CoreUpdateApply>(m::CoreUpdateApplyResult { version });
+                let response = match ok {
+                    Ok(result) => Response::success(id, result),
+                    Err(err) => Response::error(Some(id), err),
+                };
+                let _ = tx.send(encode(&response)).await;
+                info.shutdown.notify_one();
+                return;
+            }
+            Err(e) => Err(e.into()),
+        }
+    };
+    let response = match response {
+        Ok(result) => Response::success(id, result),
+        Err(err) => Response::error(Some(id), err),
+    };
+    let _ = tx.send(encode(&response)).await;
 }
 
 /// Checks a `tool.client.register` list: names, MCP name length, schemas, sizes.
@@ -693,7 +786,12 @@ impl Conn {
         // Plugin methods and `command.run` may call `kumikit:host/confirm`, which waits
         // for a `confirm.respond` RPC on this same connection. Run them on a spawned task
         // so the read loop stays free to receive `confirm.respond` and other requests.
-        if self.hello && (request.method == m::CommandRun::NAME || request.method.contains('/')) {
+        if self.hello
+            && (request.method == m::CommandRun::NAME
+                || request.method.contains('/')
+                || request.method == m::CoreUpdateCheck::NAME
+                || request.method == m::CoreUpdateApply::NAME)
+        {
             self.in_flight.retain(|h| !h.is_finished());
             let kernel = self.kernel.clone();
             let host = self.host.clone();
@@ -702,7 +800,13 @@ impl Conn {
             let device = self.device.clone();
             let method = request.method;
             let params = request.params;
+            let info = Arc::clone(&self.info);
             let task = tokio::spawn(async move {
+                if method == m::CoreUpdateCheck::NAME || method == m::CoreUpdateApply::NAME {
+                    run_update_call(&kernel, &info, device.is_none(), &method, params, id, &tx)
+                        .await;
+                    return;
+                }
                 let outcome = if method == m::CommandRun::NAME {
                     run_command_call(&kernel, &host, params, Some(confirmer)).await
                 } else if let Some((plugin, name)) = method.split_once('/') {
@@ -765,6 +869,12 @@ impl Conn {
                     let mut changes = self.host.changes();
                     changes.mark_unchanged();
                     self.plugin_changes = Some(changes);
+                    if let Some(updates) = &self.info.updates {
+                        self.update_watch = Some(tokio::spawn(forward_update_progress(
+                            updates.subscribe(),
+                            self.tx.clone(),
+                        )));
+                    }
                 }
                 self.hello = true;
                 tracing::debug!(client = %p.client.name, version = %p.client.version, "hello");
@@ -783,6 +893,7 @@ impl Conn {
                         .copied()
                         .chain(self.info.registry.is_some().then_some("registry"))
                         .chain(self.info.remote.is_some().then_some("devices"))
+                        .chain(self.info.updates.is_some().then_some("updates"))
                         .map(str::to_owned)
                         .collect(),
                 })
@@ -807,13 +918,10 @@ impl Conn {
                 let p = parse::<m::CoreShutdown>(params)?;
                 if p.if_idle == Some(true) {
                     let activity = k.activity().await.map_err(kernel_err)?;
-                    if !activity.idle {
+                    if let Some(why) = crate::update::busy(&activity) {
                         return Err(RpcError::new(
                             ErrorCode::Conflict,
-                            format!(
-                                "cannot shut down while {} active turn(s) and {} queued message(s) are pending",
-                                activity.active_turns, activity.ready_queued
-                            ),
+                            format!("cannot shut down while {why}"),
                         ));
                     }
                 }

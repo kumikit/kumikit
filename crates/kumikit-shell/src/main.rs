@@ -29,7 +29,7 @@ use kumikit_shell::local::{self, LocalConnectGate, LocalCore, LocalError};
 use kumikit_shell::profiles::{LOCAL, ProfileInfo, Profiles};
 use kumikit_shell::proxy::LocalProxies;
 use kumikit_shell::secrets::TokenStore;
-use kumikit_shell::ssh_sync::{self, SshProbeResult, SshSyncResult, SshTargetRequest};
+use kumikit_shell::ssh_install::{self, SshProbeResult, SshSyncResult, SshTargetRequest};
 use kumikit_shell::store::{Entry, Store};
 use kumikit_shell::updater::{
     AppUpdater, UpdateApplyRequest, UpdateApplyResult, UpdateCheckResult, UpdateDownloadResult,
@@ -161,7 +161,7 @@ async fn bridge_connect(
         shell.conn_profiles().insert(id.clone(), profile);
         return Ok(id);
     }
-    let (stream, found) = shell
+    let started = shell
         .local_gate
         .connect_or_start(&shell.local)
         .await
@@ -176,12 +176,16 @@ async fn bridge_connect(
     {
         #[allow(clippy::print_stdout)]
         {
-            println!("ui-connected {found:?}");
+            println!("ui-connected");
         }
     }
-    #[cfg(not(feature = "test-hooks"))]
-    let _ = found;
-    let id = shell.bridge.attach(stream, sink);
+    let stderr = started.stderr;
+    let id = shell.bridge.attach_halves(
+        started.stdout,
+        started.stdin,
+        sink,
+        move |reason| async move { stderr.explain_local(reason).await },
+    );
     shell.conn_profiles().insert(id.clone(), LOCAL.to_owned());
     Ok(id)
 }
@@ -231,28 +235,26 @@ async fn ssh_probe(
     shell: State<'_, Shell>,
     request: SshTargetRequest,
 ) -> Result<SshProbeResult, CommandError> {
-    ssh_sync::probe(
+    ssh_install::probe(
+        &shell.local.core_bin,
         &shell.connections.ssh,
         &shell.connections.profiles,
-        shell.updater.current_version(),
         &request,
     )
     .await
 }
 
-/// Downloads and verifies the matching `kumikit` binary locally and installs it over SSH.
+/// Installs the bundled `kumikit`'s version on an SSH host (`kumikit remote install`).
 #[tauri::command]
 async fn ssh_sync(
     shell: State<'_, Shell>,
     request: SshTargetRequest,
 ) -> Result<SshSyncResult, CommandError> {
-    let release = shell.updater.release_client()?;
-    ssh_sync::sync(
+    ssh_install::sync(
+        &shell.local.core_bin,
         &shell.connections.ssh,
         &shell.connections.profiles,
-        release,
         &shell.client_dir,
-        shell.updater.current_version(),
         &request,
     )
     .await

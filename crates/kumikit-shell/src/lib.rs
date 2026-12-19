@@ -17,7 +17,7 @@ pub mod proxy;
 pub mod remote;
 pub mod secrets;
 pub mod ssh;
-pub mod ssh_sync;
+pub mod ssh_install;
 pub mod store;
 #[cfg(feature = "test-hooks")]
 pub mod test_hooks;

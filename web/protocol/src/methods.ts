@@ -16,6 +16,11 @@ import type { CoreConfigSetParams } from "./CoreConfigSetParams";
 import type { CoreFsListParams } from "./CoreFsListParams";
 import type { CoreFsListResult } from "./CoreFsListResult";
 import type { CoreStatsResult } from "./CoreStatsResult";
+import type { CoreUpdateApplyParams } from "./CoreUpdateApplyParams";
+import type { CoreUpdateApplyResult } from "./CoreUpdateApplyResult";
+import type { CoreUpdateCheckParams } from "./CoreUpdateCheckParams";
+import type { CoreUpdateCheckResult } from "./CoreUpdateCheckResult";
+import type { CoreUpdateProgressParams } from "./CoreUpdateProgressParams";
 import type { DeviceListResult } from "./DeviceListResult";
 import type { DeviceRef } from "./DeviceRef";
 import type { Empty } from "./Empty";
@@ -122,7 +127,7 @@ import type { WorktreeDeleteParams } from "./WorktreeDeleteParams";
 import type { WorktreeListResult } from "./WorktreeListResult";
 
 /** Protocol version spoken by this package, `MAJOR.MINOR`. */
-export const PROTOCOL_VERSION = "0.26";
+export const PROTOCOL_VERSION = "0.27";
 
 /** Every request method with its params and result types. */
 export type Methods = {
@@ -140,6 +145,8 @@ export type Methods = {
   "core.activity": { params: Empty; result: CoreActivityResult };
   "core.stats": { params: Empty; result: CoreStatsResult };
   "core.shutdown": { params: ShutdownParams; result: Empty };
+  "core.update.check": { params: CoreUpdateCheckParams; result: CoreUpdateCheckResult };
+  "core.update.apply": { params: CoreUpdateApplyParams; result: CoreUpdateApplyResult };
   "provider.list": { params: Empty; result: ProviderListResult };
   "provider.models": { params: ProviderModelsParams; result: ProviderModelsResult };
   "usage.summary": { params: UsageSummaryParams; result: UsageSummary };
@@ -225,6 +232,7 @@ export type Methods = {
 export type Notifications = {
   "events.event": EventNotification;
   "core.pluginsChanged": PluginsChanged;
+  "core.update.progress": CoreUpdateProgressParams;
   "confirm.requested": ConfirmRequest;
   "client.focus": ClientFocusParams;
   "tool.client.call": ToolClientCallParams;

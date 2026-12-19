@@ -29,21 +29,20 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   **Window buttons** setting (`auto` / `show` / `hide`) in Settings → General lets users
   override detection. On undecorated Linux stacking desktops, thin edge strips call
   `startResizeDragging` while not maximized.
-- **Local core.** Looks for the core on the local address ([02](02-protocol.md#local-transport-details)).
-  If an older core is already running and completely idle, the shell sends
-  `core.shutdown { ifIdle: true }` and waits until it releases its socket, data-directory
-  lock and executable before starting the matching bundled core binary and upgrading
-  bundled plugins (busy cores are left running). If no core answers, it starts
-  the core binary bundled with it (never one from `PATH`) as
-  `kumikit serve --bundled-plugins <dir> --exit-when-idle-ms 2000`, detached so running
-  agent turns keep going when the window closes, and waits for its `ready` line; an `error`
-  line instead is shown as why the core did not start. Once all
-  clients disconnect (after the grace window, so page reloads and quick reconnects reuse
-  the core) and no agent turns or ready queued messages remain, the desktop-started core
-  exits cleanly; standalone `kumikit serve`, `--listen`, and SSH-started cores stay up
-  without an idle exit. On app exit the shell closes its bridge connections cleanly. If
-  two windows start a core at once, the second core fails on the data-directory lock and
-  its window connects to the first.
+- **Local core.** The shell reaches the local core the way it reaches an SSH core: it runs
+  the core binary bundled with it (never one from `PATH`) as `kumikit bridge --start
+  --socket <address> --bundled-plugins <dir> --exit-when-idle-ms 2000`, without a window,
+  and the connection is the bridge's stdio ([02](02-protocol.md#starting-a-core)). The
+  bridge starts the core detached when none answers, so running agent turns keep going
+  when the window closes. When the core refuses to start, the connection closes with the
+  bridge's message as the reason. The shell does not compare versions: a running core on
+  another protocol shows as `mismatch` ([State per connection](#state-per-connection)), and nothing else
+  replaces a running core ([ADR 0053](../decisions/0053-core-and-client-release-independently.md)).
+  Once all clients disconnect (after the grace window, so page reloads and quick
+  reconnects reuse the core) and no agent turns or ready queued messages remain, the
+  desktop-started core exits cleanly; standalone `kumikit serve`, `--listen`, and
+  SSH-started cores stay up without an idle exit. On app exit the shell closes its bridge
+  connections cleanly. If two windows start a core at once, both reach the same core.
 - **Connection bridge:** `bridge_connect(profile, channel)` returns a connection id,
   `bridge_send(connection, line)` sends one JSON-RPC message, and `bridge_close(connection)`
   closes it. Incoming messages arrive in order on the channel, followed by a `closed`
@@ -79,13 +78,14 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   command?, autoSync? })` (checks it with a `core.hello` over its own connection),
   `profile_update_ssh({ name, autoSync })` (updates an SSH profile's auto-sync preference),
   `profile_remove(name)` (revokes its own device on the core if it can reach it within 2 s,
-  then forgets the token and profile), and the SSH remote sync commands
-  ([ADR 0032](../decisions/0032-ssh-remote-core-sync.md)): `ssh_probe({ profile? | destination? })`
-  (inspects remote OS/arch and installed `kumikit` version over `ssh`) and
-  `ssh_sync({ profile? | destination?, ifIdle? })` (downloads and verifies the matching `kumikit`
-  archive locally from the signed release manifest, checks remote `core.activity` before stopping
-  an older core, streams the archive over `ssh` `stdin` to `$HOME/.local/bin/kumikit`, and starts
-  the remote core if needed).
+  then forgets the token and profile), and the SSH install commands
+  `ssh_probe({ profile? | destination? })` and `ssh_sync({ profile? | destination?, ifIdle? })`.
+  These two resolve a saved profile to its destination and run the bundled `kumikit remote
+  probe|install <destination> --json`
+  ([10](10-distribution.md#remote-installation)), with `KUMIKIT_SSH` set to the shell's `ssh`
+  and `--cache-dir <client data>/remote-cache`; `ifIdle: false` adds `--force`. The CLI does
+  the work; after an install, a saved profile on the default command is pointed at
+  `$HOME/.local/bin/kumikit bridge --start`.
   After a profile is added the webview never sees its address again.
 - **Application updates** ([ADR 0031](../decisions/0031-signed-release-manifest-and-updates.md)):
   `app_update_info` (current stamped version, target triple, install kind, whether in-place
@@ -410,6 +410,13 @@ one tab opens in the right place.
   one.
 - A tab or link naming a removed profile shows that the core was removed and opens
   nothing.
+- **Core updates.** In the Cores view, each connected core whose `core.hello` lists
+  `updates` has **Check for core update** (`core.update.check`). When a newer release is
+  available and the check says `canApply`, **Update core to <version>** installs it
+  (`core.update.apply`, [02](02-protocol.md#core-updates)); the row shows the
+  `core.update.progress` phases, then the new version once the connection is back.
+  Otherwise it shows the core's `reason` (for the desktop's own core: it is updated with
+  the app). A busy core keeps the update available and says why.
 
 ## Browser client
 

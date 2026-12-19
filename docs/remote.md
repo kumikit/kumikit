@@ -142,8 +142,13 @@ desktop app:
   is on a different version, or opt into **Auto-sync matching Kumikit version** per host
   (or globally in **Settings → Updates**). An existing remote core is checked for idle
   (`core.activity`) before stopping so active remote agents are never interrupted.
-- On headless or TLS-paired cores, run `kumikit update [--check] [--wait-idle] [--yes]`
-  directly on that machine.
+- Without the desktop app, the same works from any computer with `kumikit` and key-based
+  SSH: `kumikit remote probe devbox` shows what is installed there, and
+  `kumikit remote install devbox [--wait-idle | --force]` installs this `kumikit`'s version
+  (see [10-distribution](spec/10-distribution.md#remote-installation)).
+- Once installed, a core updates itself: **Cores** shows its update check per connection,
+  and installs it over local and SSH connections (`core.update.apply`). On headless or
+  TLS-paired cores, run `kumikit update [--check] [--wait-idle] [--yes]` on that machine.
 
 ---
 

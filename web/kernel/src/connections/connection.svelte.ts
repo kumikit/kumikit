@@ -7,6 +7,7 @@ import {
   PROTOCOL_VERSION,
   type ConfirmRequest,
   type CoreFsListResult,
+  type CoreUpdateProgressParams,
   type EventNotification,
   type HelloResult,
   type Methods,
@@ -91,6 +92,8 @@ export class CoreConnection {
   sideThreads = $state.raw<Record<string, Thread>>({});
   /** The version a mismatched core speaks, if it said. */
   coreProtocol = $state<string | undefined>();
+  /** The last `core.update.progress` since this connection was made, if any. */
+  updateProgress = $state.raw<CoreUpdateProgressParams | undefined>();
   /** Last directory browsed in the Open Folder dialog for this core. */
   lastBrowsedDir: string | undefined;
 
@@ -364,6 +367,7 @@ export class CoreConnection {
     this.error = undefined;
     this.hello = hello;
     this.plugins = hello.plugins;
+    this.updateProgress = undefined;
     this.status = 'ready';
     this.#models.clear();
     await Promise.allSettled([this.#refreshProviders(), this.#refreshWorkspaces()]);
@@ -406,6 +410,10 @@ export class CoreConnection {
       this.plugins = n.params.plugins;
       this.#models.clear();
       void this.#refreshProviders();
+      return;
+    }
+    if (n.method === 'core.update.progress') {
+      this.updateProgress = n.params;
       return;
     }
     if (n.method === 'confirm.requested') {

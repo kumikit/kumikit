@@ -3,6 +3,7 @@
 
 pub mod bundled;
 pub mod cli;
+pub mod detach;
 pub mod gateway;
 pub mod lock;
 pub mod logwriter;
@@ -18,3 +19,4 @@ pub mod signing;
 pub mod stats;
 pub mod theme;
 pub mod transport;
+pub mod update;

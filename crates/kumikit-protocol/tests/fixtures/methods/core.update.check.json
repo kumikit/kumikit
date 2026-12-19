@@ -1,0 +1,69 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 40,
+    "method": "core.update.check",
+    "params": {}
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 40,
+    "result": {
+      "currentVersion": "0.1.0",
+      "latestVersion": "0.2.0",
+      "updateAvailable": true,
+      "channel": "stable",
+      "tag": "v0.2.0",
+      "publishedAt": "2026-12-01T00:00:00Z",
+      "notesUrl": "https://github.com/kumikit/kumikit/releases/tag/v0.2.0",
+      "notes": "Faster startup.",
+      "canApply": true
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 41,
+    "method": "core.update.check",
+    "params": {
+      "channel": "stable"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 41,
+    "result": {
+      "currentVersion": "0.3.0-nightly.20270105",
+      "latestVersion": "0.2.0",
+      "updateAvailable": false,
+      "channel": "stable",
+      "tag": "v0.2.0",
+      "publishedAt": "2026-12-01T00:00:00Z",
+      "notesUrl": "https://github.com/kumikit/kumikit/releases/tag/v0.2.0",
+      "canApply": false,
+      "reason": "only a client on this computer or over SSH can update this core",
+      "downgrade": {
+        "allowed": false,
+        "reason": "this nightly has upgraded your data (data schema 24) past what Kumikit 0.2.0 can read (data schema 23); stay on this nightly until a newer stable release"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 42,
+    "method": "core.update.check",
+    "params": {
+      "channel": "nightly"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 42,
+    "error": {
+      "code": -32000,
+      "message": "cannot reach the release server: connection refused",
+      "data": {
+        "code": "unavailable"
+      }
+    }
+  }
+]

@@ -8,6 +8,7 @@
   import type { Kernel } from '../app.svelte';
   import type { CoreConnection } from '../connections/connection.svelte';
   import { asConnectError, type SshProbeResult } from '../platform/index';
+  import { PHASE_TEXT } from '../updates/core-updates.svelte';
   import { trapFocus } from './dialog';
 
   let { kernel }: { kernel: Kernel } = $props();
@@ -228,9 +229,8 @@
         {@const canSyncSsh =
           c.kind === 'ssh' &&
           Boolean(kernel.platform.profiles.syncSsh) &&
-          (c.status === 'mismatch' ||
-            c.status === 'reconnecting' ||
-            (Boolean(appVersion) && Boolean(c.hello) && c.hello!.core.version !== appVersion))}
+          (c.status === 'mismatch' || c.status === 'reconnecting')}
+        {@const update = kernel.coreUpdates.for(c)}
         <li class="card" data-core={c.id}>
           <div class="card-top">
             <div class="title-col">
@@ -252,6 +252,36 @@
               />
               <span>Auto-sync matching Kumikit version</span>
             </label>
+          {/if}
+          {#if c.ready && update.supported}
+            <div class="core-update" role="status" aria-label="Core update of {c.label}">
+              {#if update.state === 'checking'}
+                <span class="kk-muted">Checking for a core update…</span>
+              {:else if update.state === 'up_to_date' && update.check}
+                <span class="kk-muted">Kumikit {update.check.currentVersion} is the latest {update.check.channel} release.</span>
+              {:else if update.state === 'available' && update.check}
+                <span>Core update available: Kumikit {update.check.latestVersion}</span>
+                {#if !update.check.canApply && update.check.reason}<span class="kk-muted">{update.check.reason}</span>{/if}
+              {:else if update.state === 'applying' || update.state === 'restarting'}
+                <span>{update.progress ? PHASE_TEXT[update.progress.phase] : 'Installing…'}</span>
+              {:else if update.state === 'updated'}
+                <span>Updated to Kumikit {c.hello?.core.version}.</span>
+              {/if}
+              {#if update.error}<span class="problem">{update.error}</span>{/if}
+              <div class="actions start">
+                {#if update.state === 'available' && update.check?.canApply}
+                  <button type="button" class="kk-button primary" onclick={() => void update.apply()}>
+                    Update core to {update.check.latestVersion}
+                  </button>
+                {:else if update.state !== 'applying' && update.state !== 'restarting'}
+                  <button
+                    type="button"
+                    class="kk-button"
+                    disabled={update.state === 'checking'}
+                    onclick={() => void update.checkNow()}>Check for core update</button>
+                {/if}
+              </div>
+            </div>
           {/if}
           {#if canReconnect || canSyncSsh || canRemove}
             <div class="actions">
@@ -539,6 +569,11 @@
     gap: 8px;
     cursor: pointer;
     color: var(--kk-text-secondary, CanvasText);
+  }
+  .core-update {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
   }
   .sync-prompt {
     display: grid;

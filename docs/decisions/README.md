@@ -55,7 +55,7 @@ Small, local choices do not need one; a clear commit message is enough.
 | [0029](0029-provider-switch-and-handoff.md) | Switching provider in a thread, with a bounded handoff | Accepted |
 | [0030](0030-thread-agent-tools-plugin.md) | Agent tools for threads in a first-party plugin | Accepted |
 | [0031](0031-signed-release-manifest-and-updates.md) | Signed release manifest and idle-gated application updates | Accepted |
-| [0032](0032-ssh-remote-core-sync.md) | Matching remote core installation over SSH | Accepted |
+| [0032](0032-ssh-remote-core-sync.md) | Matching remote core installation over SSH | Accepted; partly superseded by 0053 |
 | [0033](0033-model-settings-and-provider-icons.md) | Model settings and provider icons | Accepted; partly superseded by 0052 |
 | [0034](0034-agents-start-threads.md) | Agents start threads with a chosen model and settings | Accepted |
 | [0035](0035-usage-statistics-and-plan-limits.md) | Usage statistics and plan limits | Accepted; partly superseded by 0052 |

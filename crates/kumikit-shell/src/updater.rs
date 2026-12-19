@@ -366,8 +366,8 @@ impl AppUpdater {
         }
     }
 
-    /// The underlying release client (reused by SSH remote sync).
-    pub fn release_client(&self) -> Result<&ReleaseClient, CommandError> {
+    /// The underlying release client.
+    fn release_client(&self) -> Result<&ReleaseClient, CommandError> {
         self.release.as_ref().ok_or_else(|| {
             CommandError::new(
                 "invalid",
@@ -376,11 +376,6 @@ impl AppUpdater {
                     .unwrap_or_else(|| "release client is not configured".into()),
             )
         })
-    }
-
-    /// Current stamped version of the desktop app.
-    pub fn current_version(&self) -> &str {
-        &self.current_version
     }
 
     /// Static app and staging info (`app_update_info`).

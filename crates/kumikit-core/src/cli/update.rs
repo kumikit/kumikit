@@ -2,18 +2,18 @@
 //! (`docs/spec/10-distribution.md#application-updates`,
 //! [ADR 0031](../../../docs/decisions/0031-signed-release-manifest-and-updates.md)).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use kumikit_protocol::APP_VERSION;
 use kumikit_protocol::methods::{CoreActivity, CoreShutdown, Empty, ShutdownParams};
 use kumikit_registry::release::{
-    ReleaseChannel, ReleaseClient, UpdateCheck, check_downgrade, current_target,
-    extract_core_bundle, is_newer,
+    ReleaseChannel, ReleaseClient, UpdateCheck, check_downgrade, current_target, is_newer,
 };
 
 use super::{Out, Rpc, Target, confirm};
+use crate::update::{Plan, UpdateError, appimage_update_target, download, install, replace_binary};
 
 /// Options for `kumikit update`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -32,20 +32,9 @@ pub struct UpdateOptions {
     pub allow_downgrade: bool,
 }
 
-/// What `kumikit update` does with the release it found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Plan {
-    /// Nothing to install.
-    UpToDate,
-    /// Install the newer release.
-    Update,
-    /// Move back to the older stable release (`--allow-downgrade`).
-    Downgrade,
-}
-
-/// Decides whether to install `check`'s release. A release older than this build is only
-/// installed with `allow_downgrade`, and only when [`check_downgrade`] allows it for the
-/// data in `data_dir` (`docs/spec/10-distribution.md#application-updates`).
+/// Decides whether to install `check`'s release with the rule `core.update.apply` uses,
+/// reading the data's schema from `data_dir` only when moving back
+/// (`docs/spec/10-distribution.md#application-updates`).
 fn plan(
     check: &UpdateCheck,
     current_version: &str,
@@ -53,26 +42,26 @@ fn plan(
     data_dir: &Path,
     out: &mut dyn Out,
 ) -> Result<Plan> {
-    if check.update_available {
-        return Ok(Plan::Update);
-    }
-    let older = is_newer(&check.latest_version, current_version).unwrap_or(false);
-    if older && options.allow_downgrade {
+    let plan = crate::update::plan(check, current_version, options.allow_downgrade, || {
         let database = data_dir.join(crate::serve::DATABASE);
-        let data = kumikit_kernel::store::data_schema(&database)
-            .with_context(|| format!("cannot read the data in {}", data_dir.display()))?;
-        check_downgrade(current_version, &check.manifest, data)
-            .with_context(|| format!("not moving back to Kumikit {}", check.latest_version))?;
-        return Ok(Plan::Downgrade);
+        kumikit_kernel::store::data_schema(&database).map_err(|e| {
+            UpdateError::new(
+                kumikit_protocol::ErrorCode::Internal,
+                format!("cannot read the data in {}: {e}", data_dir.display()),
+            )
+        })
+    })?;
+    if plan == Plan::UpToDate {
+        out.line(&format!(
+            "Kumikit {} is up to date (latest signed release: {}).",
+            check.current_version, check.latest_version
+        ));
+        let older = is_newer(&check.latest_version, current_version).unwrap_or(false);
+        if older && check_downgrade(current_version, &check.manifest, None).is_ok() {
+            out.line("Pass --allow-downgrade to move back to it now.");
+        }
     }
-    out.line(&format!(
-        "Kumikit {} is up to date (latest signed release: {}).",
-        check.current_version, check.latest_version
-    ));
-    if older && check_downgrade(current_version, &check.manifest, None).is_ok() {
-        out.line("Pass --allow-downgrade to move back to it now.");
-    }
-    Ok(Plan::UpToDate)
+    Ok(plan)
 }
 
 /// The line announcing what will be installed.
@@ -121,30 +110,6 @@ pub async fn self_update(target: &Target, options: UpdateOptions, out: &mut dyn 
         out,
     )
     .await
-}
-
-/// Returns `(appimage_path, desktop_asset_key)` when `exe` is running from inside a
-/// mounted AppImage (`APPIMAGE` and `APPDIR` are set and `exe` lives under `APPDIR`).
-fn appimage_update_target(
-    exe: &Path,
-    env: &dyn Fn(&str) -> Option<String>,
-    target_triple: &str,
-) -> Option<(PathBuf, &'static str)> {
-    let appimage = env("APPIMAGE").filter(|s| !s.is_empty())?;
-    let appdir = env("APPDIR").filter(|s| !s.is_empty())?;
-    let appdir_path = Path::new(&appdir);
-    let exe_canon = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
-    let dir_canon =
-        std::fs::canonicalize(appdir_path).unwrap_or_else(|_| appdir_path.to_path_buf());
-    if !exe_canon.starts_with(&dir_canon) {
-        return None;
-    }
-    let key = match target_triple {
-        "x86_64-unknown-linux-gnu" => "linux-x86_64-appimage",
-        "aarch64-unknown-linux-gnu" => "linux-aarch64-appimage",
-        _ => return None,
-    };
-    Some((PathBuf::from(appimage), key))
 }
 
 /// Testable AppImage self-update path used when `kumikit update` runs through an AppImage.
@@ -226,12 +191,12 @@ pub async fn self_update_with(
     if plan == Plan::UpToDate {
         return Ok(());
     }
-    let Some(asset) = check.manifest.core.get(target_triple) else {
+    if !check.manifest.core.contains_key(target_triple) {
         bail!(
             "release {} does not include a binary for {target_triple}",
             check.latest_version
         );
-    };
+    }
     out.line(&announce(plan, &check));
     if options.check {
         return Ok(());
@@ -247,32 +212,17 @@ pub async fn self_update_with(
     }
 
     let stage = tempfile::tempdir().context("cannot create staging directory")?;
-    let archive_name = if asset.format == "zip" {
-        "kumikit.zip"
-    } else {
-        "kumikit.tar.gz"
-    };
-    let archive_path = stage.path().join(archive_name);
-    out.line(&format!("Downloading and verifying {}...", asset.url));
-    client
-        .download_verified(asset, &archive_path)
+    out.line(&format!(
+        "Downloading and verifying Kumikit {}...",
+        check.latest_version
+    ));
+    let extracted = download(client, &check.manifest, target_triple, stage.path())
         .await
-        .context("failed to download or verify release archive")?;
-    let extracted = extract_core_bundle(&archive_path, &asset.format, &stage.path().join("bin"))
-        .context("failed to extract kumikit binary")?;
+        .context("failed to download or verify the release")?;
 
     let was_running = stop_running_core(core_target, options, out).await?;
-    replace_binary(&extracted.binary, target_exe)
+    install(&extracted, target_exe)
         .with_context(|| format!("failed to replace {}", target_exe.display()))?;
-    if !extracted.core_plugins.is_empty() {
-        let dest_plugins = bundled_plugins_dest(target_exe);
-        sync_core_plugins(&extracted.core_plugins, &dest_plugins).with_context(|| {
-            format!(
-                "failed to update bundled core plugins in {}",
-                dest_plugins.display()
-            )
-        })?;
-    }
     out.line(&format!(
         "Installed Kumikit {} to {}.",
         check.latest_version,
@@ -294,46 +244,7 @@ async fn stop_running_core(
         Ok(r) => r,
         Err(_) => return Ok(false),
     };
-    let mut announced_wait = false;
-    loop {
-        let activity = rpc
-            .call::<CoreActivity>(&Empty {})
-            .await
-            .context("cannot query running core activity")?;
-        if activity.idle || options.force {
-            match rpc
-                .call::<CoreShutdown>(&ShutdownParams {
-                    if_idle: (!options.force).then_some(true),
-                })
-                .await
-            {
-                Ok(_) => break,
-                Err(e)
-                    if e.data.code == kumikit_protocol::ErrorCode::Conflict
-                        && options.wait_idle =>
-                {
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                    continue;
-                }
-                Err(e) => bail!("cannot stop running core: {}", e.message),
-            }
-        }
-        if !options.wait_idle {
-            bail!(
-                "refusing to interrupt {} active turn(s) and {} queued message(s); re-run with --wait-idle or --force",
-                activity.active_turns,
-                activity.ready_queued
-            );
-        }
-        if !announced_wait {
-            out.line(&format!(
-                "Waiting for {} active turn(s) and {} queued message(s) to finish...",
-                activity.active_turns, activity.ready_queued
-            ));
-            announced_wait = true;
-        }
-        tokio::time::sleep(Duration::from_secs(2)).await;
-    }
+    stop_core(&mut rpc, options.force, options.wait_idle, out).await?;
     drop(rpc);
     // Give the core a moment to exit and release its socket/file handles.
     for _ in 0..40 {
@@ -345,80 +256,66 @@ async fn stop_running_core(
     Ok(true)
 }
 
-/// Chooses where bundled `core-plugins/*.kkp` from a CLI archive live relative to `target_exe`:
-/// `<prefix>/share/kumikit/core-plugins` when installed under a `bin/` directory (unless a
-/// sibling `core-plugins/` already exists), otherwise `<exe dir>/core-plugins`.
-fn bundled_plugins_dest(target_exe: &Path) -> PathBuf {
-    let exe_dir = target_exe
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let sibling = exe_dir.join("core-plugins");
-    if sibling.is_dir() {
-        return sibling;
-    }
-    if exe_dir.file_name().is_some_and(|n| n == "bin")
-        && let Some(prefix) = exe_dir.parent()
-    {
-        return prefix.join("share").join("kumikit").join("core-plugins");
-    }
-    sibling
-}
-
-/// Replaces the `.kkp` files in `dest_dir` with the verified bundled packages from `files`.
-fn sync_core_plugins(files: &[PathBuf], dest_dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dest_dir)?;
-    for entry in std::fs::read_dir(dest_dir)?.flatten() {
-        let path = entry.path();
-        if path.is_file() && path.extension().is_some_and(|e| e == "kkp") {
-            let _ = std::fs::remove_file(&path);
+/// Stops the core at the other end of `rpc` cleanly, behind the idle gate of
+/// `core.shutdown { ifIdle }`: refuses with `conflict` while agents are working, waits for
+/// them with `wait_idle`, or stops anyway with `force`. Shared by `kumikit update` and
+/// `kumikit remote install`.
+pub(super) async fn stop_core(
+    rpc: &mut Rpc,
+    force: bool,
+    wait_idle: bool,
+    out: &mut dyn Out,
+) -> Result<(), UpdateError> {
+    use kumikit_protocol::ErrorCode;
+    let mut announced_wait = false;
+    loop {
+        let activity = rpc.call::<CoreActivity>(&Empty {}).await.map_err(|e| {
+            UpdateError::new(
+                ErrorCode::Internal,
+                format!("cannot query the running core's activity: {}", e.message),
+            )
+        })?;
+        if activity.idle || force {
+            match rpc
+                .call::<CoreShutdown>(&ShutdownParams {
+                    if_idle: (!force).then_some(true),
+                })
+                .await
+            {
+                Ok(_) => return Ok(()),
+                Err(e) if e.data.code == ErrorCode::Conflict && wait_idle => {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    continue;
+                }
+                Err(e) if e.data.code == ErrorCode::Conflict => {
+                    return Err(UpdateError::new(ErrorCode::Conflict, e.message));
+                }
+                Err(e) => {
+                    return Err(UpdateError::new(
+                        ErrorCode::Internal,
+                        format!("cannot stop the running core: {}", e.message),
+                    ));
+                }
+            }
         }
-    }
-    for src in files {
-        let Some(name) = src.file_name() else {
-            continue;
-        };
-        let dest = dest_dir.join(name);
-        let mut tmp = tempfile::NamedTempFile::new_in(dest_dir)?;
-        let mut reader = std::fs::File::open(src)?;
-        std::io::copy(&mut reader, tmp.as_file_mut())?;
-        tmp.as_file().sync_all()?;
-        tmp.persist(&dest).map_err(|e| e.error)?;
-    }
-    Ok(())
-}
-
-/// Atomically replaces `target_exe` with `new_bin` (creating the temp file in the same
-/// directory so `rename` stays on one filesystem).
-pub fn replace_binary(new_bin: &Path, target_exe: &Path) -> std::io::Result<()> {
-    let parent = target_exe
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-    let mut src = std::fs::File::open(new_bin)?;
-    std::io::copy(&mut src, tmp.as_file_mut())?;
-    tmp.as_file().sync_all()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o755))?;
-        tmp.persist(target_exe).map_err(|e| e.error)?;
-    }
-    #[cfg(windows)]
-    {
-        // Windows cannot overwrite a running executable directly, but it can be renamed aside.
-        let backup = target_exe.with_extension("old.exe");
-        let _ = std::fs::remove_file(&backup);
-        if target_exe.exists() {
-            std::fs::rename(target_exe, &backup)?;
+        if !wait_idle {
+            return Err(UpdateError::new(
+                ErrorCode::Conflict,
+                format!(
+                    "refusing to interrupt {} active turn(s) and {} queued message(s); re-run with --wait-idle or --force",
+                    activity.active_turns, activity.ready_queued
+                ),
+            ));
         }
-        if let Err(e) = tmp.persist(target_exe) {
-            let _ = std::fs::rename(&backup, target_exe);
-            return Err(e.error);
+        if !announced_wait {
+            out.line(&format!(
+                "Waiting for {} active turn(s) and {} queued message(s) to finish...",
+                activity.active_turns, activity.ready_queued
+            ));
+            announced_wait = true;
         }
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
-    Ok(())
 }
 
 #[cfg(test)]

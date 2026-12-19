@@ -135,15 +135,30 @@ impl Stderr {
     /// The reason to show when the connection ended: ssh's own message if it wrote one.
     /// Waits up to 2 s for ssh to finish writing it, since its stdout can close first.
     pub async fn explain(&self, reason: String) -> String {
+        match self.written().await {
+            Some(s) => format!("ssh: {s}"),
+            None => reason,
+        }
+    }
+
+    /// Like [`Stderr::explain`] for the local `kumikit bridge`: its error message (for
+    /// example a core that refused to start) without the `Error: ` prefix.
+    pub async fn explain_local(&self, reason: String) -> String {
+        match self.written().await {
+            Some(s) => s.strip_prefix("Error: ").unwrap_or(&s).to_owned(),
+            None => reason,
+        }
+    }
+
+    /// What the program wrote, trimmed; `None` when nothing. Waits up to 2 s for it to
+    /// finish writing.
+    pub async fn written(&self) -> Option<String> {
         let mut done = self.done.clone();
         let _ =
             tokio::time::timeout(std::time::Duration::from_secs(2), done.wait_for(|d| *d)).await;
         let s = self.text.lock().unwrap_or_else(|p| p.into_inner());
-        if s.trim().is_empty() {
-            reason
-        } else {
-            format!("ssh: {}", s.trim())
-        }
+        let s = s.trim();
+        (!s.is_empty()).then(|| s.to_owned())
     }
 }
 
@@ -169,7 +184,14 @@ pub fn spawn(program: &Path, destination: &str, command: &str) -> std::io::Resul
     spawn_args(program, args)
 }
 
-fn spawn_args(program: &Path, args: Vec<String>) -> std::io::Result<SshStream> {
+/// Starts `program` with `args` and its stdio as one stream: `ssh`, or the local core's
+/// `kumikit bridge --start` ([`crate::local`]). The child ends when its stdin closes and
+/// is reaped in the background.
+pub fn spawn_args<I, S>(program: &Path, args: I) -> std::io::Result<SshStream>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
     let mut cmd = Command::new(program);
     cmd.args(args)
         .stdin(Stdio::piped())

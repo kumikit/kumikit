@@ -1,0 +1,35 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "method": "core.update.progress",
+    "params": {
+      "phase": "downloading",
+      "version": "0.2.0"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "core.update.progress",
+    "params": {
+      "phase": "installing",
+      "version": "0.2.0"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "core.update.progress",
+    "params": {
+      "phase": "restarting",
+      "version": "0.2.0"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "method": "core.update.progress",
+    "params": {
+      "phase": "failed",
+      "version": "0.2.0",
+      "message": "untrusted release: SHA-256 mismatch"
+    }
+  }
+]

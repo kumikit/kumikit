@@ -86,10 +86,31 @@ Decided in [ADR 0016](../decisions/0016-remote-transport-and-pairing.md).
 
 `kumikit bridge` connects to the local socket (or pipe) of the machine it runs on and
 copies newline-delimited messages between it and its stdin and stdout, with the 8 MiB
-limit. With `--start`, if no core is running on that socket, it starts `kumikit serve`
-detached in its own session (`setsid` on Unix, detached process flags on Windows, `/dev/null`
-stdio so SSH never hangs) and waits until the socket answers before bridging. The desktop
-shell runs it through the system `ssh`; the core sees an ordinary local connection.
+limit. The bridge ends when either side does: the client closed stdin, or the core closed
+the connection (the client then sees stdout end). Clients run it through the system `ssh`
+for SSH cores, and directly for the core on their own machine; either way the core sees an
+ordinary local connection.
+
+#### Starting a core
+
+With `--start`, if no core answers on that socket, the bridge starts `kumikit serve`
+detached in its own session (`setsid` on Unix, detached process flags on Windows; no stdio
+shared with the bridge's caller, so SSH never hangs), waits for its readiness line, then
+bridges. This is how every client starts a core, local or remote
+([ADR 0053](../decisions/0053-core-and-client-release-independently.md)). These options
+pass through to the started `serve`:
+
+| `bridge` option | `serve` option |
+|---|---|
+| `--socket <address>` | `--socket <address>` |
+| `--data-dir <dir>` | `--data-dir <dir>` (default: per platform) |
+| `--bundled-plugins <dir>` | `--bundled-plugins <dir>` (default: next to the binary) |
+| `--exit-when-idle-ms <ms>` | `--exit-when-idle-ms <ms>` |
+
+When the core prints `error <message>` instead of `ready`, the bridge exits with that
+message on stderr, so the client can show why (for example data written by a newer core).
+If another bridge started a core at the same moment, ours fails on the data-directory
+lock and connects to that one.
 
 ### Pairing
 
@@ -142,7 +163,8 @@ The first call after authentication is `core.hello`:
   after authentication. Any other method before it fails with `handshake_required`. A version the core cannot serve fails `core.hello` with
   `protocol_mismatch`.
 - `capabilities` lists what this core serves: `threads`, `approvals`, `plugins`,
-  `providers`, `workspace_events`, `registry`, and `devices` while remote access is on.
+  `providers`, `workspace_events`, `registry`, `updates` (it updates itself, [below](#core-updates)),
+  and `devices` while remote access is on.
 - The client builds its UI from `plugins` and `capabilities`. A tab on a core without a
   feature shows no UI for it; it does not show a disabled stub.
 - `plugins` lists the enabled plugins. Their `contributes` lists only what is available:
@@ -233,6 +255,44 @@ and both sides ignore fields they do not know.
 | `plugin.disable` | `plugin` | `plugin`. Cancels the plugin's running turns and unloads it. |
 | `plugin.uninstall` | `plugin`, `deleteData?` | `{}`. Disables it first; deletes its kv and data directory only if `deleteData` is true. |
 | `usage.summary` | `provider?` (qualified id), `days` (1–400, today included), `tzOffsetMinutes?` (the client's offset from UTC, east positive, −1080 to 1080; default 0) | `totals` (`{ inputTokens, outputTokens, cachedInputTokens, cost?, turns }`), `threads` (threads with a counted turn), `models` (`{ provider, model, …totals }`, most tokens first), `daily` (`{ date, tokens, cost? }`, the client's days, oldest first, days without usage left out). Counts the turns this core ran that reported usage, by the day they started ([03](03-kernel.md#usage)). `inputTokens` includes cached input; `cost` adds up the turns that reported one and is absent when none did. Out-of-range `days` or offset gives `invalid_params`. |
+
+### Additions in 0.27
+
+The core updates itself through the protocol, with capability `updates` (below,
+[ADR 0053](../decisions/0053-core-and-client-release-independently.md)):
+`core.update.check`, `core.update.apply` and the `core.update.progress` notification.
+
+#### Core updates
+
+Any client can show "update available" for any core it is connected to; only a client on
+the core's computer can install it.
+
+| Method | Params | Result |
+|---|---|---|
+| `core.update.check` | `channel?` (`stable` or `nightly`; default: the channel of the core's version) | `currentVersion`, `latestVersion`, `updateAvailable`, `channel`, `tag`, `publishedAt`, `notesUrl`, `notes?`, `canApply`, `reason?`, `downgrade?` (`{ allowed, reason? }`, when a nightly core checked an older stable release). Fetches and verifies the channel's signed release manifest ([10](10-distribution.md#core-updates)); `unavailable` when it cannot be fetched, `untrusted` when it does not verify. `canApply` says whether this connection may install it, and `reason` why not. |
+| `core.update.apply` | `version`, `channel?`, `ifIdle?` (default true), `allowDowngrade?` | `{ version }`, sent before the core restarts. |
+
+`core.update.apply`:
+
+1. Is served only on local transports: the socket, the pipe, and `kumikit bridge` (so
+   SSH too). A paired device over TLS gets `permission_denied` and nothing is fetched:
+   replacing the core's binary over the network stays out of scope
+   ([ADR 0032](../decisions/0032-ssh-remote-core-sync.md)). A core that does not replace
+   its own binary gets `unsupported`: one started with `--no-self-update` (bundled with the
+   desktop app, which updates it), one inside an AppImage, or one whose directory it cannot
+   write.
+2. Refuses with `conflict` while agents are working, as `core.shutdown { ifIdle }` does,
+   unless `ifIdle` is false; it checks again after downloading. One apply runs at a time.
+3. Checks the channel again and refuses with `conflict` if its latest release is not
+   `version`. An older `version` needs `allowDowngrade` and is refused (`conflict`) unless
+   the release reads this core's data; a version that is not newer otherwise gets
+   `invalid_params`.
+4. Downloads and verifies the archive, replaces the core's binary and bundled plugins
+   (as `kumikit update` does), replies, then stops like `core.shutdown` and starts the new
+   binary detached with the same arguments. Every connection closes; clients reconnect
+   to the new core as after any restart, and their next `core.hello` shows the new
+   version. When a step fails the core keeps running the old version and sends
+   `core.update.progress { phase: "failed" }`.
 
 ### Changes in 0.26
 
@@ -572,6 +632,7 @@ its files were removed).
 |---|---|
 | `events.event` | One event on a subscribed topic (below) |
 | `core.pluginsChanged` | `plugins`, as in `core.hello` |
+| `core.update.progress` | `{ phase, version, message? }` — a `core.update.apply` is `downloading`, `installing` or `restarting`, or `failed` (with `message`); sent to every connection after `core.hello` (since 0.27) |
 | `confirm.requested` | `{ id, plugin, summary, detail? }` — a running plugin method or command asks the user to confirm an action (since 0.15) |
 | `tool.client.call` | `{ id, plugin, tool, thread, workspace, input }` — run one of this connection's client tools and answer with `tool.client.result` (since 0.24) |
 | `tool.client.cancel` | `{ id }` — that call is void; do not answer it (since 0.24) |

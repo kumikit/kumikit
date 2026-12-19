@@ -515,6 +515,129 @@ async fn bridge_with_start_launches_a_detached_core_and_reuses_it() {
     .await;
 }
 
+/// What clients rely on when they start a core through the bridge: the serve options
+/// pass through, the bridge ends when the core closes the connection (so the client sees
+/// it), and a core that refuses to start says why on the bridge's stderr.
+#[tokio::test(flavor = "multi_thread")]
+async fn bridge_start_passes_options_ends_with_the_core_and_explains_refusals() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    within(async {
+        let dirs = Dirs::new();
+        let bundled = dirs.data().with_file_name("bundled");
+        std::fs::create_dir_all(&bundled).unwrap();
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_kumikit"))
+            .args(["bridge", "--start", "--socket", &dirs.address, "--data-dir"])
+            .arg(dirs.data())
+            .arg("--bundled-plugins")
+            .arg(&bundled)
+            .args(["--exit-when-idle-ms", "60000"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        stdin
+            .write_all(format!("{}\n", hello_line()).as_bytes())
+            .await
+            .unwrap();
+        let hello: serde_json::Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        assert_eq!(hello["result"]["protocol"], PROTOCOL_VERSION.to_string());
+        stdin
+            .write_all(
+                b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"core.shutdown\",\"params\":{}}\n",
+            )
+            .await
+            .unwrap();
+        let reply: serde_json::Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        assert_eq!(reply["result"], json!({}), "{reply}");
+        // Stdin stays open: the bridge still ends, because the core closed.
+        assert_eq!(lines.next_line().await.unwrap(), None);
+        assert!(child.wait().await.unwrap().success());
+        drop(stdin);
+        while kumikit_core::transport::connect(&dirs.address)
+            .await
+            .is_ok()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        // Wait until the stopped core has released its data, then make it unreadable.
+        let db = loop {
+            let db = rusqlite::Connection::open(dirs.data().join("core.sqlite")).unwrap();
+            if db.pragma_update(None, "user_version", 999).is_ok() {
+                break db;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        };
+        drop(db);
+        let data = dirs.data();
+        let r = kumikit_raw(&[
+            "bridge",
+            "--start",
+            "--socket",
+            &dirs.address,
+            "--data-dir",
+            data.to_str().unwrap(),
+        ])
+        .await;
+        assert!(!r.ok);
+        assert!(
+            r.stderr.contains("newer Kumikit (data schema 999;"),
+            "{}",
+            r.stderr
+        );
+    })
+    .await;
+}
+
+/// `kumikit remote probe --json` prints exactly one JSON line, the result or an error,
+/// which is what clients read; `KUMIKIT_SSH` picks the `ssh` program.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_probe_answers_in_one_json_line() {
+    use std::os::unix::fs::PermissionsExt;
+    within(async {
+        let dirs = Dirs::new();
+        let ssh = dirs.root().join("fake-ssh");
+        std::fs::write(
+            &ssh,
+            "#!/bin/sh\nprintf 'OS=Linux\\nARCH=x86_64\\nBIN=/home/me/.local/bin/kumikit\\nVER=kumikit 0.0.1\\n'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let run = |args: &'static [&'static str]| {
+            let ssh = ssh.clone();
+            async move {
+                let out = tokio::process::Command::new(env!("CARGO_BIN_EXE_kumikit"))
+                    .args(args)
+                    .env("KUMIKIT_SSH", &ssh)
+                    .stdin(Stdio::null())
+                    .output()
+                    .await
+                    .unwrap();
+                (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
+            }
+        };
+
+        let (ok, stdout) = run(&["remote", "probe", "--json", "--", "devbox"]).await;
+        assert!(ok, "{stdout}");
+        let probe: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+        assert_eq!(probe["os"], "Linux");
+        assert_eq!(probe["target"], "x86_64-unknown-linux-gnu");
+        assert_eq!(probe["remoteVersion"], "0.0.1");
+        assert_eq!(probe["status"], "mismatch");
+
+        let (ok, stdout) = run(&["remote", "probe", "--json", "--", "-oProxyCommand=x"]).await;
+        assert!(!ok);
+        let error: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+        assert_eq!(error["error"]["code"], "invalid", "{stdout}");
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn theme_check_explains_problems_for_files_and_directories() {
     within(async {

@@ -1,0 +1,59 @@
+[
+  {
+    "jsonrpc": "2.0",
+    "id": 43,
+    "method": "core.update.apply",
+    "params": {
+      "version": "0.2.0"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 43,
+    "result": {
+      "version": "0.2.0"
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 44,
+    "method": "core.update.apply",
+    "params": {
+      "version": "0.2.0",
+      "channel": "stable",
+      "ifIdle": true,
+      "allowDowngrade": true
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 44,
+    "error": {
+      "code": -32000,
+      "message": "cannot update while 1 active turn(s) and 0 queued message(s) are pending",
+      "data": {
+        "code": "conflict"
+      }
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 45,
+    "method": "core.update.apply",
+    "params": {
+      "version": "0.2.0",
+      "ifIdle": false
+    }
+  },
+  {
+    "jsonrpc": "2.0",
+    "id": 45,
+    "error": {
+      "code": -32000,
+      "message": "a paired device cannot replace the core's binary; update it on its computer or over SSH",
+      "data": {
+        "code": "permission_denied"
+      }
+    }
+  }
+]
