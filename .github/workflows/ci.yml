@@ -251,7 +251,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci-core
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'chore/build-speed-binary-size' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Guest crates (SDK, plugins, test plugins) also build for the plugin target.
@@ -286,7 +286,7 @@ jobs:
         with:
           shared-key: ci-client
           workspaces: crates/kumikit-shell -> ../../target
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'chore/build-speed-binary-size' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The core's dependencies (saved by the rust job), for building the core below.
       - if: needs.changes.outputs.nightly-core == ''
         uses: Swatinem/rust-cache@v2
@@ -295,8 +295,6 @@ jobs:
           save-if: false
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-        env:
-          CARGO_LOG: cargo::compiler::fingerprint=info
       # The shell's integration tests start a real core, found next to the test binaries.
       - name: The core for the integration tests (latest nightly, or built)
         env:
@@ -328,7 +326,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci-bundle
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'chore/build-speed-binary-size' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -654,8 +652,6 @@ jobs:
         with:
           node-version: 24
       - run: cargo build --manifest-path crates/kumikit-shell/Cargo.toml -p kumikit-shell --features test-hooks
-        env:
-          CARGO_LOG: cargo::compiler::fingerprint=info
       - if: runner.os == 'macOS'
         run: node scripts/desktop/panel-smoke.mjs target/debug/kumikit-desktop
       - if: runner.os == 'Windows'
@@ -722,7 +718,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci-release
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'chore/build-speed-binary-size' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: sh scripts/footprint.sh
 
   footprint-desktop:
@@ -742,7 +738,7 @@ jobs:
         with:
           shared-key: ci-release-client
           workspaces: crates/kumikit-shell -> ../../target
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'chore/build-speed-binary-size' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/download-artifact@v4
         with:
           name: ui-bundle
@@ -772,7 +768,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci-installers-${{ matrix.os }}
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'chore/build-speed-binary-size' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
