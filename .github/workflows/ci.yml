@@ -777,8 +777,17 @@ jobs:
         with:
           name: ui-bundle
           path: target/bundle
-      - run: |
-          cargo build --release -p kumikit-core
+      # The installer bundles a release core: the latest nightly's when the core sources are
+      # its (pull requests; ADR 0053), saving its 3-7 minute release build.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY: ${{ needs.changes.outputs.nightly-core }}
+        run: |
+          if [ -n "$NIGHTLY" ]; then
+            sh scripts/nightly-core.sh fetch "$NIGHTLY" target/release
+          else
+            cargo build --release -p kumikit-core
+          fi
           triple=$(rustc -vV | sed -n 's/^host: //p')
           ext=""; [ "$RUNNER_OS" = Windows ] && ext=.exe
           mkdir -p crates/kumikit-shell/binaries
