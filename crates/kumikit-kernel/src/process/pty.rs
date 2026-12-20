@@ -987,26 +987,32 @@ mod tests {
             .unwrap();
 
         let mut reattach_cursor = saved_cursor;
-        let second =
-            collect_until_contains(&session, &mut reattach_cursor, "KUMIKIT_SECOND_MARKER").await;
-        assert!(second.contains("KUMIKIT_SECOND_MARKER"));
-
-        // Drain until Exited event arrives.
+        let mut second = String::new();
         let mut saw_exit = false;
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
-        while let Ok(Some(events)) = tokio::time::timeout(
-            deadline.saturating_duration_since(tokio::time::Instant::now()),
-            session.poll_after(&mut reattach_cursor),
-        )
-        .await
-        {
+        while !saw_exit {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let Ok(Some(events)) =
+                tokio::time::timeout(remaining, session.poll_after(&mut reattach_cursor)).await
+            else {
+                break;
+            };
             for ev in events {
-                if let PtyStreamEvent::Exited { code, .. } = ev {
-                    assert_eq!(code, Some(0));
-                    saw_exit = true;
+                match ev {
+                    PtyStreamEvent::Output { data, .. } => {
+                        second.push_str(&String::from_utf8_lossy(&data));
+                    }
+                    PtyStreamEvent::Exited { code, .. } => {
+                        assert_eq!(code, Some(0));
+                        saw_exit = true;
+                    }
                 }
             }
         }
+        assert!(
+            second.contains("KUMIKIT_SECOND_MARKER"),
+            "missing second marker; got {second:?}"
+        );
         assert!(saw_exit, "expected Exited event after `exit 0`");
         assert!(!session.is_running());
 
