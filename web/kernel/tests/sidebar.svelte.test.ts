@@ -31,6 +31,9 @@ function makeThread(id: string, title: string, extra: Partial<Thread> = {}): Thr
 async function setup(threads: Thread[]) {
   const core = new FakeCore();
   core.handle('workspace.list', () => ({ workspaces: [ws] }));
+  core.handle('provider.list', () => ({
+    providers: [{ id: 'acme/agent', name: 'Acme Agent', icon: 'data:image/svg+xml,<svg/>' }],
+  }));
   core.handle('thread.list', () => ({ threads }));
   const kernel = new Kernel({ platform: { ...core.platform(), registry: undefined }, timers: new ManualTimers() });
   await kernel.start();
@@ -85,10 +88,13 @@ describe('Sidebar spawned-thread tree', () => {
 
     const { core, kernel, target, cleanup } = await setup([parent, childA, childB, grand]);
 
-    // Parent row has a disclosure button and nested subthreads list (expanded by default).
+    // Parent row has a disclosure button, provider icon, status-colored title, and nested subthreads list (expanded by default).
     const parentRow = target.querySelector<HTMLElement>('li[data-thread-id="t1"]')!;
     expect(parentRow).not.toBeNull();
-    expect(parentRow.querySelector(':scope > .row-line .kk-status.running')).not.toBeNull();
+    expect(parentRow.querySelector(':scope > .row-line > button.thread[data-status="running"]')).not.toBeNull();
+    expect(parentRow.querySelector<HTMLImageElement>(':scope > .row-line img.kk-provider-icon')?.getAttribute('src')).toBe(
+      'data:image/svg+xml,<svg/>',
+    );
 
     const subList = parentRow.querySelector<HTMLElement>(':scope > ul.subthreads')!;
     expect(subList).not.toBeNull();
@@ -97,12 +103,13 @@ describe('Sidebar spawned-thread tree', () => {
     );
     expect(directChildIds).toEqual(['t2', 't3']);
 
-    // Semaphore status dots are preserved on spawned children and nested grandchildren.
-    expect(target.querySelector('li[data-thread-id="t2"] > .row-line .kk-status.awaiting_approval')).not.toBeNull();
-    expect(target.querySelector('li[data-thread-id="t3"] > .row-line .kk-status.idle')).not.toBeNull();
-    expect(target.querySelector('li[data-thread-id="t4"] > .row-line .kk-status.failed')).not.toBeNull();
+    // Provider icons and status attributes are preserved on spawned children and nested grandchildren.
+    expect(target.querySelector('li[data-thread-id="t2"] > .row-line > button.thread[data-status="awaiting_approval"]')).not.toBeNull();
+    expect(target.querySelector('li[data-thread-id="t3"] > .row-line > button.thread[data-status="idle"]')).not.toBeNull();
+    expect(target.querySelector('li[data-thread-id="t4"] > .row-line > button.thread[data-status="failed"]')).not.toBeNull();
+    expect(subList.querySelectorAll('.kk-provider-icon')).toHaveLength(3);
 
-    // Live status update changes a spawned child's semaphore light immediately.
+    // Live status update changes a spawned child's status attribute immediately.
     core.notify('events.event', {
       topic: 'workspace:w1',
       seq: 1,
@@ -111,7 +118,7 @@ describe('Sidebar spawned-thread tree', () => {
       data: { thread: { ...childA, status: 'running', updated: '2026-11-29T10:04:00.000Z' } },
     });
     flushSync();
-    expect(target.querySelector('li[data-thread-id="t2"] > .row-line .kk-status.running')).not.toBeNull();
+    expect(target.querySelector('li[data-thread-id="t2"] > .row-line > button.thread[data-status="running"]')).not.toBeNull();
 
     // Clicking a spawned child opens it in the active pane.
     target.querySelector<HTMLButtonElement>('li[data-thread-id="t2"] > .row-line > button.thread')!.click();
@@ -135,6 +142,54 @@ describe('Sidebar spawned-thread tree', () => {
     search.dispatchEvent(new Event('input', { bubbles: true }));
     flushSync();
     expect(target.querySelector('li[data-thread-id="t4"]')).not.toBeNull();
+
+    cleanup();
+  });
+
+  it('preserves parent/sub-thread grouping inside the Archived section and cascades archive', async () => {
+    const parent = makeThread('p1', 'Archived parent', { status: 'idle', created: '2026-11-29T10:00:00.000Z' });
+    const child = makeThread('c1', 'Archived child', {
+      status: 'idle',
+      parent: 'p1',
+      side: true,
+      created: '2026-11-29T10:01:00.000Z',
+      updated: '2026-11-29T10:01:00.000Z',
+    });
+    const grand = makeThread('g1', 'Archived grand', {
+      status: 'idle',
+      parent: 'c1',
+      side: true,
+      created: '2026-11-29T10:02:00.000Z',
+      updated: '2026-11-29T10:02:00.000Z',
+    });
+
+    const { core, kernel, target, cleanup } = await setup([parent, child, grand]);
+    core.handle('thread.archive', () => ({}));
+
+    await kernel.archiveThread('local', 'w1', 'p1');
+    flushSync();
+
+    // Open the Archived section and verify parent -> child -> grandchild grouping is kept.
+    target.querySelector<HTMLButtonElement>('button.archived-toggle')!.click();
+    flushSync();
+
+    const archList = target.querySelector<HTMLElement>('ul.archived-list')!;
+    expect(archList).not.toBeNull();
+    const rootRows = [...archList.querySelectorAll(':scope > li[data-thread-id]')].map((el) =>
+      el.getAttribute('data-thread-id'),
+    );
+    expect(rootRows).toEqual(['p1']);
+
+    const pRow = archList.querySelector<HTMLElement>('li[data-thread-id="p1"]')!;
+    const sub = pRow.querySelector<HTMLElement>(':scope > ul.subthreads')!;
+    expect(sub.querySelector(':scope > li[data-thread-id="c1"]')).not.toBeNull();
+    expect(sub.querySelector('li[data-thread-id="c1"] > ul.subthreads > li[data-thread-id="g1"]')).not.toBeNull();
+
+    // Collapsing the archived parent hides its nested sub-threads and shows count badge.
+    pRow.querySelector<HTMLButtonElement>(':scope > .row-line > button.thread-disclosure')!.click();
+    flushSync();
+    expect(pRow.querySelector(':scope > ul.subthreads')).toBeNull();
+    expect(pRow.querySelector(':scope > .row-line .count')?.textContent?.trim()).toBe('1');
 
     cleanup();
   });

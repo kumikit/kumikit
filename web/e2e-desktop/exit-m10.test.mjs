@@ -215,7 +215,7 @@ const pageText = (b) => b.execute('return document.querySelector(\'output[aria-l
 test('a plugin page in a native webview: isolated, kept on http(s), following its view', { timeout: 300_000 }, async () => {
   const b = await Session.start('http://127.0.0.1:4444', { 'tauri:options': { application: need('KK_APP') } });
   try {
-    await b.wait('footer', 'Connected');
+    await b.wait('[data-core-status="connected"]');
 
     step('opening the view and a page');
     await palette(b, 'Open Web test');

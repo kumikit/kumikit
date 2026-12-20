@@ -1,6 +1,16 @@
 <!-- Zed-inspired thin bottom status bar: global action icons (plugins, settings,
      commands) on the left; plugin status items, pane count and core connection status on
      the right. -->
+<script module lang="ts">
+  const STATUS_TEXT: Record<string, string> = {
+    mismatch: 'Core version differs',
+    reconnecting: 'Reconnecting…',
+    connecting: 'Connecting…',
+    unauthorized: 'Needs pairing',
+    certificate_changed: 'Certificate changed',
+  };
+</script>
+
 <script lang="ts">
   import type { Kernel } from '../app.svelte';
   import Icon from './Icon.svelte';
@@ -10,49 +20,18 @@
   let { kernel }: { kernel: Kernel } = $props();
 
   const conn = $derived(kernel.connection);
-  const statusText: Record<string, string> = {
-    ready: 'Connected',
-    mismatch: 'Core version differs',
-    reconnecting: 'Reconnecting…',
-    connecting: 'Connecting…',
-    unauthorized: 'Needs pairing',
-    certificate_changed: 'Certificate changed',
-  };
-  const label = $derived(`${kernel.connections.length > 1 ? `${conn.label}: ` : ''}${statusText[conn.status] ?? conn.status}`);
+  const label = $derived(`${kernel.connections.length > 1 ? `${conn.label}: ` : ''}${STATUS_TEXT[conn.status] ?? conn.status}`);
   const modKey = $derived(kernel.mac ? '⌘' : 'Ctrl+');
+  const toggleMain = (kind: 'plugins' | 'settings' | 'cores') =>
+    (kernel.main = kernel.main.kind === kind ? { kind: 'tab' } : { kind });
 </script>
 
 <footer class="bar">
   <div class="group">
-    <button
-      type="button"
-      class="bar-btn"
-      class:active={kernel.main.kind === 'plugins'}
-      aria-label="Manage plugins"
-      title="Manage plugins and registry"
-      onclick={() => (kernel.main = kernel.main.kind === 'plugins' ? { kind: 'tab' } : { kind: 'plugins' })}
-    >
-      <Icon name="plugins" size={12} />
-    </button>
-    <button
-      type="button"
-      class="bar-btn"
-      class:active={kernel.main.kind === 'settings'}
-      aria-label="Open settings"
-      title={`Settings (${modKey},)`}
-      onclick={() => (kernel.main = kernel.main.kind === 'settings' ? { kind: 'tab' } : { kind: 'settings' })}
-    >
-      <Icon name="settings" size={12} />
-    </button>
-    <button
-      type="button"
-      class="bar-btn"
-      aria-label="Command palette"
-      title={`Show all commands (${modKey}K)`}
-      onclick={() => (kernel.dialog = { kind: 'palette' })}
-    >
-      <Icon name="command" size={12} />
-    </button>
+    <button type="button" class="bar-btn" class:active={kernel.main.kind === 'plugins'} aria-label="Manage plugins" title="Manage plugins and registry" onclick={() => toggleMain('plugins')}><Icon name="plugins" size={12} /></button>
+    <button type="button" class="bar-btn" class:active={kernel.main.kind === 'settings'} aria-label="Open settings" title={`Settings (${modKey},)`} onclick={() => toggleMain('settings')}><Icon name="settings" size={12} /></button>
+    <button type="button" class="bar-btn" class:active={kernel.main.kind === 'cores'} aria-label="Manage cores" title="Cores: add, remove, reconnect" onclick={() => toggleMain('cores')}><Icon name="server" size={12} /></button>
+    <button type="button" class="bar-btn" aria-label="Command palette" title={`Show all commands (${modKey}K)`} onclick={() => (kernel.dialog = { kind: 'palette' })}><Icon name="command" size={12} /></button>
   </div>
 
   <span class="spacer"></span>
@@ -91,16 +70,17 @@
       <span class="meta" title="Active split panes">{kernel.paneCount} panes</span>
     {/if}
 
-    <button
-      type="button"
-      class="conn-btn"
-      class:down={conn.status !== 'ready'}
-      title="Cores: add, remove, reconnect"
-      onclick={() => (kernel.main = kernel.main.kind === 'cores' ? { kind: 'tab' } : { kind: 'cores' })}
-    >
-      <span class="kk-status {conn.status === 'ready' ? 'ready' : 'awaiting_approval'}" aria-hidden="true"></span>
-      <span role="status" aria-live="polite">{label}</span>
-    </button>
+    {#if conn.status !== 'ready'}
+      <button
+        type="button"
+        class="conn-btn down"
+        title="Cores: add, remove, reconnect"
+        onclick={() => (kernel.main = kernel.main.kind === 'cores' ? { kind: 'tab' } : { kind: 'cores' })}
+      >
+        <span class="kk-status awaiting_approval" aria-hidden="true"></span>
+        <span role="status" aria-live="polite">{label}</span>
+      </button>
+    {/if}
   </div>
 </footer>
 

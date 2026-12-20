@@ -67,6 +67,8 @@
   let menuWrap: HTMLElement | undefined = $state();
   let triggerBtn: HTMLButtonElement | undefined = $state();
 
+  const drag = $derived(kernel.tabDrag.active);
+
   function openPlugin(key: string) {
     menuOpen = false;
     if (kernel.openInspectorTabs === undefined) {
@@ -101,16 +103,22 @@
   <ContextMenu x={tabMenu.x} y={tabMenu.y} label="Panel actions" items={tabMenuItems} onClose={() => (tabMenu = undefined)} />
 {/if}
 
-<div class="inspector">
+<div class="inspector" data-drop-right-sidebar>
   <div class="head">
     <div class="tabs" role="group" aria-label="Inspector panels">
       {#each openEntries as entry (entryKey(entry))}
         {@const key = entryKey(entry)}
         {@const isCurrent = entry === active}
+        {@const canDragOut = kernel.moveTargets(key).includes('view')}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           class="tab"
           class:active={isCurrent}
+          onpointerdown={(e) => {
+            if (canDragOut) {
+              kernel.tabDrag.begin(e, { kind: 'inspector', contribution: key }, entry.contribution.title);
+            }
+          }}
           oncontextmenu={(e) => {
             e.preventDefault();
             tabMenu = { x: e.clientX, y: e.clientY, key, title: entry.contribution.title };
@@ -211,10 +219,14 @@
       </div>
     {/if}
   </div>
+  {#if drag?.target?.kind === 'right-sidebar'}
+    <div class="kk-drop-overlay zone-center" class:denied={!drag.allowed} aria-hidden="true"></div>
+  {/if}
 </div>
 
 <style>
   .inspector {
+    position: relative;
     display: flex;
     flex-direction: column;
     height: 100%;

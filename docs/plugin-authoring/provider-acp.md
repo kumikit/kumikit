@@ -14,6 +14,7 @@ api = "{{plugin_api_range}}"
 
 [permissions]
 spawn = ["my-agent"]                  # the program; the user grants it before it runs
+tools = true                          # optional: hand Kumikit's MCP tool gateway to the agent
 
 [contributes]
 providers = [{ id = "my-agent", name = "My agent", acp = { command = "my-agent", args = ["--acp"] } }]

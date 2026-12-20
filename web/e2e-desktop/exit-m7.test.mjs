@@ -123,7 +123,7 @@ test('M7 threads flow on the desktop app: /later, /btw side thread, and edit for
 });
 
 async function flow(b) {
-  await b.wait('footer', 'Connected');
+  await b.wait('[data-core-status="connected"]');
   step('installing recorded ACP provider');
   await palette(b, 'Agents: install, remove and configure');
   pick(join(work, 'provider'));

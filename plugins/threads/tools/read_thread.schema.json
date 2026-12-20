@@ -17,7 +17,7 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 200,
-      "description": "Maximum number of events to inspect (default 50, max 200)."
+      "description": "Maximum number of readable events to return (default 50, max 200; streaming deltas are skipped automatically)."
     }
   }
 }

@@ -97,7 +97,7 @@ const session = () => Session.start('http://127.0.0.1:4444', { 'tauri:options': 
 const pick = (path) => writeFileSync(picks, path + '\n');
 const step = (what) => process.stderr.write(`[e2e] ${what}\n`);
 
-const connected = (b) => b.wait('footer', 'Connected');
+const connected = (b) => b.wait('[data-core-status="connected"]');
 
 async function palette(b, title) {
   await b.keys(['Control', 'k']);

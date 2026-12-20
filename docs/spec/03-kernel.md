@@ -32,7 +32,10 @@ Approval  { id, thread, turn, kind, summary, detail, status }
 - `status` of a thread: `idle`, `running`, `awaiting_approval`, `failed`, `archived`.
   It is derived from the log (`turn.started` → `running`, `approval.requested` →
   `awaiting_approval`, `approval.resolved` → `running`, `turn.ended` → `idle` or `failed`),
-  except `archived`, which `thread.archive` sets.
+  except `archived`, which `thread.archive` sets. Archiving a thread cascades to all of
+  its descendant sub-threads (and fails with `conflict` without archiving anything if any
+  thread in the subtree has a running or waiting turn); unarchiving a thread likewise
+  restores any archived descendant sub-threads.
 - `status` of an approval: `pending`, `allowed`, `denied`, `cancelled`. A decision is
   `allow`, `allow_always` or `deny`.
 - `Turn.outcome`: `done`, `cancelled`, `failed`.
@@ -334,7 +337,8 @@ Decided in [ADR 0024](../decisions/0024-schedules.md).
 Decided in [ADR 0025](../decisions/0025-tool-gateway.md).
 
 - Plugins contribute tools in their manifest (`[[contributes.tools]]`: `name`, `title`,
-  `description`, `input` schema file, `effect = "read" | "write"`, default `write`) and
+  `description`, `input` schema file, `effect = "read" | "write"`, default `write`, plus
+  optional `contributes.tool-instructions`, at most 2048 bytes, when a plugin has tools) and
   serve them in `rpc.handle` as `tool/<name>`. Listing tools activates nothing.
   A tool's MCP name is `<plugin id with "." and "-" as "_">__<name>`, at most 64
   characters.
@@ -347,7 +351,10 @@ Decided in [ADR 0025](../decisions/0025-tool-gateway.md).
   the session ends, the plugin is disabled or the core stops.
 - The server speaks MCP `initialize` (protocol versions 2025-03-26, 2025-06-18 and
   2025-11-25), `ping`, `tools/list`, `tools/call`, `notifications/cancelled` and sends
-  `notifications/tools/list_changed`. It offers every tool of every enabled plugin.
+  `notifications/tools/list_changed`. It offers every tool of every enabled plugin, and
+  includes an MCP `instructions` string in `initialize` whenever tools are offered (a brief
+  gateway preamble followed by each enabled plugin's `contributes.tool-instructions`,
+  sorted by plugin id and capped at 16 KiB).
 - A call is refused unless the session's thread has a running turn. The kernel validates
   the input against the schema, appends `tool.started` with `source`, runs the tool in
   the tool plugin's control instance acting for the thread's workspace (one call of a

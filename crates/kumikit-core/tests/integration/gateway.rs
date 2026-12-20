@@ -212,6 +212,12 @@ async fn an_agent_calls_plugin_tools_through_the_gateway() {
         let init = agent.call("initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "0" } })).await;
         assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
         assert_eq!(init["result"]["serverInfo"]["name"], "kumikit");
+        assert!(
+            init["result"]["instructions"]
+                .as_str()
+                .is_some_and(|s| s.contains("Kumikit")),
+            "initialize returns gateway instructions when tools are offered: {init}"
+        );
         let list = agent.call("tools/list", json!({})).await;
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["test_tool__echo", "test_tool__cwd", "test_tool__touch"]);
@@ -459,12 +465,24 @@ async fn kumikit_threads_list_models_and_start_thread_end_to_end() {
         let record: Value = serde_json::from_str(done["data"]["text"].as_str().unwrap()).unwrap();
 
         let mut agent = Agent::start(&record);
-        agent
+        let init = agent
             .call(
                 "initialize",
                 json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "0" } }),
             )
             .await;
+        let instructions = init["result"]["instructions"]
+            .as_str()
+            .expect("initialize includes plugin tool-instructions");
+        assert!(instructions.contains("## kumikit.threads"), "{instructions}");
+        assert!(
+            instructions.contains("kumikit_threads__list_models"),
+            "{instructions}"
+        );
+        assert!(
+            instructions.contains("kumikit_threads__start_thread"),
+            "{instructions}"
+        );
         let list = agent.call("tools/list", json!({})).await;
         let tool_names: Vec<&str> = list["result"]["tools"]
             .as_array()
@@ -590,6 +608,34 @@ async fn kumikit_threads_list_models_and_start_thread_end_to_end() {
             reply_text.ends_with("hello from worker"),
             "prompt reached worker: {reply_text}"
         );
+
+        // 2b. list_threads includes spawned side threads, and read_thread returns the
+        // readable transcript in both content and structuredContent (so MCP clients that
+        // prefer structuredContent see the assistant's answer).
+        let listed = agent.tool("kumikit_threads__list_threads", json!({})).await;
+        assert_ne!(listed["isError"], true, "{listed}");
+        let listed_threads = listed["structuredContent"]["threads"].as_array().unwrap();
+        let child_entry = listed_threads
+            .iter()
+            .find(|t| t["id"] == child_id.as_str())
+            .expect("list_threads includes spawned side thread");
+        assert_eq!(child_entry["side"], true);
+        assert_eq!(child_entry["parent"], parent.as_str());
+
+        let read = agent
+            .tool("kumikit_threads__read_thread", json!({ "thread": child_id }))
+            .await;
+        assert_ne!(read["isError"], true, "{read}");
+        let read_content = read["content"][0]["text"].as_str().unwrap();
+        let read_transcript = read["structuredContent"]["transcript"]
+            .as_str()
+            .expect("structuredContent includes readable transcript");
+        assert_eq!(read_content, read_transcript);
+        assert!(
+            read_transcript.contains("[assistant]") && read_transcript.contains("hello from worker"),
+            "read_thread returns worker answer: {read_transcript}"
+        );
+        assert_eq!(read["structuredContent"]["hasMore"], false);
 
         // 3. start_thread with model options passes them to the spawned session.
         let with_opts = agent

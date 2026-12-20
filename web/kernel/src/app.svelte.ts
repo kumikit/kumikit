@@ -27,13 +27,15 @@ import { CoreCommands, type CoreView } from './commands/core.svelte';
 import { ClientPlugins } from './plugins/client.svelte';
 import { CorePlugins } from './plugins/core.svelte';
 import { Registries } from './plugins/registry.svelte';
-import { CoreConnection, type Timers } from './connections/connection.svelte';
+import { CoreConnection, realTimers, type Timers } from './connections/connection.svelte';
 import {
   LEFT_MAX,
   LEFT_MIN,
   RIGHT_MAX,
   RIGHT_MIN,
   allLeaves,
+  attachViewToThread,
+  attachedViews,
   clamp,
   clampTabIndex,
   closeLeaf,
@@ -44,19 +46,26 @@ import {
   isViewTab,
   layoutCss,
   nextViewKey,
-  updateViewTab,
-  viewTabs,
+  removeAttachedView,
+  reorderTabs,
+  setAttachedSplitRatio,
   setSplitRatio,
   splitLeaf,
+  splitLeafWithTab,
   tabKey,
   updateLeaf,
+  updateViewTab,
+  viewTabs,
   type LayoutLeaf,
   type LayoutNode,
   type LeftSidebarView,
   type SplitDirection,
+  type SplitEdge,
 } from './layout/layout';
 import type { PickedAttachment, Platform, ProfileInfo, WindowChrome } from './platform/index';
+import { notifyPanelArgs } from './plugins/panel';
 import { PluginWebviews } from './plugins/webviews';
+import { createTabDrag, type DragSource, type DropTarget, type TabDragController } from './ui/drag-tab.svelte';
 import type { PortListener, PortProxy, WebviewHandle, WebviewOptions } from '@kumikit/ui-sdk';
 import { ClientTools } from './plugins/tools';
 import { meetsRequirements } from './plugins/requires';
@@ -182,6 +191,7 @@ export class Kernel {
   main = $state.raw<MainView>({ kind: 'tab' });
   /** Core plugins' commands for the active tab's core. */
   readonly coreCommands: CoreCommands;
+  readonly tabDrag: TabDragController;
   dialog = $state.raw<Dialog>(undefined);
   /** Live status and dirty flag of each open view tab, by key. */
   viewState = $state.raw<Record<string, ViewState>>({});
@@ -193,6 +203,7 @@ export class Kernel {
   draftFocusNonce = $state(0);
   toasts = $state.raw<Toast[]>([]);
   #toastId = 0;
+  #toastTimers = new Map<number, unknown>();
   #composers = new Map<string, ComposerHandler>();
   #systemDark: () => boolean;
   #unwatch = new Map<string, () => void>();
@@ -223,6 +234,7 @@ export class Kernel {
       notify: (m, t) => this.notify(m, t),
     });
     this.coreCommands = new CoreCommands(this);
+    this.tabDrag = createTabDrag(this);
     this.#registerCommands();
     this.#watchViewCommands();
     this.coreCommands.watch();
@@ -715,20 +727,38 @@ export class Kernel {
     if (changed) this.#commitLayout(next, this.activePaneId);
   }
 
-  /** Archives a thread, moving it out of its workspace into the sidebar's Archived section. */
+  #subtreeIds(c: CoreConnection, workspace: string, rootId: string): string[] {
+    const out = [rootId];
+    const seen = new Set(out);
+    const sides = Object.values(c.sideThreads).filter((t) => t.workspace === workspace);
+    for (let i = 0; i < out.length; i++) {
+      const pid = out[i];
+      for (const s of sides) {
+        if (s.parent === pid && !seen.has(s.id)) {
+          seen.add(s.id);
+          out.push(s.id);
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Archives a thread (and its sub-threads), moving them into the sidebar's Archived section. */
   async archiveThread(connection: string, workspace: string, threadId: string): Promise<boolean> {
     const c = this.connectionFor(connection);
     if (!c) return false;
     const ok = await this.attempt('Cannot archive thread', () => c.call('thread.archive', { thread: threadId }));
     if (!ok) return false;
-    const existing = (c.threads[workspace] ?? []).find((t) => t.id === threadId) ?? c.sideThreads[threadId];
-    if (existing) c.noteThread({ ...existing, status: 'archived' });
-    this.#clearThreadFromTabs(connection, workspace, threadId);
+    for (const id of this.#subtreeIds(c, workspace, threadId)) {
+      const existing = (c.threads[workspace] ?? []).find((t) => t.id === id) ?? c.sideThreads[id];
+      if (existing) c.noteThread({ ...existing, status: 'archived' });
+      this.#clearThreadFromTabs(connection, workspace, id);
+    }
     this.notify('Thread archived', 'info');
     return true;
   }
 
-  /** Restores an archived thread back into its parent workspace. */
+  /** Restores an archived thread (and any archived sub-threads via workspace events) back into its workspace. */
   async unarchiveThread(connection: string, workspace: string, threadId: string): Promise<boolean> {
     const c = this.connectionFor(connection);
     if (!c) return false;
@@ -832,19 +862,43 @@ export class Kernel {
     return true;
   }
 
+  #confirmDirtyClose(tab: ViewTab, onConfirm: () => void): void {
+    const title = this.viewTitle(tab);
+    this.confirm({
+      title: `Close ${title}?`,
+      message: `${title} has changes that are not saved. Closing the tab loses them.`,
+      confirmLabel: 'Close',
+      tone: 'danger',
+      onConfirm,
+    });
+  }
+
+  #mapThreadTab(root: LayoutNode, paneId: string, ownerKey: string, fn: (t: ThreadTab) => ThreadTab, activate = false): LayoutNode {
+    return updateLeaf(root, paneId, (l) => {
+      const idx = l.tabs.findIndex((t) => isThreadTab(t) && tabKey(t) === ownerKey);
+      if (idx < 0) return l;
+      const next = fn(l.tabs[idx] as ThreadTab);
+      if (next === l.tabs[idx] && !activate) return l;
+      return { ...l, tabs: l.tabs.map((t, i) => (i === idx ? next : t)), ...(activate ? { activeTab: idx } : {}) };
+    });
+  }
+
+  #detachAttached(root: LayoutNode, paneId: string, ownerKey: string, key: string): LayoutNode {
+    return this.#mapThreadTab(root, paneId, ownerKey, (t) => {
+      if (!t.splits) return t;
+      const splits = removeAttachedView(t.splits, key);
+      if (splits) return { ...t, splits };
+      const { splits: _r, ...rest } = t;
+      return rest;
+    });
+  }
+
   /** Closes a tab; a dirty view asks first. */
   closeTab(index: number, paneId: string = this.activePaneId): void {
     const target = findLeaf(this.layoutRoot, paneId) ?? this.activePane;
     const tab = target.tabs[index];
     if (isViewTab(tab) && this.viewState[tab.key]?.dirty) {
-      const title = this.viewTitle(tab);
-      this.confirm({
-        title: `Close ${title}?`,
-        message: `${title} has changes that are not saved. Closing the tab loses them.`,
-        confirmLabel: 'Close',
-        tone: 'danger',
-        onConfirm: () => this.#closeTabNow(target.id, tab.key),
-      });
+      this.#confirmDirtyClose(tab, () => this.#closeTabNow(target.id, tab.key));
       return;
     }
     if (tab) this.#closeTabNow(target.id, tabKey(tab));
@@ -857,7 +911,11 @@ export class Kernel {
     const at = target.tabs.findIndex((t) => tabKey(t) === key);
     if (at < 0) return;
     const gone = target.tabs[at];
-    if (isViewTab(gone)) this.#forgetView(gone.key);
+    if (isViewTab(gone)) {
+      this.#forgetView(gone.key);
+    } else if (isThreadTab(gone) && gone.splits) {
+      for (const v of attachedViews(gone.splits)) this.#forgetView(v.key);
+    }
     const tabs = target.tabs.filter((_, i) => i !== at);
     if (tabs.length === 0 && this.paneCount > 1) {
       this.closePane(target.id);
@@ -868,14 +926,154 @@ export class Kernel {
     this.#commitLayout(next, this.activePaneId);
   }
 
+  /** Reorders a tab within its pane (optionally activating it). */
+  reorderTabInPane(paneId: string, key: string, toIndex: number, activate = false): void {
+    const leaf = findLeaf(this.layoutRoot, paneId);
+    const from = leaf ? leaf.tabs.findIndex((t) => tabKey(t) === key) : -1;
+    if (!leaf || from < 0) return;
+    const moved = reorderTabs(leaf.tabs, activate ? from : leaf.activeTab, from, toIndex);
+    this.#commitLayout(
+      updateLeaf(this.layoutRoot, paneId, (l) => ({ ...l, tabs: moved.tabs, activeTab: moved.activeTab })),
+      paneId,
+    );
+    if (activate) this.main = { kind: 'tab' };
+  }
+
+  /** Resizes an attached split divider inside a `ThreadTab`. */
+  resizeAttachedSplit(paneId: string, ownerKey: string, splitId: string, ratio: number): void {
+    const next = this.#mapThreadTab(this.layoutRoot, paneId, ownerKey, (t) => {
+      if (!t.splits) return t;
+      const splits = setAttachedSplitRatio(t.splits, splitId, ratio);
+      return splits === t.splits ? t : { ...t, splits };
+    });
+    if (next === this.layoutRoot) return;
+    this.#commitLayout(next, this.activePaneId);
+    this.applyLayoutStyles();
+  }
+
+  #resolveDraggedTab(source: DragSource): TabSpec | undefined {
+    return source.kind === 'tab'
+      ? findLeaf(this.layoutRoot, source.paneId)?.tabs.find((t) => tabKey(t) === source.key)
+      : source.kind === 'attached'
+        ? viewTabs(this.layoutRoot).find((v) => v.tab.key === source.key)?.tab
+        : undefined;
+  }
+
+  /** Validates whether dropping `source` on `target` is allowed. */
+  canDropTab(source: DragSource, target: DropTarget): { ok: boolean; reason?: string } {
+    const tab = this.#resolveDraggedTab(source);
+    if (target.kind === 'right-sidebar') {
+      return tab && isViewTab(tab) && this.moveTargets(`${tab.plugin}/${tab.view}`).includes('inspector.tab')
+        ? { ok: true }
+        : { ok: false, reason: 'Cannot move to right sidebar' };
+    }
+    if (source.kind === 'inspector') {
+      return this.moveTargets(source.contribution).includes('view')
+        ? { ok: true }
+        : { ok: false, reason: 'Cannot move to main area' };
+    }
+    const dest = tab ? findLeaf(this.layoutRoot, target.paneId) : undefined;
+    if (!tab || !dest) return { ok: false };
+    const dupWs = isThreadTab(tab) && target.paneId !== source.paneId && dest.tabs.some((t) => tabKey(t) === tabKey(tab));
+    if (target.kind === 'tabbar' || target.zone === 'center') {
+      return dupWs ? { ok: false, reason: 'Already open in this pane' } : { ok: true };
+    }
+    const active = dest.tabs[clampTabIndex(dest.tabs, dest.activeTab)];
+    if (isViewTab(tab) && isThreadTab(active)) {
+      if (source.kind === 'attached' && source.key === target.subLeaf) return { ok: false };
+      const scope = this.viewEntry(tab)?.contribution.scope;
+      const isGlobal =
+        scope === 'global' ||
+        (scope !== 'workspace' && !((this.clientPlugins.requiresOf(tab.plugin)?.length ?? 0) > 0 && tab.workspace !== undefined));
+      if (isGlobal || (tab.connection === active.connection && tab.workspace === active.workspace)) return { ok: true };
+      const wsName =
+        this.connectionFor(tab.connection)?.workspaces.find((w) => w.id === tab.workspace)?.name ?? tab.workspace ?? 'another project';
+      return { ok: false, reason: `Belongs to ${wsName}` };
+    }
+    return source.kind === 'tab' && source.paneId === target.paneId && dest.tabs.length < 2 ? { ok: false } : { ok: true };
+  }
+
+  /** Performs a validated tab drag-and-drop operation. */
+  executeTabDrop(source: DragSource, target: DropTarget): void {
+    if (!this.canDropTab(source, target).ok) return;
+    if (target.kind === 'right-sidebar') {
+      const tab = this.#resolveDraggedTab(source);
+      if (tab && isViewTab(tab)) this.moveContribution(`${tab.plugin}/${tab.view}`, 'inspector.tab');
+      return;
+    }
+    if (source.kind === 'inspector') {
+      const c = source.contribution;
+      const slash = c.indexOf('/');
+      const e = slash > 0 ? this.#placeable(c) : undefined;
+      if (!e) return;
+      const { [c]: _old, ...rest } = this.settings.value.placements;
+      this.settings.update({ placements: 'view' === e.slot ? rest : { ...rest, [c]: 'view' } });
+      this.closeInspectorTab(c);
+      const key = this.openView(c.slice(0, slash), c.slice(slash + 1), undefined, { pane: { pane: target.paneId } });
+      const created = viewTabs(this.layoutRoot).find((v) => v.tab.key === key);
+      if (!created) return;
+      if (target.kind === 'tabbar') this.reorderTabInPane(created.pane, key, target.insertIndex, true);
+      else if (target.zone !== 'center') this.executeTabDrop({ kind: 'tab', paneId: created.pane, key }, target);
+      return;
+    }
+    const tab = this.#resolveDraggedTab(source);
+    if (!tab) return;
+    if (target.kind === 'tabbar' && source.kind === 'tab' && source.paneId === target.paneId) {
+      const from = findLeaf(this.layoutRoot, target.paneId)?.tabs.findIndex((t) => tabKey(t) === source.key) ?? -1;
+      if (from >= 0) this.reorderTabInPane(target.paneId, source.key, target.insertIndex > from ? target.insertIndex - 1 : target.insertIndex, true);
+      return;
+    }
+    if (target.kind === 'pane' && target.zone === 'center' && source.kind === 'tab' && source.paneId === target.paneId) return;
+
+    const destBefore = findLeaf(this.layoutRoot, target.paneId);
+    let root =
+      source.kind === 'attached'
+        ? this.#detachAttached(this.layoutRoot, source.paneId, source.ownerKey, source.key)
+        : (() => {
+            const src = findLeaf(this.layoutRoot, source.paneId);
+            if (!src) return this.layoutRoot;
+            const tabs = src.tabs.filter((t) => tabKey(t) !== source.key);
+            return tabs.length === 0 && countLeaves(this.layoutRoot) > 1
+              ? closeLeaf(this.layoutRoot, source.paneId).root
+              : updateLeaf(this.layoutRoot, source.paneId, (l) => ({ ...l, tabs, activeTab: clampTabIndex(tabs, l.activeTab) }));
+          })();
+    const dest = findLeaf(root, target.paneId);
+    if (!destBefore || !dest) return;
+
+    if (target.kind === 'tabbar' || target.zone === 'center') {
+      const at = target.kind === 'tabbar' ? Math.max(0, Math.min(target.insertIndex, dest.tabs.length)) : dest.tabs.length;
+      this.#commitLayout(
+        updateLeaf(root, target.paneId, (l) => ({ ...l, tabs: [...l.tabs.slice(0, at), tab, ...l.tabs.slice(at)], activeTab: at })),
+        target.paneId,
+      );
+    } else {
+      const activeDest = destBefore.tabs[clampTabIndex(destBefore.tabs, destBefore.activeTab)];
+      if (isViewTab(tab) && isThreadTab(activeDest)) {
+        const pinned: ViewTab = tab.preview ? { ...tab, preview: undefined } : tab;
+        root = this.#mapThreadTab(
+          root,
+          target.paneId,
+          tabKey(activeDest),
+          (owner) => ({ ...owner, splits: attachViewToThread(owner.splits, target.subLeaf ?? 'thread', pinned, target.zone as SplitEdge, root) }),
+          true,
+        );
+        this.#commitLayout(root, target.paneId);
+      } else {
+        const split = splitLeafWithTab(root, target.paneId, target.zone, tab);
+        this.#commitLayout(split.root, split.newPaneId);
+      }
+    }
+    this.applyLayoutStyles();
+    this.main = { kind: 'tab' };
+  }
+
   /** Moves a tab out of its pane into a new split next to it. A pane's only tab stays. */
   moveTabToSplit(key: string, paneId: string = this.activePaneId, direction: SplitDirection = 'horizontal'): void {
     const leaf = findLeaf(this.layoutRoot, paneId);
     const tab = leaf?.tabs.find((t) => tabKey(t) === key);
     if (!leaf || !tab || leaf.tabs.length < 2) return;
-    const split = splitLeaf(this.layoutRoot, leaf.id, direction);
-    let root = updateLeaf(split.root, split.newPaneId, (l) => ({ ...l, tabs: [tab], activeTab: 0 }));
-    root = updateLeaf(root, leaf.id, (l) => {
+    const split = splitLeafWithTab(this.layoutRoot, leaf.id, direction === 'horizontal' ? 'right' : 'bottom', tab);
+    const root = updateLeaf(split.root, leaf.id, (l) => {
       const tabs = l.tabs.filter((t) => tabKey(t) !== key);
       return { ...l, tabs, activeTab: clampTabIndex(tabs, l.activeTab) };
     });
@@ -953,46 +1151,66 @@ export class Kernel {
 
   /**
    * Opens a new instance of a plugin's view as a tab and returns its key. It acts for the
-   * active tab's core and workspace unless `at` names others. `pane` is the active pane,
+   * active tab's core and workspace unless `options` names others. `pane` is the active pane,
    * a new split of it, or a pane by id.
    */
   openView(
     plugin: string,
     view: string,
     args?: unknown,
-    options: { pane?: ViewPane; connection?: string; workspace?: string; thread?: string; reuse?: boolean } = {},
+    options: {
+      pane?: ViewPane;
+      connection?: string;
+      workspace?: string;
+      thread?: string;
+      reuse?: boolean;
+      preview?: boolean;
+    } = {},
   ): string {
-    const connection = options.connection ?? this.activeTab?.connection ?? this.connection.id;
+    const cur = this.activeTab;
+    const connection = options.connection ?? cur?.connection ?? this.connection.id;
     const workspace = options.workspace ?? (options.connection === undefined ? this.activeWorkspace?.workspace : undefined);
-    const activeThread =
-      isThreadTab(this.activeTab) &&
-      this.activeTab.thread &&
-      this.activeTab.connection === connection &&
-      this.activeTab.workspace === workspace
-        ? this.activeTab.thread
-        : isViewTab(this.activeTab) &&
-            this.activeTab.thread &&
-            this.activeTab.connection === connection &&
-            this.activeTab.workspace === workspace
-          ? this.activeTab.thread
-          : undefined;
-    const thread = options.thread ?? activeThread;
-    if (options.reuse) {
+    const thread = options.thread ?? (cur?.thread && cur.connection === connection && cur.workspace === workspace ? cur.thread : undefined);
+    const sameViews = viewTabs(this.layoutRoot).filter(
+      ({ tab }) => tab.plugin === plugin && tab.view === view && tab.connection === connection && tab.workspace === workspace,
+    );
+
+    if (this.slotsIn('view', connection).some((e) => e.plugin === plugin && e.contribution.id === view && e.contribution.singleton === true)) {
+      if (sameViews[0]) {
+        this.focusView(sameViews[0].tab.key);
+        return sameViews[0].tab.key;
+      }
+    }
+
+    if (options.reuse || options.preview) {
       const want = JSON.stringify(jsonClone(args) ?? null);
-      const open = viewTabs(this.layoutRoot).find(
-        ({ tab }) =>
-          tab.plugin === plugin &&
-          tab.view === view &&
-          tab.connection === connection &&
-          tab.workspace === workspace &&
-          tab.thread === thread &&
-          JSON.stringify(tab.args ?? null) === want,
-      );
+      const open = sameViews.find(({ tab }) => tab.thread === thread && JSON.stringify(tab.args ?? null) === want);
       if (open) {
+        if (!options.preview && open.tab.preview) this.pinViewTab(open.tab.key);
         this.focusView(open.tab.key);
         return open.tab.key;
       }
     }
+
+    if (options.preview) {
+      const prev = sameViews.find(({ tab }) => tab.preview === true && !this.viewState[tab.key]?.dirty);
+      if (prev) {
+        const clonedArgs = jsonClone(args);
+        this.#setViewTab(prev.tab.key, (tab) => {
+          const { title: _oldTitle, args: _oldArgs, thread: _oldThread, ...rest } = tab;
+          return {
+            ...rest,
+            preview: true,
+            ...(thread !== undefined ? { thread } : {}),
+            ...(clonedArgs !== undefined ? { args: clonedArgs } : {}),
+          };
+        });
+        notifyPanelArgs(prev.tab.key, clonedArgs);
+        this.focusView(prev.tab.key);
+        return prev.tab.key;
+      }
+    }
+
     let root = this.layoutRoot;
     let paneId = this.activePaneId;
     const pane = options.pane ?? 'active';
@@ -1008,10 +1226,20 @@ export class Kernel {
     if (workspace !== undefined) tab.workspace = workspace;
     if (thread !== undefined) tab.thread = thread;
     if (args !== undefined) tab.args = jsonClone(args);
+    if (options.preview) tab.preview = true;
     root = updateLeaf(root, paneId, (l) => ({ ...l, tabs: [...l.tabs, tab], activeTab: l.tabs.length }));
     this.#commitLayout(root, paneId);
     this.main = { kind: 'tab' };
     return key;
+  }
+
+  /** Pins a preview view tab so future single-clicks open in a separate preview tab. */
+  pinViewTab(key: string): void {
+    this.#setViewTab(key, (tab) => {
+      if (!tab.preview) return tab;
+      const { preview: _p, ...rest } = tab;
+      return rest;
+    });
   }
 
   /** Opens a registered view for a plugin: `ctx.ui.openView`, the bridge and `view.open`. */
@@ -1019,18 +1247,30 @@ export class Kernel {
     plugin: string,
     view: string,
     args?: unknown,
-    options: { pane?: 'active' | 'split'; reuse?: boolean; connection?: string; workspace?: string; thread?: string } = {},
+    options: {
+      pane?: 'active' | 'split';
+      reuse?: boolean;
+      preview?: boolean;
+      connection?: string;
+      workspace?: string;
+      thread?: string;
+    } = {},
   ): string {
     const registered = this.slots.in('view').some((e) => e.plugin === plugin && e.contribution.id === view);
-    if (!registered) throw new Error(`${plugin} has no view ${view}`);
-    const opts: { pane?: ViewPane; reuse?: boolean; connection?: string; workspace?: string; thread?: string } = {
-      pane: options.pane === 'split' ? 'split' : 'active',
-    };
-    if (options.reuse) opts.reuse = true;
-    if (options.connection !== undefined) opts.connection = options.connection;
-    if (options.workspace !== undefined) opts.workspace = options.workspace;
-    if (options.thread !== undefined) opts.thread = options.thread;
-    return this.openView(plugin, view, args, opts);
+    if (!registered) {
+      // If the user moved this placeable view to the inspector or left sidebar, focus it there.
+      const contribKey = `${plugin}/${view}`;
+      if (this.slots.in('inspector.tab').some((e) => e.plugin === plugin && e.contribution.id === view)) {
+        this.openInspectorPlugin(contribKey);
+        return '';
+      }
+      if (this.slots.in('sidebar.section').some((e) => e.plugin === plugin && e.contribution.id === view)) {
+        this.toggleLeftSidebar(true);
+        return '';
+      }
+      throw new Error(`${plugin} has no view ${view}`);
+    }
+    return this.openView(plugin, view, args, { ...options, pane: options.pane === 'split' ? 'split' : 'active' });
   }
 
   /** Tells the core which thread the active tab shows (`client.focus`), so agent tools
@@ -1076,10 +1316,21 @@ export class Kernel {
     return true;
   }
 
-  /** Closes a view tab by key without asking. */
-  closeView(key: string): void {
+  /** Closes a view tab by key (top-level or attached to a `ThreadTab`). */
+  closeView(key: string, askIfDirty = false): void {
     const found = viewTabs(this.layoutRoot).find((v) => v.tab.key === key);
-    if (found) this.#closeTabNow(found.pane, key);
+    if (!found) return;
+    if (askIfDirty && this.viewState[key]?.dirty) {
+      this.#confirmDirtyClose(found.tab, () => this.closeView(key));
+      return;
+    }
+    if (found.attachedTo !== undefined) {
+      this.#forgetView(key);
+      this.#commitLayout(this.#detachAttached(this.layoutRoot, found.pane, found.attachedTo, key), this.activePaneId);
+      this.applyLayoutStyles();
+      return;
+    }
+    this.#closeTabNow(found.pane, key);
   }
 
   #setViewTab(key: string, fn: (tab: ViewTab) => ViewTab): void {
@@ -1111,7 +1362,10 @@ export class Kernel {
       setStatus: (status) => {
         if (status === 'idle' || status === 'running' || status === 'attention') this.#setViewState(key, { status });
       },
-      setDirty: (dirty) => this.#setViewState(key, { dirty: dirty === true }),
+      setDirty: (dirty) => {
+        if (dirty === true) this.pinViewTab(key);
+        this.#setViewState(key, { dirty: dirty === true });
+      },
       setArgs: (args) => {
         const a = jsonClone(args);
         this.#setViewTab(key, (tab) => {
@@ -1356,11 +1610,26 @@ export class Kernel {
 
   notify(message: string, tone: Tone = 'info'): void {
     const toast = { id: ++this.#toastId, message, tone };
+    if (this.toasts.length >= 5) {
+      for (const old of this.toasts.slice(0, this.toasts.length - 4)) this.#clearToastTimer(old.id);
+    }
     this.toasts = [...this.toasts.slice(-4), toast];
+    this.#toastTimers.set(
+      toast.id,
+      (this.#timers ?? realTimers).set(() => this.dismiss(toast.id), 5000),
+    );
   }
 
   dismiss(id: number): void {
+    this.#clearToastTimer(id);
     this.toasts = this.toasts.filter((t) => t.id !== id);
+  }
+
+  #clearToastTimer(id: number): void {
+    const h = this.#toastTimers.get(id);
+    if (h === undefined) return;
+    this.#toastTimers.delete(id);
+    (this.#timers ?? realTimers).clear(h);
   }
 
   /** Runs an action and shows its failure instead of throwing. */

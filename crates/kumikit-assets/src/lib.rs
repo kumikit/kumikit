@@ -120,6 +120,22 @@ pub fn panel_csp(own: &str, network: &[String]) -> String {
     )
 }
 
+/// The `Access-Control-Allow-Origin` value for a sandboxed panel's files served from
+/// `kumikit-plugin://`.
+///
+/// The panel's sandboxed iframe has an opaque origin (`Origin: null`), while the UI kernel
+/// (`form.origin(APP_SCHEME)`) fetches the panel's declarative button icons (via CSS
+/// `mask`, which uses CORS mode) and settings schemas. Allowing the app origin when
+/// requested from it — and `null` otherwise, paired with `Vary: Origin` — serves both.
+pub fn panel_allow_origin(form: SchemeForm, request_origin: Option<&str>) -> String {
+    let app = form.origin(APP_SCHEME);
+    if request_origin == Some(app.as_str()) {
+        app
+    } else {
+        "null".to_owned()
+    }
+}
+
 /// The Content-Security-Policy of the browser client, served by a core over HTTPS
 /// (`docs/spec/06-client.md#browser-client`): everything from the core's own origin, which
 /// covers `wss:` to it, nothing inline, and no framing by other pages.
@@ -422,6 +438,24 @@ mod tests {
         assert_eq!(
             out,
             r#"<!doctype html><head><link rel="stylesheet" href="panel.css" crossorigin><link rel="stylesheet" href="a.css" crossorigin><link rel="icon" href="i.png"><LINK REL="STYLESHEET" href="b.css" crossorigin/></head>"#
+        );
+    }
+
+    #[test]
+    fn panel_allow_origin_allows_app_and_opaque_panel() {
+        assert_eq!(
+            panel_allow_origin(SchemeForm::Native, Some("kumikit-app://localhost")),
+            "kumikit-app://localhost"
+        );
+        assert_eq!(
+            panel_allow_origin(SchemeForm::Localhost, Some("http://kumikit-app.localhost")),
+            "http://kumikit-app.localhost"
+        );
+        assert_eq!(panel_allow_origin(SchemeForm::Native, Some("null")), "null");
+        assert_eq!(panel_allow_origin(SchemeForm::Native, None), "null");
+        assert_eq!(
+            panel_allow_origin(SchemeForm::Native, Some("https://evil.example")),
+            "null"
         );
     }
 }

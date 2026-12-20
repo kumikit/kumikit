@@ -204,8 +204,9 @@ Decided in [ADR 0019](../decisions/0019-sandboxed-panels.md).
   scripts, styles, fonts and images (and `data:` images) only from that plugin's
   directory; `connect-src` only the `https` hosts listed in `[ui] network` (none by
   default); no frames, forms, base changes or objects. The panel's files are sent with
-  `Access-Control-Allow-Origin: null`, because its opaque origin fetches its module
-  scripts with `Origin: null`. In the browser client they may be framed only by the
+  `Access-Control-Allow-Origin: null` (or the app's origin when requested from it, with
+  `Vary: Origin`), so its opaque origin can fetch its module scripts and stylesheets while
+  the UI kernel can load its declarative button icons and schemas. In the browser client they may be framed only by the
   core's own page (`frame-ancestors` the core's origin); every other file keeps
   `frame-ancestors 'none'`.
 - **Network.** `[ui] network = ["api.example.com"]` lists the hosts the panel may contact.
@@ -308,13 +309,20 @@ export default {
 - `ctx.ui.pickModel(anchor, request)` — opens the UI kernel's model picker next to
   `anchor` (search, recent models, providers with icons, models and per-model settings)
   and resolves with `{ provider, model, options }` or `undefined` if dismissed (since 0.1.6)
-- `ctx.ui.openView(id, args?, { pane?, reuse? })` — opens one of the plugin's own views
+- `ctx.ui.openView(id, args?, { pane?, reuse?, preview? })` — opens one of the plugin's own views
   as a tab for the active tab's core and workspace, in the active pane or (`pane:
   'split'`) a new split on its right, and returns the instance's key; `reuse` focuses an
-  open instance with the same `args` instead. A panel has the same call on its bridge
+  open instance with the same `args` instead, and `preview` reuses a non-dirty preview tab
+  of the same view in that workspace in place (delivering updated `args` via
+  `ctx.view.onArgsChange` on sandboxed panels without reloading the frame; opening without
+  `preview` pins a matching preview tab). A panel has the same call on its bridge
   (`ui.openView`), acting for the panel's core and workspace. Every view is also offered
   in the palette as "Open <title>" unless it is registered with `palette: false` (in a
-  panel's manifest, `palette = false` on the slot entry), and the kernel command
+  panel's manifest, `palette = false` on the slot entry); a view may also declare
+  `singleton: true` (`singleton = true` in a manifest) to keep at most one instance per
+  core and workspace, and `scope: 'workspace' | 'global'` (`scope` in a manifest) to
+  control whether it may attach as a split only to its own workspace's project tab or to
+  any project tab. The kernel command
   `view.open { view: "<plugin>/<id>", args?, pane?, reuse? }` opens any registered view
   (since 0.1.9)
 - `ctx.ui.popover(anchor, content, { label, placement? })` and `ctx.ui.dialog(content, {

@@ -312,6 +312,10 @@
             }
           }
         },
+        "tool-instructions": {
+          "type": "string",
+          "description": "Concise instructions included in the MCP tool gateway's initialize response so agents know when and how to use this plugin's tools (at most 2048 bytes)."
+        },
         "contracts": {
           "type": "array",
           "items": {

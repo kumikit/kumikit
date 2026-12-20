@@ -177,7 +177,7 @@ test('registry tool plugin, gateway MCP turn and sandboxed panel on the desktop 
 });
 
 async function flow(b) {
-  await b.wait('footer', 'Connected');
+  await b.wait('[data-core-status="connected"]');
   step('browsing starter pack');
   await b.click(await b.wait('section[aria-labelledby="kk-welcome-title"] button', 'Browse the starter pack'));
   await b.wait('section[aria-labelledby="kk-find-plugins"] li', 'acme.tool');

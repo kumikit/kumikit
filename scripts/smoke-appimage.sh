@@ -14,6 +14,10 @@ chmod 700 "$work"
 cleanup() {
   [ -n "${pid:-}" ] && kill "$pid" 2>/dev/null || true
   pkill -f "serve --socket $work/s.sock" 2>/dev/null || true
+  for _ in $(seq 1 100); do
+    pgrep -f "serve --socket $work/s.sock" >/dev/null || break
+    sleep 0.1
+  done
   rm -rf "$work"
 }
 trap cleanup EXIT

@@ -25,6 +25,7 @@ uses = ["kumikit.usage@1"]      # contracts whose topics it subscribes to or who
 [contributes]
 slots = [
   { slot = "inspector.tab", id = "main", title = "Main", placements = ["inspector.tab", "sidebar.section", "view"] },
+  { slot = "view", id = "preview", title = "Preview", singleton = false, scope = "workspace", placements = ["view", "inspector.tab"] },
   { slot = "statusbar.button", id = "count", title = "Count", text = "0", opens = { in = "popover" } },
 ]
 settings = "settings.schema.json"   # a settings page drawn by the app; values in client storage

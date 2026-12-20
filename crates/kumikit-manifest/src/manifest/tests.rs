@@ -443,3 +443,76 @@ contracts = [{ id = "kumikit.usage@1", topics = ["limits"], methods = ["read-lim
         .problems;
     assert!(has(&p, "must be `<publisher>.<name>@<major>`"), "{p:?}");
 }
+
+#[test]
+fn tool_instructions_manifest_validation() {
+    let valid = r#"
+id = "acme.helper"
+name = "Helper"
+version = "0.1.0"
+kind = ["tool"]
+api = "^0.6"
+
+[runtime]
+wasm = "plugin.wasm"
+
+[contributes]
+tool-instructions = "Use acme_helper__ping when checking connectivity."
+
+[[contributes.tools]]
+name = "ping"
+title = "Ping"
+description = "Ping the helper."
+input = "tools/ping.json"
+effect = "read"
+"#;
+    let m = Manifest::parse(valid).unwrap();
+    m.check(None).unwrap();
+    assert_eq!(
+        m.contributes.tool_instructions.as_deref(),
+        Some("Use acme_helper__ping when checking connectivity.")
+    );
+
+    // Without any tools, tool-instructions is refused.
+    let no_tools = r#"
+id = "acme.helper"
+name = "Helper"
+version = "0.1.0"
+kind = ["tool"]
+api = "^0.6"
+
+[runtime]
+wasm = "plugin.wasm"
+
+[contributes]
+tool-instructions = "No tools declared."
+"#;
+    let p = Manifest::parse(no_tools)
+        .unwrap()
+        .check(None)
+        .unwrap_err()
+        .problems;
+    assert!(has(&p, "requires at least one tool"), "{p:?}");
+
+    // Whitespace-only is refused.
+    let empty = valid.replace(
+        "Use acme_helper__ping when checking connectivity.",
+        "   \\n ",
+    );
+    let p = Manifest::parse(&empty)
+        .unwrap()
+        .check(None)
+        .unwrap_err()
+        .problems;
+    assert!(has(&p, "tool-instructions is empty"), "{p:?}");
+
+    // Over the byte limit is refused.
+    let huge = "x".repeat(TOOL_INSTRUCTIONS_MAX_BYTES + 1);
+    let too_long = valid.replace("Use acme_helper__ping when checking connectivity.", &huge);
+    let p = Manifest::parse(&too_long)
+        .unwrap()
+        .check(None)
+        .unwrap_err()
+        .problems;
+    assert!(has(&p, "the limit is 2048"), "{p:?}");
+}

@@ -2,8 +2,8 @@
 
 The protocol is the only contract between a client and a core. It is defined in Rust in
 `kumikit-protocol`; TypeScript types in `@kumikit/protocol` are generated from it and never
-edited by hand. The npm package's version follows the protocol version (protocol 0.24 is
-`@kumikit/protocol` 0.24.0), and it is published with the UI SDK
+edited by hand. The npm package's version follows the protocol version (protocol 0.27 is
+`@kumikit/protocol` 0.27.0), and it is published with the UI SDK
 ([07](07-ui-plugins.md#sdk-packages)).
 
 A language-neutral JSON Schema is generated from the same types (see [Schema](#schema)),

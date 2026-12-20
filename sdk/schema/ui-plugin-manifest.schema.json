@@ -121,6 +121,14 @@
                 "description": "For a view: false leaves it out of the palette's Open entries (UI SDK 0.1.9).",
                 "type": "boolean"
               },
+              "singleton": {
+                "description": "For a view: true reuses a single open instance per core and workspace instead of opening duplicates.",
+                "type": "boolean"
+              },
+              "scope": {
+                "description": "For a view: 'workspace' binds the view to its project/workspace when rearranging tabs; 'global' lets it attach to any workspace.",
+                "enum": ["workspace", "global"]
+              },
               "icon": {
                 "description": "For a composer.button or statusbar.button: an SVG in the package, drawn in the text color (UI SDK 0.1.9).",
                 "type": "string",

@@ -24,6 +24,14 @@ client = [
 ]
 workspaces = "all"
 
+[contributes]
+tool-instructions = """
+When the user asks to spawn, start, or run separate threads — especially with specific models or other providers (such as Gemini, Antigravity, Codex, OpenCode, Copilot, Cursor, or another Claude model) — use these Kumikit thread tools instead of your own built-in subagents (load them via tool search if deferred):
+1. Call `kumikit_threads__list_models` first to discover all providers, models, and settings available on this core.
+2. Call `kumikit_threads__start_thread` for each requested thread with the matching `provider`, `model`, `title`, and `text` (first prompt). Each spawned thread runs independently in Kumikit and appears in the user's sidebar and side panel.
+3. To wait for spawned threads to finish before comparing or summarizing their work, call `kumikit_threads__wake_me` with `afterThread` for each spawned thread, then end your turn; Kumikit will wake you when they finish and you can inspect their output with `kumikit_threads__read_thread` (check `kumikit_threads__list_threads` if waiting on multiple threads). Do not poll in a loop.
+"""
+
 [[contributes.tools]]
 name = "wake_me"
 title = "Wake this thread later"

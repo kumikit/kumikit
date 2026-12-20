@@ -145,7 +145,7 @@ test('a third-party plugin from the registry, on the desktop app', { timeout: 30
 });
 
 async function flow(b) {
-  await b.wait('footer', 'Connected');
+  await b.wait('[data-core-status="connected"]');
   step('the welcome asks before contacting the registry');
   const welcome = await b.wait('section[aria-labelledby="kk-welcome-title"]', 'Browse the starter pack');
   assert.match(await b.text(welcome), new RegExp(new URL(indexUrl).host.replace(/\./g, '\\.')));

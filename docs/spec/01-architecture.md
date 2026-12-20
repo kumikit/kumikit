@@ -46,7 +46,7 @@ crates/
   kumikit-theme/         # theme checks (token types, contrast) for `kumikit theme check`
   kumikit-manifest/      # plugin.toml: parsing and checks, contracts, grants, cron, limits; no runtime
   kumikit-kernel/        # domain model, event log, storage, secrets, processes, permissions
-  kumikit-plugin-host/   # wasmtime component host, WIT bindings, sidecar host (later)
+  kumikit-plugin-host/   # wasmtime component host, WIT bindings
   kumikit-core/          # the `kumikit` binary: transports, auth, CLI
   kumikit-shell/         # Tauri desktop shell: window, bridge, updater, SSH install, client plugin store;
                          #   the client Cargo workspace (own Cargo.lock)

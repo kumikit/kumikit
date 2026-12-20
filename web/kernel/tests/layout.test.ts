@@ -8,16 +8,22 @@ import {
   RATIO_MIN,
   RIGHT_DEFAULT,
   allLeaves,
+  attachViewToThread,
   closeLeaf,
   countLeaves,
   defaultLayout,
+  dropZoneFromPoint,
   findLeaf,
   layoutCss,
   parseLayout,
+  removeAttachedView,
+  reorderTabs,
+  setAttachedSplitRatio,
   setSplitRatio,
   splitLeaf,
+  viewTabs,
 } from '../src/layout/layout';
-import { parseSettings } from '../src/settings/settings.svelte';
+import { parseSettings, type ViewTab } from '../src/settings/settings.svelte';
 
 describe('layout split tree', () => {
   it('splits a leaf horizontally and vertically, starting a fresh thread in the same workspace', () => {
@@ -82,5 +88,57 @@ describe('layout split tree', () => {
     const parsed = parseSettings(JSON.stringify({ leftSidebarWidth: 10, leftSidebarView: 'threads' }));
     expect(parsed.leftSidebarWidth).toBe(LEFT_MIN);
     expect(parsed.leftSidebarView).toBe('threads');
+  });
+
+  it('computes directional drop zones from pointer coordinates', () => {
+    const rect = { left: 0, top: 0, width: 400, height: 300 };
+    expect(dropZoneFromPoint(rect, 200, 150)).toBe('center');
+    expect(dropZoneFromPoint(rect, 370, 50)).toBe('right');
+    expect(dropZoneFromPoint(rect, 20, 150)).toBe('left');
+    expect(dropZoneFromPoint(rect, 200, 280)).toBe('bottom');
+    expect(dropZoneFromPoint(rect, 200, 20)).toBe('top');
+  });
+
+  it('attaches, resizes, persists, and detaches views inside a thread tab split tree', () => {
+    const view: ViewTab = {
+      kind: 'view',
+      key: 'view-1',
+      plugin: 'acme.files',
+      view: 'file',
+      connection: 'local',
+      workspace: 'ws1',
+      preview: true,
+    };
+    const root0 = defaultLayout([{ connection: 'local', workspace: 'ws1', thread: 't1' }], 0);
+    const splits = attachViewToThread(undefined, 'thread', view, 'right', root0);
+    expect(splits.kind).toBe('split');
+    const splitId = splits.kind === 'split' ? splits.id : '';
+    const resized = setAttachedSplitRatio(splits, splitId, 0.7);
+    const root1 = defaultLayout([{ connection: 'local', workspace: 'ws1', thread: 't1', splits: resized }], 0);
+
+    expect(viewTabs(root1)).toHaveLength(1);
+    expect(viewTabs(root1)[0]?.attachedTo).toBe('local/ws1');
+
+    const css = layoutCss(256, 340, root1);
+    expect(css).toContain(`[data-attached-split="${splitId}"] > .kk-split-first`);
+
+    // Round-trip persistence keeps splits and preview flag.
+    const restored = parseLayout(JSON.parse(JSON.stringify(root1)), [], 0);
+    expect(viewTabs(restored)[0]?.tab.preview).toBe(true);
+    expect(viewTabs(restored)[0]?.attachedTo).toBe('local/ws1');
+
+    // Removing the only attached view collapses splits back to undefined.
+    expect(removeAttachedView(resized, 'view-1')).toBeUndefined();
+  });
+
+  it('reorders tabs while preserving active tab identity', () => {
+    const tabs = [
+      { connection: 'local', workspace: 'w1' },
+      { connection: 'local', workspace: 'w2' },
+      { connection: 'local', workspace: 'w3' },
+    ];
+    const moved = reorderTabs(tabs, 2, 2, 0);
+    expect(moved.tabs.map((t) => t.workspace)).toEqual(['w3', 'w1', 'w2']);
+    expect(moved.activeTab).toBe(0);
   });
 });

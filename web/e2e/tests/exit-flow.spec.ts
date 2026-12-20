@@ -41,7 +41,7 @@ test('install a provider, approve a tool call across a reopen, switch themes', a
 
   // "Close and reopen the window": the turn keeps running in the core.
   await page.reload();
-  await expect(page.getByRole('status').filter({ hasText: 'Connected' })).toBeVisible();
+  await expect(page.locator('[data-core-status="connected"]').first()).toBeVisible();
   await expect(page.getByRole('region', { name: 'Approval' })).toContainText('Needs your approval');
   await expect(page.getByRole('log', { name: 'Transcript' }).getByText('Add a line to notes.txt')).toHaveCount(1);
 

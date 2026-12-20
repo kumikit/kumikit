@@ -62,14 +62,15 @@ test('sidebars resize and collapse, splits start new threads, and right inspecto
   // Verify core icon uses the connected state styling.
   await expect(page.locator('[data-core-status="connected"]')).toBeVisible();
 
-  // Verify status bar layout: plugins, settings, commands on left; Connected on right;
-  // no theme toggle, sidebar toggles, or duplicate Changes/Commands buttons in footer.
+  // Verify status bar layout: plugins, settings, cores, commands on left; no Connected label
+  // when connected (sidebar core icon shows connection status); no theme/sidebar toggles in footer.
   const footer = page.locator('footer');
   await expect(footer.getByRole('button', { name: 'Manage plugins' })).toBeVisible();
   await expect(footer.getByRole('button', { name: 'Open settings' })).toBeVisible();
+  await expect(footer.getByRole('button', { name: 'Manage cores' })).toBeVisible();
   await expect(footer.getByRole('button', { name: 'Command palette' })).toBeVisible();
   await expect(footer.getByRole('button', { name: /Switch to (light|dark) theme/ })).toHaveCount(0);
-  await expect(footer.getByRole('status').filter({ hasText: 'Connected' })).toBeVisible();
+  await expect(footer.getByText('Connected')).toHaveCount(0);
   await expect(footer.getByRole('button', { name: /Toggle (left|right)/ })).toHaveCount(0);
 
   // Install a sandboxed inspector.tab panel (repurposed from test.ui-panel).
@@ -100,7 +101,7 @@ test('sidebars resize and collapse, splits start new threads, and right inspecto
   await expect(page.locator('[data-overlay="settings"]')).toHaveCount(0);
 
   // Verify Cores overlay opens from the status bar and closes by clicking outside on the scrim.
-  await footer.getByRole('status').filter({ hasText: 'Connected' }).click();
+  await footer.getByRole('button', { name: 'Manage cores' }).click();
   await expect(page.locator('[data-overlay="cores"]')).toBeVisible();
   await page.locator('[data-overlay-scrim]').click({ position: { x: 8, y: 8 } });
   await expect(page.locator('[data-overlay="cores"]')).toHaveCount(0);
@@ -189,7 +190,7 @@ test('sidebars resize and collapse, splits start new threads, and right inspecto
 
   // Reload and confirm sidebars, widths, open inspector tab, and split layout persisted.
   await page.reload();
-  await expect(page.getByRole('status').filter({ hasText: 'Connected' })).toBeVisible();
+  await expect(page.locator('[data-core-status="connected"]').first()).toBeVisible();
   await expect(page.locator('[data-pane]')).toHaveCount(3);
   await expect(page.getByRole('complementary', { name: 'Inspector' })).toBeVisible();
   await expect(page.getByRole('slider', { name: 'Resize left sidebar' })).toHaveAttribute('aria-valuenow', String(beforeWidth + 16));

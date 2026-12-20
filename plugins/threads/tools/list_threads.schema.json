@@ -4,7 +4,7 @@
   "properties": {
     "workspace": {
       "type": "string",
-      "description": "Optional workspace ID. Defaults to the calling thread's workspace."
+      "description": "Optional workspace ID. Defaults to the calling thread's workspace. Includes spawned side threads."
     }
   }
 }

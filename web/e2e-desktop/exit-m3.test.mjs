@@ -223,7 +223,7 @@ test('the M3 exit criteria on the desktop app', { timeout: 300_000 }, async () =
 });
 
 async function flow(b) {
-  await b.wait('footer', 'Connected');
+  await b.wait('[data-core-status="connected"]');
   // The local core is the one the app started; give it the same recorded provider.
   installProvider(socket, 'local');
   await providerAcpReady(socket);

@@ -71,7 +71,7 @@ test('two view tabs in a split keep their own state and come back after a reload
   // A reload restores both tabs in their panes; each view mounts once more, from the args
   // it saved.
   await page.reload();
-  await expect(page.getByRole('status').filter({ hasText: 'Connected' })).toBeVisible();
+  await expect(page.locator('[data-core-status="connected"]').first()).toBeVisible();
   await expect(page.locator('[data-pane]')).toHaveCount(2);
   const after = [(await viewIn(page, 'pane-1')).view, (await viewIn(page, 'pane-2')).view];
   expect(after.map((v) => ({ key: v.key, loads: v.loads }))).toEqual([
@@ -128,7 +128,7 @@ test('a panel moves from the left sidebar to a main tab and to the right sidebar
 
   // The choice is kept across a reload.
   await page.reload();
-  await expect(page.getByRole('status').filter({ hasText: 'Connected' })).toBeVisible();
+  await expect(page.locator('[data-core-status="connected"]').first()).toBeVisible();
   expect(await slotOf(page.locator('.inspector').frameLocator('iframe'))).toBe('inspector.tab');
   await expect(page.getByRole('region', { name: 'Panel test' })).toHaveCount(0);
 

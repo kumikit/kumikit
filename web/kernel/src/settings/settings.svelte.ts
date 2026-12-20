@@ -17,6 +17,7 @@ import {
   firstLeaf,
   parseLayout,
   parseTabs,
+  type AttachedNode,
   type LayoutNode,
   type LeftSidebarView,
 } from '../layout/layout';
@@ -39,6 +40,8 @@ export interface ThreadTab {
   thread?: string;
   /** Optional linked Git worktree path for a draft thread in this workspace. */
   worktreePath?: string;
+  /** Optional split tree of non-project view tabs attached to this thread/project tab. */
+  splits?: AttachedNode;
 }
 
 /** A plugin view open as a tab (ADR 0039). A view may be open several times; `key` tells
@@ -59,6 +62,8 @@ export interface ViewTab {
   args?: unknown;
   /** The last title the view set, shown before its plugin loads. */
   title?: string;
+  /** True while this tab is a reusable VS Code-style preview tab (replaced on next single-click). */
+  preview?: boolean;
 }
 
 export type TabSpec = ThreadTab | ViewTab;

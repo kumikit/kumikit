@@ -33,9 +33,9 @@ Decisions behind the spec are recorded in [../decisions/](../decisions/).
 
 ## Status
 
-M0 (protocol and kernel), M1 (plugin host), M2 (client), M3 (multiple cores), M4
-(ecosystem) and M5 (plugins) are built, and the official registry
-(`github.com/kumikit/registry`) is live with the first-party starter pack. Interfaces
-shown here (WIT, JSON, TOML) are the intended shape, not frozen APIs. They freeze at
-version 1.0 of each interface; until then they may change, with the change recorded in
-the spec and, when significant, in an ADR.
+Milestones M0–M10 are done and shipped as `v0.1.0`, the official registry
+(`github.com/kumikit/registry`) is live with the first-party plugins, and ongoing work is
+tracked in GitHub milestones and issues ([ADR 0045](../decisions/0045-github-issues-and-milestones.md)).
+Interfaces shown here (WIT, JSON, TOML) are the intended shape, not frozen APIs. They
+freeze at version 1.0 of each interface; until then they may change, with the change
+recorded in the spec and, when significant, in an ADR.
