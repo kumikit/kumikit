@@ -230,6 +230,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p crates/kumikit-shell/binaries target/bundle/core-plugins
+          # Artifacts do not keep the executable bit, and the AppImage smoke test runs the seed
+          # core from its download (scripts/smoke-appimage.sh).
+          chmod +x "seed/$TARGET/kumikit${BIN_EXT}"
           cp "seed/$TARGET/kumikit${BIN_EXT}" "crates/kumikit-shell/binaries/kumikit-${TARGET}${BIN_EXT}"
           chmod +x "crates/kumikit-shell/binaries/kumikit-${TARGET}${BIN_EXT}"
           cp seed/"$TARGET"/core-plugins/*.kkp target/bundle/core-plugins/
