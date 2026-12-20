@@ -147,14 +147,25 @@ def main():
             event = message["params"]
             print(f"  {event['seq']:>3} {event['kind']}")
             if event["kind"] == "turn.ended":
-                ended.append(event["data"]["outcome"])
+                ended.append(event["data"])
 
         client.call("thread.send", {"thread": thread["id"], "input": {"text": "Say hello."}}, on_event)
         while not ended:
             on_event(client.receive())
-        print(f"turn ended: {ended[0]}")
+        outcome = ended[0]["outcome"]
+        print(f"turn ended: {outcome}")
+        if outcome != "done":
+            # Show why the turn failed: the event's data and the logs the core kept of the
+            # agent and the ACP backend, so a failing run in CI says what went wrong.
+            print(json.dumps(ended[0], indent=2))
+            for plugin in ("test.recorded", "kumikit.provider-acp"):
+                print(f"--- logs of {plugin}")
+                subprocess.run(
+                    [kumikit, "plugin", *core, "logs", plugin],
+                    env=env, check=False,
+                )
         client.call("core.shutdown", {})
-        if ended[0] != "done":
+        if outcome != "done":
             sys.exit(1)
     finally:
         if client:
