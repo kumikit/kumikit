@@ -88,7 +88,9 @@ class Client:
 
 
 def main():
-    kit = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent)
+    # Absolute: the kit's bin directory goes on the core's PATH, and a relative PATH entry
+    # does not resolve for the core's child processes (the agent would not be found).
+    kit = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent).resolve()
     exe = ".exe" if os.name == "nt" else ""
     kumikit = str(kit / "bin" / f"kumikit{exe}")
     work = Path(tempfile.mkdtemp(prefix="kk-conformance-"))
