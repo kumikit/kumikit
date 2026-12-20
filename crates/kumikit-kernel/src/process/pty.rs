@@ -452,11 +452,21 @@ impl Supervisor {
             })
             .cloned()
             .collect();
-        if !env
-            .iter()
-            .any(|(k, _)| env_name_eq(&k.to_string_lossy(), "TERM"))
-        {
+        let needs_term = !env.iter().any(|(k, v)| {
+            env_name_eq(&k.to_string_lossy(), "TERM") && {
+                let s = v.to_string_lossy();
+                let trimmed = s.trim();
+                !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("dumb")
+            }
+        });
+        if needs_term {
             set_env(&mut env, "TERM", OsString::from("xterm-256color"));
+        }
+        let needs_colorterm = !env.iter().any(|(k, v)| {
+            env_name_eq(&k.to_string_lossy(), "COLORTERM") && !v.to_string_lossy().trim().is_empty()
+        });
+        if needs_colorterm {
+            set_env(&mut env, "COLORTERM", OsString::from("truecolor"));
         }
         for (k, v) in &req.env {
             check_env_name(k)?;
@@ -1072,5 +1082,50 @@ mod tests {
 
         sup.shutdown().await;
         assert!(sup.list_ptys().is_empty());
+    }
+
+    #[test]
+    fn pty_env_defaults_term_and_colorterm_and_overrides_dumb_term() {
+        let ws = tempfile::tempdir().unwrap();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut cfg = SupervisorConfig::from_process();
+        cfg.env = vec![
+            (OsString::from("PATH"), path.clone()),
+            (OsString::from("TERM"), OsString::from("dumb")),
+        ];
+        let sup = Supervisor::new(cfg);
+        let grants = grants_for(&["$SHELL"]);
+        let checked = sup
+            .check_pty(
+                &PtyContext {
+                    plugin: "plugin.term",
+                    workspace: WorkspaceId::from(ulid::Ulid::generate().to_string()),
+                    grants: &grants,
+                    workspaces: &[ws.path().to_path_buf()],
+                },
+                &PtyOpenRequest {
+                    program: "$SHELL".into(),
+                    args: vec![],
+                    cwd: None,
+                    cols: 80,
+                    rows: 24,
+                    title: None,
+                    env: vec![],
+                },
+                &path,
+            )
+            .unwrap();
+        let term = checked
+            .env
+            .iter()
+            .find(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case("TERM"))
+            .map(|(_, v)| v.to_string_lossy().into_owned());
+        let colorterm = checked
+            .env
+            .iter()
+            .find(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case("COLORTERM"))
+            .map(|(_, v)| v.to_string_lossy().into_owned());
+        assert_eq!(term.as_deref(), Some("xterm-256color"));
+        assert_eq!(colorterm.as_deref(), Some("truecolor"));
     }
 }

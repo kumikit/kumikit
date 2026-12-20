@@ -649,6 +649,23 @@ impl PluginHost {
         out
     }
 
+    /// MCP tool instructions declared by enabled plugins (`contributes.tool-instructions`),
+    /// sorted by plugin id.
+    pub fn tool_instructions(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = self
+            .inner
+            .manager
+            .enabled()
+            .into_iter()
+            .filter_map(|(record, manifest)| {
+                let text = manifest.contributes.tool_instructions.as_deref()?.trim();
+                (!text.is_empty()).then(|| (record.id, text.to_owned()))
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
     /// Runs a tool in its plugin's control instance, acting for `workspace_root`.
     pub async fn call_tool(
         &self,

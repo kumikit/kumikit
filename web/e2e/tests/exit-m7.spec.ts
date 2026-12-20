@@ -103,7 +103,7 @@ test('M7 threads: find, slash menu, @ mentions, /later, /btw side thread, and ed
   const subList = parentRow.locator(':scope > ul.subthreads');
   await expect(subList).toContainText('first side question');
   await expect(subList).toContainText('second side question');
-  await expect(subList.locator('.kk-status')).toHaveCount(2);
+  await expect(subList.locator('.kk-provider-icon')).toHaveCount(2);
   await parentRow.locator(':scope > .row-line > button.thread-disclosure').click();
   await expect(subList).toHaveCount(0);
   await parentRow.locator(':scope > .row-line > button.thread-disclosure').click();

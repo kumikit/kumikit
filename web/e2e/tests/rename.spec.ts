@@ -24,7 +24,7 @@ test('a thread is renamed from its row menu, and Escape cancels', async ({ page,
 
   const sidebar = page.getByRole('navigation', { name: 'Workspaces', exact: true });
   const row = sidebar.locator('li.row', { hasText: 'Rename me please' });
-  await expect(row.locator('.kk-status')).toHaveClass(/idle/);
+  await expect(row.locator('button.thread')).toHaveAttribute('data-status', 'idle');
 
   // The icon button opens the same menu the right-click does.
   await row.getByRole('button', { name: 'Thread actions' }).click();

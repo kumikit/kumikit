@@ -331,6 +331,10 @@ pub struct Contributes {
     /// Tools for the tool gateway.
     #[serde(default)]
     pub tools: Vec<ToolEntry>,
+    /// Concise guidance sent in the MCP tool gateway's `initialize` response (at most
+    /// [`TOOL_INSTRUCTIONS_MAX_BYTES`]).
+    #[serde(default)]
+    pub tool_instructions: Option<String>,
     /// Contracts this plugin provides (topics it publishes and methods it serves; ADR 0052).
     #[serde(default)]
     pub contracts: Vec<ContractEntry>,
@@ -883,6 +887,22 @@ impl Manifest {
         if !self.contributes.tools.is_empty() && !has_component {
             p.push("a plugin with tools must have a component".into());
         }
+        if let Some(instructions) = &self.contributes.tool_instructions {
+            if self.contributes.tools.is_empty() {
+                p.push(
+                    "contributes.tool-instructions requires at least one tool in contributes.tools"
+                        .into(),
+                );
+            }
+            if instructions.trim().is_empty() {
+                p.push("contributes.tool-instructions is empty".into());
+            } else if instructions.len() > TOOL_INSTRUCTIONS_MAX_BYTES {
+                p.push(format!(
+                    "contributes.tool-instructions is {} bytes; the limit is {TOOL_INSTRUCTIONS_MAX_BYTES}",
+                    instructions.len()
+                ));
+            }
+        }
         if self.runtime.is_none()
             && !(self.contributes.methods.is_empty()
                 && self.contributes.commands.is_empty()
@@ -1120,6 +1140,9 @@ impl Manifest {
 
 /// The largest provider icon file, in bytes (ADR 0033).
 pub const ICON_MAX_BYTES: u64 = 32 * 1024;
+
+/// The largest `contributes.tool-instructions` string, in bytes.
+pub const TOOL_INSTRUCTIONS_MAX_BYTES: usize = 2048;
 
 /// The media type of a provider icon path, from its extension.
 pub fn icon_media_type(path: &str) -> Option<&'static str> {

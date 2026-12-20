@@ -32,6 +32,10 @@ pub const MAX_SIZE: usize = 1 << 20;
 pub const CALL_TIME: Duration = Duration::from_secs(300);
 /// Largest image in a client tool's result, decoded.
 pub const MAX_IMAGE: usize = 5 << 20;
+/// Largest combined MCP `initialize` `instructions` string, in bytes.
+pub const MAX_INSTRUCTIONS: usize = 16 * 1024;
+/// Generic preamble sent in MCP `initialize` `instructions` whenever tools are offered.
+const GATEWAY_PREAMBLE: &str = "You are running inside Kumikit. This MCP server exposes tools from enabled Kumikit plugins (use tool search if your client defers MCP tool schemas).";
 /// Image types a client tool may return.
 const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -75,6 +79,24 @@ pub fn offered(host: &PluginHost) -> Vec<Offered> {
         });
     }
     out
+}
+
+/// Builds the MCP `initialize` `instructions` text from the enabled plugins' declared
+/// `contributes.tool-instructions`, or `None` when no tools are offered.
+pub fn instructions(host: &PluginHost) -> Option<String> {
+    let sections = host.tool_instructions();
+    if offered(host).is_empty() && sections.is_empty() {
+        return None;
+    }
+    let mut out = String::from(GATEWAY_PREAMBLE);
+    for (plugin, text) in sections {
+        let section = format!("\n\n## {plugin}\n{text}");
+        if out.len() + section.len() > MAX_INSTRUCTIONS {
+            break;
+        }
+        out.push_str(&section);
+    }
+    Some(out)
 }
 
 static CALLS: AtomicU64 = AtomicU64::new(1);
@@ -163,11 +185,14 @@ pub async fn serve<R: MessageReader>(
                 let version = asked
                     .filter(|v| VERSIONS.contains(v))
                     .unwrap_or(VERSIONS[0]);
-                let result = json!({
+                let mut result = json!({
                     "protocolVersion": version,
                     "capabilities": { "tools": { "listChanged": true } },
                     "serverInfo": { "name": "kumikit", "version": env!("CARGO_PKG_VERSION") },
                 });
+                if let Some(text) = instructions(&host) {
+                    result["instructions"] = json!(text);
+                }
                 let _ = tx.send(reply(&id, result)).await;
             }
             "ping" => {

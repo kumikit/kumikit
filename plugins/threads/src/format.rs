@@ -118,106 +118,208 @@ fn string_array(val: Option<&Value>) -> Result<Option<Vec<String>>, String> {
     Ok(Some(out))
 }
 
+/// Formats a single thread event as a concise human-readable line, or `None` for
+/// high-volume/non-summary events such as streaming `text.delta` / `reasoning.delta`.
+pub fn format_event_line(ev: &Value) -> Option<String> {
+    let kind = ev.get("kind").and_then(Value::as_str).unwrap_or("");
+    let data = ev.get("data").unwrap_or(&Value::Null);
+    match kind {
+        "turn.started" => {
+            let text = data
+                .pointer("/input/text")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let provider = data.get("provider").and_then(Value::as_str).unwrap_or("");
+            if provider.is_empty() {
+                Some(format!("[user] {text}"))
+            } else {
+                Some(format!("[user -> {provider}] {text}"))
+            }
+        }
+        "input.steered" => {
+            let text = data
+                .pointer("/input/text")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            Some(format!("[steered] {text}"))
+        }
+        "text.done" => {
+            let text = data.get("text").and_then(Value::as_str).unwrap_or("");
+            if text.is_empty() {
+                None
+            } else {
+                Some(format!("[assistant] {text}"))
+            }
+        }
+        "tool.started" => {
+            let name = data.get("name").and_then(Value::as_str).unwrap_or("tool");
+            Some(format!("[tool start] {name}"))
+        }
+        "tool.finished" => {
+            let ok = data.get("ok").and_then(Value::as_bool).unwrap_or(true);
+            let call = data.get("call").and_then(Value::as_str).unwrap_or("");
+            Some(format!(
+                "[tool {}] {call}",
+                if ok { "ok" } else { "failed" }
+            ))
+        }
+        "turn.ended" => {
+            let outcome = data
+                .get("outcome")
+                .and_then(Value::as_str)
+                .unwrap_or("done");
+            let err = data.get("error").and_then(Value::as_str);
+            match err {
+                Some(e) if !e.is_empty() => Some(format!("[turn ended: {outcome}] {e}")),
+                _ => Some(format!("[turn ended: {outcome}]")),
+            }
+        }
+        "thread.switched" => {
+            let from = data
+                .pointer("/from/provider")
+                .and_then(Value::as_str)
+                .unwrap_or("?");
+            let to = data
+                .pointer("/to/provider")
+                .and_then(Value::as_str)
+                .unwrap_or("?");
+            Some(format!("[switched provider] {from} -> {to}"))
+        }
+        _ => None,
+    }
+}
+
+/// Incremental reader that accumulates up to `limit` readable events across one or more
+/// raw `thread.events` pages, skipping streaming deltas and capping output at
+/// [`MAX_READ_BYTES`].
+#[derive(Debug, Default)]
+pub struct EventAccumulator {
+    out: String,
+    limit: usize,
+    readable_count: usize,
+    raw_count: usize,
+    last_seq: Option<u64>,
+    truncated: bool,
+    stopped: bool,
+    has_unprocessed: bool,
+}
+
+impl EventAccumulator {
+    /// Creates an accumulator bounded to `limit` readable events and [`MAX_READ_BYTES`].
+    pub fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            ..Self::default()
+        }
+    }
+
+    /// Feeds one raw page of events. Returns `true` when the caller should stop fetching
+    /// further pages (byte cap or readable event limit reached).
+    pub fn push_batch(&mut self, events: &[Value]) -> bool {
+        for (idx, ev) in events.iter().enumerate() {
+            if self.stopped {
+                self.has_unprocessed = true;
+                return true;
+            }
+            let seq = ev.get("seq").and_then(Value::as_u64);
+            let Some(line) = format_event_line(ev) else {
+                self.raw_count += 1;
+                if let Some(s) = seq {
+                    self.last_seq = Some(s);
+                }
+                continue;
+            };
+            let prefix = match seq {
+                Some(s) => format!("#{s} {line}\n"),
+                None => format!("{line}\n"),
+            };
+            if self.out.len() + prefix.len() > MAX_READ_BYTES {
+                self.truncated = true;
+                self.stopped = true;
+                if self.out.is_empty() {
+                    // Single event exceeds the cap: include its prefix so pagination still advances.
+                    let mut cut = MAX_READ_BYTES;
+                    while cut > 0 && !prefix.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    self.out.push_str(&prefix[..cut]);
+                    if !self.out.ends_with('\n') {
+                        self.out.push('\n');
+                    }
+                    self.raw_count += 1;
+                    self.readable_count += 1;
+                    if let Some(s) = seq {
+                        self.last_seq = Some(s);
+                    }
+                    if idx + 1 < events.len() {
+                        self.has_unprocessed = true;
+                    }
+                } else {
+                    // Keep `last_seq` before this event so the next page starts with it.
+                    self.has_unprocessed = true;
+                }
+                return true;
+            }
+            self.out.push_str(&prefix);
+            self.raw_count += 1;
+            self.readable_count += 1;
+            if let Some(s) = seq {
+                self.last_seq = Some(s);
+            }
+            if self.readable_count >= self.limit {
+                self.stopped = true;
+                if idx + 1 < events.len() {
+                    self.has_unprocessed = true;
+                }
+                return true;
+            }
+        }
+        self.stopped
+    }
+
+    /// Number of readable events formatted into the transcript.
+    pub fn readable_count(&self) -> usize {
+        self.readable_count
+    }
+
+    /// Number of raw events inspected up to [`Self::last_seq`].
+    pub fn raw_count(&self) -> usize {
+        self.raw_count
+    }
+
+    /// Sequence number of the last consumed event.
+    pub fn last_seq(&self) -> Option<u64> {
+        self.last_seq
+    }
+
+    /// Whether the 32 KiB output cap was hit.
+    pub fn truncated(&self) -> bool {
+        self.truncated
+    }
+
+    /// Whether there were unread events left in the last batch after stopping.
+    pub fn has_unprocessed(&self) -> bool {
+        self.has_unprocessed
+    }
+
+    /// Finalizes the accumulated text, adding a notice when empty or truncated.
+    pub fn finish(mut self) -> (String, Option<u64>, bool) {
+        if self.out.is_empty() {
+            self.out.push_str("No readable events in this range.");
+        } else if self.truncated {
+            self.out
+                .push_str("[truncated at 32 KiB; pass after=<nextAfter> to continue]\n");
+        }
+        (self.out, self.last_seq, self.truncated)
+    }
+}
+
 /// Formats a page of thread events returned by `threads::read_events` into bounded text
 /// (capped at [`MAX_READ_BYTES`]) and returns `(text, last_seq, truncated)`.
 pub fn format_events_page(events: &[Value]) -> (String, Option<u64>, bool) {
-    let mut out = String::new();
-    let mut last_seq: Option<u64> = None;
-    let mut truncated = false;
-
-    for ev in events {
-        let seq = ev.get("seq").and_then(Value::as_u64);
-        let kind = ev.get("kind").and_then(Value::as_str).unwrap_or("");
-        let data = ev.get("data").unwrap_or(&Value::Null);
-
-        let line = match kind {
-            "turn.started" => {
-                let text = data
-                    .pointer("/input/text")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                let provider = data.get("provider").and_then(Value::as_str).unwrap_or("");
-                if provider.is_empty() {
-                    Some(format!("[user] {text}"))
-                } else {
-                    Some(format!("[user -> {provider}] {text}"))
-                }
-            }
-            "input.steered" => {
-                let text = data
-                    .pointer("/input/text")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                Some(format!("[steered] {text}"))
-            }
-            "text.done" => {
-                let text = data.get("text").and_then(Value::as_str).unwrap_or("");
-                if text.is_empty() {
-                    None
-                } else {
-                    Some(format!("[assistant] {text}"))
-                }
-            }
-            "tool.started" => {
-                let name = data.get("name").and_then(Value::as_str).unwrap_or("tool");
-                Some(format!("[tool start] {name}"))
-            }
-            "tool.finished" => {
-                let ok = data.get("ok").and_then(Value::as_bool).unwrap_or(true);
-                let call = data.get("call").and_then(Value::as_str).unwrap_or("");
-                Some(format!(
-                    "[tool {}] {call}",
-                    if ok { "ok" } else { "failed" }
-                ))
-            }
-            "turn.ended" => {
-                let outcome = data
-                    .get("outcome")
-                    .and_then(Value::as_str)
-                    .unwrap_or("done");
-                let err = data.get("error").and_then(Value::as_str);
-                match err {
-                    Some(e) if !e.is_empty() => Some(format!("[turn ended: {outcome}] {e}")),
-                    _ => Some(format!("[turn ended: {outcome}]")),
-                }
-            }
-            "thread.switched" => {
-                let from = data
-                    .pointer("/from/provider")
-                    .and_then(Value::as_str)
-                    .unwrap_or("?");
-                let to = data
-                    .pointer("/to/provider")
-                    .and_then(Value::as_str)
-                    .unwrap_or("?");
-                Some(format!("[switched provider] {from} -> {to}"))
-            }
-            _ => None,
-        };
-
-        if let Some(s) = seq {
-            last_seq = Some(s);
-        }
-        let Some(line) = line else {
-            continue;
-        };
-        let prefix = match seq {
-            Some(s) => format!("#{s} {line}\n"),
-            None => format!("{line}\n"),
-        };
-        if out.len() + prefix.len() > MAX_READ_BYTES {
-            truncated = true;
-            break;
-        }
-        out.push_str(&prefix);
-    }
-
-    if out.is_empty() {
-        out.push_str("No readable events in this range.");
-    } else if truncated {
-        out.push_str("[truncated at 32 KiB; pass after=<nextAfter> to continue]\n");
-    }
-    (out, last_seq, truncated)
+    let mut acc = EventAccumulator::new(usize::MAX);
+    acc.push_batch(events);
+    acc.finish()
 }
 
 /// Formats queue entries returned by `threads::list_queue`.
@@ -381,7 +483,67 @@ mod tests {
         ];
         let (text, last_seq, truncated) = format_events_page(&events);
         assert!(truncated);
-        assert_eq!(last_seq, Some(2));
+        // Does not advance past the event that did not fit so the next page reads it.
+        assert_eq!(last_seq, Some(1));
+        assert!(text.contains("truncated at 32 KiB"));
+    }
+
+    #[test]
+    fn accumulator_skips_deltas_across_batches_to_reach_text_done() {
+        let mut batch1 = vec![json!({
+            "seq": 1,
+            "kind": "turn.started",
+            "data": { "input": { "text": "summarize" }, "provider": "p/m" }
+        })];
+        for seq in 2..=200 {
+            batch1.push(json!({ "seq": seq, "kind": "text.delta", "data": { "text": "x" } }));
+        }
+        let mut batch2 = Vec::new();
+        for seq in 201..=250 {
+            batch2.push(json!({ "seq": seq, "kind": "text.delta", "data": { "text": "y" } }));
+        }
+        batch2.push(json!({
+            "seq": 251,
+            "kind": "text.done",
+            "data": { "text": "Final project summary." }
+        }));
+        batch2.push(json!({
+            "seq": 252,
+            "kind": "turn.ended",
+            "data": { "outcome": "done" }
+        }));
+
+        let mut acc = EventAccumulator::new(50);
+        assert!(!acc.push_batch(&batch1));
+        assert!(!acc.push_batch(&batch2));
+        assert_eq!(acc.readable_count(), 3);
+        assert_eq!(acc.raw_count(), 252);
+        assert!(!acc.has_unprocessed());
+        let (text, last_seq, truncated) = acc.finish();
+        assert!(!truncated);
+        assert_eq!(last_seq, Some(252));
+        assert!(text.contains("#1 [user -> p/m] summarize"), "{text}");
+        assert!(
+            text.contains("#251 [assistant] Final project summary."),
+            "{text}"
+        );
+        assert!(text.contains("#252 [turn ended: done]"), "{text}");
+    }
+
+    #[test]
+    fn accumulator_truncates_single_oversized_event_and_advances() {
+        let huge = "z".repeat(MAX_READ_BYTES + 500);
+        let events = vec![
+            json!({ "seq": 10, "kind": "text.done", "data": { "text": huge } }),
+            json!({ "seq": 11, "kind": "turn.ended", "data": { "outcome": "done" } }),
+        ];
+        let mut acc = EventAccumulator::new(50);
+        assert!(acc.push_batch(&events));
+        assert!(acc.has_unprocessed());
+        let (text, last_seq, truncated) = acc.finish();
+        assert!(truncated);
+        assert_eq!(last_seq, Some(10));
+        assert!(text.contains("#10 [assistant] "));
         assert!(text.contains("truncated at 32 KiB"));
     }
 

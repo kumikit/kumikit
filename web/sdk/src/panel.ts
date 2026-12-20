@@ -103,6 +103,9 @@ export interface PanelContext {
     setStatus(status: ViewStatus): Promise<void>;
     setDirty(dirty: boolean): Promise<void>;
     setArgs(args: unknown): Promise<void>;
+    /** Called when the host replaces this view tab's `args` in place (for example when
+     * reusing a preview tab for another item). */
+    onArgsChange(fn: (args: unknown) => void): Dispose;
     /** Claims global shortcuts while focused inside this view; `Ctrl+Shift+Escape` always
      * releases capture back to Kumikit (since 0.1.11). */
     setCaptureKeys(capture: boolean): Promise<void>;
@@ -113,21 +116,29 @@ export interface PanelContext {
 /** A token name as a CSS custom property: `surface.panel` → `--kk-surface-panel`. */
 export const tokenProperty = (name: string): string => `--kk-${name.replace(/\./g, '-')}`;
 
+const tokenSheets = new WeakMap<Document, CSSStyleSheet>();
+
 /** Applies tokens to a document through one constructed stylesheet (no inline styles, so
- * the panel's CSP needs none). */
+ * the panel's CSP needs none), preserving any additional sheets adopted by the panel. */
 export function applyTokens(doc: Document, tokens: Readonly<Record<string, string>>): void {
   const body = Object.entries(tokens)
     .filter(([name, value]) => /^[a-z0-9.-]+$/.test(name) && !/[;{}<>\\]/.test(value))
     .map(([name, value]) => `${tokenProperty(name)}: ${value};`)
     .join(' ');
-  const sheet = new CSSStyleSheet();
+  const prev = tokenSheets.get(doc);
+  const sheet = prev ?? new CSSStyleSheet();
   sheet.replaceSync(`:root { ${body} }`);
-  doc.adoptedStyleSheets = [sheet];
+  tokenSheets.set(doc, sheet);
+  const current = Array.from(doc.adoptedStyleSheets ?? []);
+  if (!current.includes(sheet)) {
+    doc.adoptedStyleSheets = [sheet, ...current.filter((s) => s !== prev)];
+  }
 }
 
 type Message =
   | { type: 'hello'; hello: PanelHello }
   | { type: 'theme'; tokens: Record<string, string>; appearance: 'light' | 'dark' }
+  | { type: 'args'; args: unknown }
   | { type: 'event'; sub: number; event: EventNotification }
   | { type: 'thread'; sub: number; view: ThreadView }
   | { id: number; result?: unknown; error?: { code: string; message: string } };
@@ -160,7 +171,9 @@ function start(port: MessagePort, win: Window, ready: (ctx: PanelContext) => voi
   const events = new Map<number, (e: EventNotification) => void>();
   const views = new Map<number, (v: ThreadView) => void>();
   const themeListeners = new Set<() => void>();
+  const argsListeners = new Set<(args: unknown) => void>();
   let theme: PanelHello['theme'] = { tokens: {}, appearance: 'light' };
+  let viewArgs: unknown;
   let captureKeys = false;
   let escapeInstalled = false;
   const request = (method: string, params: unknown): Promise<unknown> =>
@@ -200,13 +213,20 @@ function start(port: MessagePort, win: Window, ready: (ctx: PanelContext) => voi
     switch (m.type) {
       case 'hello':
         theme = m.hello.theme;
+        viewArgs = m.hello.view?.args;
         applyTokens(win.document, theme.tokens);
+        // Tell the host that theme tokens are applied so it can reveal the frame without flicker.
+        port.postMessage({ type: 'ready' });
         ready(context(m.hello));
         break;
       case 'theme':
         theme = { tokens: m.tokens, appearance: m.appearance };
         applyTokens(win.document, theme.tokens);
         for (const fn of themeListeners) fn();
+        break;
+      case 'args':
+        viewArgs = m.args;
+        for (const fn of argsListeners) fn(m.args);
         break;
       case 'event':
         events.get(m.sub)?.(m.event);
@@ -265,7 +285,13 @@ function start(port: MessagePort, win: Window, ready: (ctx: PanelContext) => voi
     },
     ui: {
       async openView(id, args, options) {
-        const r = (await request('ui.openView', { id, args, pane: options?.pane, reuse: options?.reuse })) as { key: string };
+        const r = (await request('ui.openView', {
+          id,
+          args,
+          pane: options?.pane,
+          reuse: options?.reuse,
+          preview: options?.preview,
+        })) as { key: string };
         return r.key;
       },
       close: async () => void (await request('ui.close', {})),
@@ -285,11 +311,20 @@ function start(port: MessagePort, win: Window, ready: (ctx: PanelContext) => voi
       ? {
           view: {
             key: hello.view.key,
-            args: hello.view.args,
+            get args() {
+              return viewArgs;
+            },
             setTitle: async (title: string) => void (await request('view.setTitle', { title })),
             setStatus: async (status: ViewStatus) => void (await request('view.setStatus', { status })),
             setDirty: async (dirty: boolean) => void (await request('view.setDirty', { dirty })),
-            setArgs: async (args: unknown) => void (await request('view.setArgs', { args })),
+            setArgs: async (args: unknown) => {
+              viewArgs = args;
+              void (await request('view.setArgs', { args }));
+            },
+            onArgsChange(fn: (args: unknown) => void): Dispose {
+              argsListeners.add(fn);
+              return () => argsListeners.delete(fn);
+            },
             setCaptureKeys: async (capture: boolean) => {
               captureKeys = capture === true;
               if (captureKeys) installEscape();

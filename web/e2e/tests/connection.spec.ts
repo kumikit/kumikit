@@ -23,7 +23,7 @@ test('reconnects and resumes the thread without duplicates', async ({ page, kk }
 
   await kk.drop();
   await expect(page.getByText(/Reconnecting/).first()).toBeVisible();
-  await expect(page.getByRole('status').filter({ hasText: 'Connected' })).toBeVisible();
+  await expect(page.locator('[data-core-status="connected"]').first()).toBeVisible();
   await expect.poll(() => transcript.innerText()).toBe(before);
   await expect(transcript.getByText('Say hello')).toHaveCount(1);
 

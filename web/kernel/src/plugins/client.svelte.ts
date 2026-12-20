@@ -94,6 +94,8 @@ export interface ClientManifest {
       id?: unknown;
       title?: unknown;
       palette?: unknown;
+      singleton?: unknown;
+      scope?: unknown;
       placements?: unknown;
       icon?: unknown;
       text?: unknown;
@@ -271,6 +273,8 @@ export class ClientPlugins {
         id: c.id,
         title,
         ...(slot === 'view' && c.palette === false ? { palette: false } : {}),
+        ...(slot === 'view' && c.singleton === true ? { singleton: true } : {}),
+        ...(slot === 'view' && (c.scope === 'workspace' || c.scope === 'global') ? { scope: c.scope } : {}),
         ...(placements ? { placements } : {}),
         // Mounted in whatever place it is now (props say which).
         mount: (el: HTMLElement, props: unknown) => {

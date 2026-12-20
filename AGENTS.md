@@ -12,8 +12,8 @@ spec, not here.
 
 ## Status
 
-Milestones M0–M10 are done and released as `v0.1.0` (protocol 0.18, UI SDK 0.1.12); their
-history is in the [roadmap](docs/spec/12-roadmap.md). Built so far: `kumikit serve`, the
+Milestones M0–M10 shipped as `v0.1.0` (protocol 0.18, UI SDK 0.1.12); `main` is now ahead
+on protocol 0.27 and UI SDK 0.1.17 (history in the [roadmap](docs/spec/12-roadmap.md)). Built so far: `kumikit serve`, the
 kernel, WASM plugins (plugin API 0.6: `kumikit:host@0.6.0` and `kumikit:plugin@0.6.0`,
 with contracts, the bus, plugin calls, `core.request` and forms) with permissions,
 secrets, settings, plugin methods, core commands, outgoing HTTP, client interface,
@@ -129,8 +129,9 @@ From M2 (npm commands run at the repository root, an npm workspace):
   plugins. ([ADR 0007](docs/decisions/0007-core-plugins-declarative-ui.md))
 - **Default deny.** Every host import checks the plugin's granted permissions. Never add
   a host capability without a permission that gates it.
-- **WASM only in the core.** No native plugin loading. Sidecars only via the documented
-  escape hatch. ([ADR 0003](docs/decisions/0003-wasm-first-core-plugins.md))
+- **WASM only in the core.** No native plugin loading. Sidecars are not part of 1.0
+  ([ADR 0003](docs/decisions/0003-wasm-first-core-plugins.md),
+  [ADR 0021](docs/decisions/0021-no-sidecars-in-1-0.md)).
 - **Lazy by default.** Nothing instantiates at startup unless its activation says so.
   Keep within the [footprint budgets](docs/spec/00-overview.md#footprint-budgets).
 

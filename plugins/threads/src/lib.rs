@@ -104,7 +104,10 @@ fn handle_list_threads(
             Err(e) => return Ok(ToolResult::failed(e.message)),
         },
     };
-    match core_json("thread.list", json!({ "workspace": ws })) {
+    match core_json(
+        "thread.list",
+        json!({ "workspace": ws, "includeSide": true }),
+    ) {
         Ok(res) => {
             let list = res
                 .get("threads")
@@ -117,10 +120,18 @@ fn handle_list_threads(
                 let id = t.get("id").and_then(Value::as_str).unwrap_or_default();
                 let status = t.get("status").and_then(Value::as_str).unwrap_or_default();
                 let title = t.get("title").and_then(Value::as_str);
+                let parent = t.get("parent").and_then(Value::as_str);
+                let side = t.get("side").and_then(Value::as_bool).unwrap_or(false);
                 let marker = if id == calling_thread {
-                    " (this thread)"
+                    " (this thread)".to_owned()
+                } else if side {
+                    match parent {
+                        Some(p) if p == calling_thread => " (side of this thread)".to_owned(),
+                        Some(p) => format!(" (side of {p})"),
+                        None => " (side)".to_owned(),
+                    }
                 } else {
-                    ""
+                    String::new()
                 };
                 text.push_str(&format!(
                     "- {} [{}] {}{}\n",
@@ -129,14 +140,21 @@ fn handle_list_threads(
                     title.unwrap_or("(untitled)"),
                     marker
                 ));
-                items.push(json!({
+                let mut item = json!({
                     "id": id,
                     "workspace": t.get("workspace"),
                     "title": t.get("title"),
                     "provider": t.get("provider"),
                     "model": t.get("model"),
                     "status": status,
-                }));
+                });
+                if let Some(p) = parent {
+                    item["parent"] = json!(p);
+                }
+                if side {
+                    item["side"] = json!(true);
+                }
+                items.push(item);
             }
             if text.is_empty() {
                 text.push_str("No threads in workspace.");
@@ -152,6 +170,9 @@ fn handle_list_threads(
 }
 
 fn handle_read_thread(input: &Value) -> Result<ToolResult, Error> {
+    const RAW_BATCH: usize = 200;
+    const MAX_BATCHES: usize = 25;
+
     let thread = match req_str(input, "thread") {
         Ok(t) => t,
         Err(msg) => return Ok(ToolResult::failed(msg)),
@@ -161,34 +182,76 @@ fn handle_read_thread(input: &Value) -> Result<ToolResult, Error> {
         .get("limit")
         .and_then(Value::as_u64)
         .unwrap_or(50)
-        .clamp(1, 200) as u32;
-    match core_json(
-        "thread.events",
-        json!({ "thread": thread, "after": after, "limit": limit }),
-    ) {
-        Ok(res) => {
-            let events = res
-                .get("events")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let (text, last_seq, truncated) = format::format_events_page(&events);
-            Ok(ToolResult {
-                text,
-                structured: Some(
-                    json!({
-                        "thread": thread,
-                        "count": events.len(),
-                        "nextAfter": last_seq.unwrap_or(after),
-                        "truncated": truncated,
-                    })
-                    .to_string(),
-                ),
-                is_error: false,
-            })
+        .clamp(1, 200) as usize;
+
+    let mut acc = format::EventAccumulator::new(limit);
+    let mut cursor = after;
+    let mut reached_end = false;
+    let mut batches = 0usize;
+
+    while batches < MAX_BATCHES {
+        batches += 1;
+        let res = match core_json(
+            "thread.events",
+            json!({ "thread": thread, "after": cursor, "limit": RAW_BATCH }),
+        ) {
+            Ok(r) => r,
+            Err(e) => return Ok(ToolResult::failed(e.message)),
+        };
+        let events = res
+            .get("events")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if events.is_empty() {
+            reached_end = true;
+            break;
         }
-        Err(e) => Ok(ToolResult::failed(e.message)),
+        let batch_last = events
+            .last()
+            .and_then(|e| e.get("seq"))
+            .and_then(Value::as_u64);
+        let stopped = acc.push_batch(&events);
+        if stopped {
+            if !acc.has_unprocessed() && events.len() < RAW_BATCH {
+                reached_end = true;
+            }
+            break;
+        }
+        if events.len() < RAW_BATCH {
+            reached_end = true;
+            break;
+        }
+        match batch_last {
+            Some(seq) if seq > cursor => cursor = seq,
+            _ => {
+                reached_end = true;
+                break;
+            }
+        }
     }
+
+    let readable_count = acc.readable_count();
+    let raw_count = acc.raw_count();
+    let has_more = !reached_end || acc.has_unprocessed();
+    let (text, last_seq, truncated) = acc.finish();
+    let next_after = last_seq.unwrap_or(after);
+    Ok(ToolResult {
+        structured: Some(
+            json!({
+                "thread": thread,
+                "transcript": text,
+                "count": readable_count,
+                "rawCount": raw_count,
+                "nextAfter": next_after,
+                "hasMore": has_more,
+                "truncated": truncated,
+            })
+            .to_string(),
+        ),
+        text,
+        is_error: false,
+    })
 }
 
 fn handle_list_queue(calling_thread: &str, input: &Value) -> Result<ToolResult, Error> {

@@ -99,7 +99,7 @@ async function pair(page: Page, core: WebCore) {
   await form.getByLabel('Pairing code').fill(core.code().code);
   await form.getByLabel('Name of this browser').fill('Playwright');
   await form.getByRole('button', { name: 'Pair' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Connected' })).toBeVisible();
+  await expect(page.locator('[data-core-status="connected"]').first()).toBeVisible();
 }
 
 test('pair a browser, then the M2 flow through the core it came from', async ({ page, core, context }) => {
@@ -158,7 +158,7 @@ test('pair a browser, then the M2 flow through the core it came from', async ({ 
 
   // Reloading the page keeps the pairing and resumes the waiting turn.
   await page.reload();
-  await expect(page.getByRole('status').filter({ hasText: 'Connected' })).toBeVisible();
+  await expect(page.locator('[data-core-status="connected"]').first()).toBeVisible();
   await expect(page.getByRole('region', { name: 'Approval' })).toContainText('Needs your approval');
   await page.getByRole('region', { name: 'Approval' }).getByRole('button', { name: 'Allow', exact: true }).click();
   await expect(page.getByRole('button', { name: /changed files?/ }).first()).toBeVisible();

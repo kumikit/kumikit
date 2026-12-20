@@ -9,8 +9,17 @@ const PLATFORMS: Record<string, 'tauri' | 'browser' | 'relay'> = { production: '
 const OUT: Record<string, string> = { production: 'dist/desktop', browser: 'dist/browser', 'browser-test': 'dist/browser-test' };
 
 export default defineConfig(({ mode }) => {
+  const cssIds = new Map<string, string>();
+  const cssHash = ({ css }: { css: string }) => {
+    let id = cssIds.get(css);
+    if (!id) {
+      id = `k${cssIds.size.toString(36)}`;
+      cssIds.set(css, id);
+    }
+    return id;
+  };
   return {
-    plugins: [svelte()],
+    plugins: [svelte({ compilerOptions: { cssHash, discloseVersion: false } })],
     base: './',
     define: { __KK_PLATFORM__: JSON.stringify(PLATFORMS[mode] ?? 'tauri') },
     build: {
@@ -19,6 +28,15 @@ export default defineConfig(({ mode }) => {
       target: 'es2022',
       modulePreload: false,
       reportCompressedSize: false,
+      rolldownOptions: {
+        output: {
+          codeSplitting: false,
+          minify: {
+            compress: { target: 'es2022', dropDebugger: true, unused: true },
+            mangle: { toplevel: true },
+          },
+        },
+      },
     },
     server: { port: 5174, strictPort: true },
   };

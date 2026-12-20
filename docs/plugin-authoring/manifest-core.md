@@ -40,13 +40,15 @@ settings = "settings.schema.json"
 methods = [{ name = "list", scope = "workspace" }]   # called as <id>/list
 topics = [{ name = "changes", scope = "workspace" }] # plugin:<id>/changes/<workspace>
 tools = [{ name = "get", title = "Get", description = "…", input = "tools/get.json", effect = "read" }]
+tool-instructions = "Use local_my_plugin__get when asked for an item." # optional, ≤2048 B, needs tools
 contracts = [{ id = "kumikit.usage@1", topics = ["limits"], methods = ["read-limits"] }]
 ```
 
 Beyond the schema below, `kumikit plugin check` checks: the id and version formats, that
 `api` includes this core's plugin API ({{plugin_api}}), that contract ids, topics and
 subscriptions are valid, that the files the manifest names exist (component, icons up to
-32 KiB, schemas, `contracts/*.json`), unique names, bare `spawn`/`pty` programs, limits
+32 KiB, schemas, `contracts/*.json`), unique names, bare `spawn`/`pty` programs,
+non-empty `tool-instructions` (at most 2048 bytes, only with `tools`), limits
 within the caps, activation triggers, and that a settings field's `x-secret` names a
 secret in `permissions.secrets`.
 

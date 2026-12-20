@@ -526,26 +526,78 @@ pub fn thread_list(
     Ok(out)
 }
 
-/// Marks a thread archived.
+/// Returns `id` and every descendant sub-thread reachable via `parent_thread`. Fails with
+/// `NotFound` when `id` does not exist.
+pub fn thread_subtree_rows(conn: &Connection, id: &ThreadId) -> KernelResult<Vec<ThreadRow>> {
+    let _ = thread_require(conn, id)?;
+    let mut stmt = conn.prepare(&format!(
+        "WITH RECURSIVE tree(id) AS (
+             SELECT id FROM threads WHERE id = ?1
+             UNION
+             SELECT t.id FROM threads t JOIN tree ON t.parent_thread = tree.id
+         )
+         SELECT {THREAD_COLUMNS} FROM threads
+         WHERE id IN (SELECT id FROM tree)"
+    ))?;
+    let rows = stmt.query_map([id.as_str()], thread_from_row)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(finish_thread(row?)?);
+    }
+    Ok(out)
+}
+
+/// Marks a thread and all of its descendant sub-threads archived.
 pub fn thread_set_archived(conn: &Connection, id: &ThreadId) -> KernelResult<()> {
     conn.execute(
-        "UPDATE threads SET archived = 1 WHERE id = ?1",
+        "WITH RECURSIVE tree(id) AS (
+             SELECT id FROM threads WHERE id = ?1
+             UNION
+             SELECT t.id FROM threads t JOIN tree ON t.parent_thread = tree.id
+         )
+         UPDATE threads SET archived = 1 WHERE id IN (SELECT id FROM tree)",
         [id.as_str()],
     )?;
     Ok(())
 }
 
-/// Restores an archived thread back to active status.
+/// Restores an archived thread and any archived descendant sub-threads back to active
+/// status. Returns the target thread row and every row that was updated.
 pub fn thread_set_unarchived(
     conn: &Connection,
     id: &ThreadId,
     updated: &Timestamp,
-) -> KernelResult<ThreadRow> {
+) -> KernelResult<(ThreadRow, Vec<ThreadRow>)> {
+    let _ = thread_require(conn, id)?;
+    let mut stmt = conn.prepare(
+        "WITH RECURSIVE tree(id) AS (
+             SELECT id FROM threads WHERE id = ?1
+             UNION
+             SELECT t.id FROM threads t JOIN tree ON t.parent_thread = tree.id
+         )
+         SELECT id FROM threads
+         WHERE id IN (SELECT id FROM tree) AND (id = ?1 OR archived = 1)",
+    )?;
+    let ids: Vec<ThreadId> = stmt
+        .query_map([id.as_str()], |r| Ok(ThreadId(r.get(0)?)))?
+        .collect::<Result<_, _>>()?;
+    drop(stmt);
     conn.execute(
-        "UPDATE threads SET archived = 0, updated = ?2 WHERE id = ?1",
+        "WITH RECURSIVE tree(id) AS (
+             SELECT id FROM threads WHERE id = ?1
+             UNION
+             SELECT t.id FROM threads t JOIN tree ON t.parent_thread = tree.id
+         )
+         UPDATE threads SET archived = 0, updated = ?2
+         WHERE id IN (SELECT id FROM tree) AND (id = ?1 OR archived = 1)",
         params![id.as_str(), updated.0],
     )?;
-    thread_require(conn, id)
+    let mut rows = Vec::with_capacity(ids.len());
+    for tid in &ids {
+        rows.push(thread_require(conn, tid)?);
+    }
+    let root = thread_require(conn, id)?;
+    Ok((root, rows))
 }
 
 /// Permanently deletes a thread and all its approvals, turns, and events.

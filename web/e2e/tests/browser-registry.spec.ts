@@ -70,7 +70,7 @@ async function pair(page: Page, served: Served) {
   await form.getByLabel('Pairing code').fill(served.code());
   await form.getByLabel('Name of this browser').fill('Playwright');
   await form.getByRole('button', { name: 'Pair' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Connected' })).toBeVisible();
+  await expect(page.locator('[data-core-status="connected"]').first()).toBeVisible();
 }
 
 test('the browser client installs from the core’s registry and runs a bundled panel', async ({ page, served }) => {

@@ -422,6 +422,87 @@ async fn archive_rules() {
 }
 
 #[tokio::test]
+async fn archive_and_unarchive_cascade_to_subthreads() {
+    let e = env().await;
+    let parent = e.thread().await;
+    let ws = e.kernel.thread_row(&parent).await.unwrap().thread.workspace;
+    let child = e
+        .kernel
+        .thread_insert_opts(
+            &ws,
+            "p".into(),
+            "m".into(),
+            Some("Child".into()),
+            None,
+            BTreeMap::new(),
+            None,
+            Some(parent.clone()),
+            true,
+        )
+        .await
+        .unwrap()
+        .id;
+    let grand = e
+        .kernel
+        .thread_insert_opts(
+            &ws,
+            "p".into(),
+            "m".into(),
+            Some("Grandchild".into()),
+            None,
+            BTreeMap::new(),
+            None,
+            Some(child.clone()),
+            true,
+        )
+        .await
+        .unwrap()
+        .id;
+
+    // Archiving parent fails with conflict if a sub-thread is running, leaving all active.
+    e.kernel.append(&child, started("c1")).await.unwrap();
+    let err = e.kernel.thread_archive(&parent).await.unwrap_err();
+    assert_eq!(err.code(), kumikit_protocol::ErrorCode::Conflict);
+    assert_eq!(
+        e.kernel.thread_get(&parent).await.unwrap().thread.status,
+        ThreadStatus::Idle
+    );
+    e.kernel
+        .append(&child, ended("c1", TurnOutcome::Done))
+        .await
+        .unwrap();
+
+    // Archiving parent archives child and grandchild too, preserving their parent links.
+    e.kernel.thread_archive(&parent).await.unwrap();
+    for tid in [&parent, &child, &grand] {
+        let t = e.kernel.thread_get(tid).await.unwrap().thread;
+        assert_eq!(t.status, ThreadStatus::Archived, "expected archived: {tid}");
+    }
+    assert_eq!(
+        e.kernel.thread_get(&child).await.unwrap().thread.parent,
+        Some(parent.clone())
+    );
+    assert_eq!(
+        e.kernel.thread_get(&grand).await.unwrap().thread.parent,
+        Some(child.clone())
+    );
+    assert!(
+        e.kernel
+            .thread_list_opts(&ws, false, true)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // Unarchiving parent restores its archived descendants as well.
+    e.kernel.thread_unarchive(&parent).await.unwrap();
+    for tid in [&parent, &child, &grand] {
+        let t = e.kernel.thread_get(tid).await.unwrap().thread;
+        assert_eq!(t.status, ThreadStatus::Idle, "expected active: {tid}");
+    }
+}
+
+#[tokio::test]
 async fn restart_ends_open_turns() {
     let e = env().await;
     let t = e.thread().await;

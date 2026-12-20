@@ -255,6 +255,15 @@
   />
 {/if}
 <Toasts {kernel} />
+{#if kernel.tabDrag.active}
+  {@const drag = kernel.tabDrag.active}
+  <div class="kk-drag-ghost" class:denied={!drag.allowed && Boolean(drag.target)} aria-hidden="true">
+    <span class="kk-drag-ghost-title">{drag.title}</span>
+    {#if !drag.allowed && drag.reason}
+      <span class="kk-drag-ghost-reason">{drag.reason}</span>
+    {/if}
+  </div>
+{/if}
 
 <style>
   .frame {

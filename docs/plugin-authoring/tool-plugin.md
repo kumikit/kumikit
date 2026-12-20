@@ -15,14 +15,18 @@ wasm = "plugin.wasm"
 [permissions]
 network = ["tickets.example.com"]
 [contributes]
+tool-instructions = "Use local_tickets__get whenever the user mentions a ticket number."
 tools = [
   { name = "get", title = "Get ticket", description = "Reads a ticket by number.", input = "tools/get.json", effect = "read" },
 ]
 ```
 
 `input` is a JSON Schema file in the package (an object schema); the kernel validates
-input against it before the call. `effect` is `read` or `write` (the default). An agent
-sees the tool as `<plugin id with "." and "-" as "_">__<name>`, at most 64 characters.
+input against it before the call. `effect` is `read` or `write` (the default). Optional
+`tool-instructions` (at most 2048 bytes) is included in the MCP gateway's `initialize`
+response so agents know when to load and call your tools even when their client defers
+MCP tool schemas behind tool search. An agent sees the tool as `<plugin id with "." and
+"-" as "_">__<name>`, at most 64 characters.
 
 ```rust
 // Cargo.toml: kumikit-plugin = "{{plugin_sdk_req}}", serde_json = "1"
@@ -48,6 +52,9 @@ impl Plugin for Tickets {
 kumikit_plugin::export_plugin!(Tickets);
 ```
 
-`ToolResult { text, structured, is_error }`: `structured` is optional JSON, and `is_error`
-reports a tool that ran but failed. Input and result are at most 1 MiB, and a call at most
-5 minutes. Build and pack as in `core-rust`.
+`ToolResult { text, structured, is_error }`: `structured` is optional JSON (`structuredContent`
+in MCP), and `is_error` reports a tool that ran but failed. Note that MCP clients that
+prefer `structuredContent` over `content` may show only `structured` to the model when
+present — either make `structured` self-contained (including any main text output) or
+leave it `None`. Input and result are at most 1 MiB, and a call at most 5 minutes. Build
+and pack as in `core-rust`.

@@ -190,6 +190,18 @@ function viewProps(slot: string, props: unknown): ViewProps | undefined {
   return p.view && p.connection ? (p as ViewProps) : undefined;
 }
 
+/** Maps mounted view-tab keys to their live `args` updater so preview tabs can switch
+ * items in place without reloading the sandboxed iframe. */
+const viewArgsSenders = new Map<string, (args: unknown) => void>();
+
+/** Pushes updated `args` into an already-mounted view panel. Returns true if delivered. */
+export function notifyPanelArgs(key: string, args: unknown): boolean {
+  const send = viewArgsSenders.get(key);
+  if (!send) return false;
+  send(args);
+  return true;
+}
+
 /**
  * Mounts a panel into `el`: a sandboxed frame of the plugin's entry, and the bridge.
  * Returns the unmount.
@@ -238,12 +250,16 @@ export function mountPanel(
     requires: plugin.requires,
     uses: plugin.uses ?? [],
   };
-  const frame = el.ownerDocument.createElement('iframe');
+  const doc = el.ownerDocument;
+  const host = Object.assign(doc.createElement('div'), { className: 'kk-panel-host' });
+  const loader = Object.assign(doc.createElement('div'), { className: 'kk-panel-loader' });
+  loader.append(Object.assign(doc.createElement('span'), { className: 'kk-panel-loader-bar' }));
+  const frame = doc.createElement('iframe');
   frame.setAttribute('sandbox', 'allow-scripts');
   frame.setAttribute('referrerpolicy', 'no-referrer');
   frame.setAttribute('allow', '');
   frame.title = contribution.title;
-  frame.className = 'kk-panel';
+  frame.className = 'kk-panel kk-panel-loading';
   const cleanups: (() => void)[] = [];
   const subs = new Map<number, () => void>();
   const ownedPtys = new Set<string>();
@@ -252,17 +268,35 @@ export function mountPanel(
   let inFlight = 0;
   let nextSub = 0;
   let closed = false;
+  let revealed = false;
+  let revealTimer: ReturnType<typeof setTimeout> | undefined;
+  let latestArgs = view?.args;
+
+  const reveal = () => {
+    if (closed || revealed) return;
+    revealed = true;
+    clearTimeout(revealTimer);
+    const show = () => !closed && (frame.classList.remove('kk-panel-loading'), loader.remove());
+    (doc.defaultView?.requestAnimationFrame ?? ((fn: FrameRequestCallback) => fn(0)))(show);
+  };
 
   const close = (why?: string) => {
     if (closed) return;
     closed = true;
+    if (revealTimer !== undefined) {
+      clearTimeout(revealTimer);
+      revealTimer = undefined;
+    }
+    if (view && viewArgsSenders.get(view.view.key) === sendArgs) {
+      viewArgsSenders.delete(view.view.key);
+    }
     for (const d of subs.values()) d();
     subs.clear();
     for (const c of cleanups) c();
     port?.close();
-    frame.remove();
+    host.remove();
     if (why) {
-      const p = el.ownerDocument.createElement('p');
+      const p = doc.createElement('p');
       p.className = 'kk-muted';
       p.textContent = why;
       el.append(p);
@@ -272,6 +306,12 @@ export function mountPanel(
   const send = (m: unknown) => {
     if (!closed) port?.postMessage(m);
   };
+
+  const sendArgs = (args: unknown) => {
+    latestArgs = args;
+    send({ type: 'args', args });
+  };
+  if (view) viewArgsSenders.set(view.view.key, sendArgs);
 
   const ensureOwnedPty = async (
     conn: ReturnType<Kernel['pluginConnection']>,
@@ -398,11 +438,19 @@ export function mountPanel(
       }
       case 'ui.openView': {
         // Only the panel's own views, acting for the panel's core, workspace and thread.
-        const opts: { pane: 'active' | 'split'; reuse?: boolean; connection: string; workspace?: string; thread?: string } = {
+        const opts: {
+          pane: 'active' | 'split';
+          reuse?: boolean;
+          preview?: boolean;
+          connection: string;
+          workspace?: string;
+          thread?: string;
+        } = {
           pane: p.pane === 'split' ? 'split' : 'active',
           connection: connectionId,
         };
         if (p.reuse === true) opts.reuse = true;
+        if (p.preview === true) opts.preview = true;
         if (workspace !== undefined) opts.workspace = workspace;
         if (thread !== undefined) opts.thread = thread;
         try {
@@ -443,6 +491,10 @@ export function mountPanel(
   };
 
   const onPortMessage = (e: MessageEvent) => {
+    if (typeof e.data === 'object' && e.data !== null && (e.data as { type?: unknown }).type === 'ready') {
+      reveal();
+      return;
+    }
     let size = 0;
     try {
       size = JSON.stringify(e.data).length;
@@ -500,14 +552,17 @@ export function mountPanel(
                 ...(isThreadTab(tab) ? (tab.thread ? { thread: tab.thread } : {}) : tab.thread ? { thread: tab.thread } : {}),
               }
             : { connection: here().connectionId },
-        ...(view ? { view: { key: view.view.key, ...(view.args !== undefined ? { args: view.args } : {}) } } : {}),
+        ...(view ? { view: { key: view.view.key, ...(latestArgs !== undefined ? { args: latestArgs } : {}) } } : {}),
         ...(canInsertComposer ? { composer: true } : {}),
         theme: { tokens: { ...k.theme.tokens }, appearance: k.theme.appearance },
       },
     });
+    // Fallback reveal for panels built against an older SDK that does not send `ready`.
+    revealTimer = setTimeout(reveal, 250);
     cleanups.push(k.theme.onChange(() => send({ type: 'theme', tokens: { ...k.theme.tokens }, appearance: k.theme.appearance })));
   });
   frame.src = k.platform.pluginUrl(plugin.id, plugin.entry, plugin.hash);
-  el.append(frame);
+  host.append(loader, frame);
+  el.append(host);
   return () => close();
 }

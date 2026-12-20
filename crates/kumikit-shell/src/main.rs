@@ -91,7 +91,12 @@ enum Served {
     Panel(String),
 }
 
-fn respond(asset: Asset, form: SchemeForm, served: Served) -> Response<Cow<'static, [u8]>> {
+fn respond(
+    asset: Asset,
+    form: SchemeForm,
+    served: Served,
+    request_origin: Option<&str>,
+) -> Response<Cow<'static, [u8]>> {
     let csp = match &served {
         Served::Panel(csp) => csp.clone(),
         Served::App | Served::Plugin => assets::csp(form),
@@ -116,7 +121,14 @@ fn respond(asset: Asset, form: SchemeForm, served: Served) -> Response<Cow<'stat
         Served::Plugin => {
             builder = builder.header("Access-Control-Allow-Origin", form.origin(APP_SCHEME));
         }
-        Served::Panel(_) => builder = builder.header("Access-Control-Allow-Origin", "null"),
+        Served::Panel(_) => {
+            builder = builder
+                .header(
+                    "Access-Control-Allow-Origin",
+                    assets::panel_allow_origin(form, request_origin),
+                )
+                .header("Vary", "Origin");
+        }
     }
     builder
         .body(Cow::Owned(body))
@@ -1168,14 +1180,28 @@ fn main() {
     let result = builder
         .register_uri_scheme_protocol(APP_SCHEME, move |ctx, request: Request<Vec<u8>>| {
             let shell = ctx.app_handle().state::<Shell>();
-            respond(assets::load(&shell.ui, request.uri().path()), form, Served::App)
+            respond(
+                assets::load(&shell.ui, request.uri().path()),
+                form,
+                Served::App,
+                None,
+            )
         })
         .register_uri_scheme_protocol(PLUGIN_SCHEME, move |ctx, request: Request<Vec<u8>>| {
             let shell = ctx.app_handle().state::<Shell>();
+            let origin = request
+                .headers()
+                .get("origin")
+                .and_then(|v| v.to_str().ok());
             let uri = request.uri();
             let host = uri.host().unwrap_or("");
             let Some((id, path)) = assets::plugin_target(form, host, uri.path()) else {
-                return respond(assets::load(&PathBuf::new(), "/missing"), form, Served::Plugin);
+                return respond(
+                    assets::load(&PathBuf::new(), "/missing"),
+                    form,
+                    Served::Plugin,
+                    origin,
+                );
             };
             let asset = match shell.store.dir(&id) {
                 Some(dir) => assets::load(&dir, &path),
@@ -1187,7 +1213,7 @@ fn main() {
                 }
                 None => Served::Plugin,
             };
-            respond(asset, form, served)
+            respond(asset, form, served, origin)
         })
         .setup(move |app| {
             let exe_dir = std::env::current_exe()?

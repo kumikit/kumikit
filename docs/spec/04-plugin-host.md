@@ -110,7 +110,9 @@ tools = [{ name = "status", title = "Status", description = "…", input = "stat
 - `topics`: plugin-owned event topics (`plugin:<plugin id>/<name>` for `scope = "core"`,
   the default, or `plugin:<plugin id>/<name>/<workspace>` for `scope = "workspace"`;
   [ADR 0040](../decisions/0040-core-capabilities-for-ui-facing-plugins.md)).
-- `tools`: tools for the tool gateway ([03](03-kernel.md#tool-gateway)).
+- `tools`: tools for the tool gateway ([03](03-kernel.md#tool-gateway)), with optional
+  `tool-instructions` (at most 2048 bytes) included in the gateway's MCP `initialize`
+  response.
 
 The manifest is validated at install against the JSON Schema published with the SDK
 (`sdk/schema/plugin-manifest.schema.json`), then checked for what a schema cannot express:

@@ -31,7 +31,7 @@ test('the archived list scrollbar leaves the row menu buttons clickable', async 
     await page.getByLabel('Message').press('Enter');
     await expect(transcript).toContainText('hello from kumikit');
     const row = sidebar.locator('li.row', { hasText: `Archived thread ${i}` });
-    await expect(row.locator('.kk-status')).toHaveClass(/idle/);
+    await expect(row.locator('button.thread')).toHaveAttribute('data-status', 'idle');
     await row.getByRole('button', { name: 'Thread actions' }).click();
     await page.getByRole('menuitem', { name: 'Archive' }).click();
   }

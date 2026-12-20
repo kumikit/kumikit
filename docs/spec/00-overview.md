@@ -74,7 +74,7 @@ the core binary. The others become checks when their parts exist (see
 | **Shell** | The desktop app's native part (Tauri): window, local core discovery, client secret storage. |
 | **UI kernel** | The Svelte application in the webview: connections, tabs, slots, commands, theme engine. |
 | **Plugin** | A versioned package that extends the core or the client. "Piece" is an informal name for it; code and docs say plugin. |
-| **Core plugin** | A plugin that runs inside the core, as a WASM component (or, as an escape hatch, a sidecar process). |
+| **Core plugin** | A plugin that runs inside the core as a WASM component (sidecars are not part of 1.0; [ADR 0021](../decisions/0021-no-sidecars-in-1-0.md)). |
 | **UI plugin** | A plugin that runs in the client's webview. |
 | **Theme** | A data-only UI plugin: design tokens and optional fonts, no code. |
 | **Provider** | A core plugin that drives an agent (usually an agent CLI) and turns its output into kernel events. |

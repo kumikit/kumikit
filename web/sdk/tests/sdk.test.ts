@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error: a plain .mjs module without types.
 import { render, versions } from '../scripts/render.mjs';
 import { SLOTS, TOKENS, isComposing, tokenVar } from '../src/index';
+import { applyTokens } from '../src/panel';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
@@ -80,5 +81,29 @@ describe('helpers', () => {
     expect(isComposing({ isComposing: true, keyCode: 13 } as KeyboardEvent)).toBe(true);
     expect(isComposing({ isComposing: false, keyCode: 229 } as KeyboardEvent)).toBe(true);
     expect(isComposing({ isComposing: false, keyCode: 13 } as KeyboardEvent)).toBe(false);
+  });
+
+  it('applyTokens updates its own sheet without clobbering panel-owned stylesheets', () => {
+    class FakeSheet {
+      text = '';
+      replaceSync(css: string) {
+        this.text = css;
+      }
+    }
+    const prevCtor = globalThis.CSSStyleSheet;
+    (globalThis as { CSSStyleSheet: unknown }).CSSStyleSheet = FakeSheet;
+    try {
+      const panelSheet = new FakeSheet();
+      const doc = { adoptedStyleSheets: [panelSheet] } as unknown as Document;
+      applyTokens(doc, { 'surface.panel': '#111' });
+      expect(doc.adoptedStyleSheets).toHaveLength(2);
+      expect(doc.adoptedStyleSheets).toContain(panelSheet);
+      applyTokens(doc, { 'surface.panel': '#222' });
+      expect(doc.adoptedStyleSheets).toHaveLength(2);
+      expect(doc.adoptedStyleSheets).toContain(panelSheet);
+      expect((doc.adoptedStyleSheets[0] as unknown as FakeSheet).text).toContain('#222');
+    } finally {
+      (globalThis as { CSSStyleSheet: unknown }).CSSStyleSheet = prevCtor;
+    }
   });
 });

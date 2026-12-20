@@ -325,7 +325,7 @@ export { expect };
 /** Opens the app and waits until it is connected. */
 export async function open(page: Page, kk: Kumikit, query = ''): Promise<void> {
   await page.goto(kk.url + '/index.html' + query);
-  await expect(page.getByRole('status').filter({ hasText: 'Connected' })).toBeVisible();
+  await expect(page.locator('[data-core-status="connected"]').first()).toBeVisible();
 }
 
 /** `Mod+<key>` as the UI kernel reads it: Cmd when the browser says it is on macOS

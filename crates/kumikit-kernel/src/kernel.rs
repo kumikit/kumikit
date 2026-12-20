@@ -1077,50 +1077,66 @@ impl Kernel {
             .await
     }
 
-    /// Archives a thread. Fails with `conflict` while a turn runs or waits. Ends any
-    /// repeating deferred series and cancels pending deferred command tasks.
+    /// Archives a thread and all of its descendant sub-threads. Fails with `conflict`
+    /// while any thread in the subtree has a running or waiting turn. Ends any repeating
+    /// deferred series and cancels pending deferred command tasks on each newly-archived
+    /// thread.
     pub async fn thread_archive(&self, id: &ThreadId) -> KernelResult<()> {
         let _dispatch = self.inner.dispatch.lock().await;
-        if self.has_run(id) {
-            return Err(KernelError::Conflict(format!(
-                "thread {id} has a running turn"
-            )));
+        let target = id.clone();
+        let subtree = self
+            .inner
+            .store
+            .read(move |c| repo::thread_subtree_rows(c, &target))
+            .await?;
+        for row in &subtree {
+            let tid = &row.thread.id;
+            if self.has_run(tid)
+                || matches!(
+                    row.thread.status,
+                    ThreadStatus::Running | ThreadStatus::AwaitingApproval
+                )
+            {
+                return Err(KernelError::Conflict(format!(
+                    "thread {tid} has a running turn"
+                )));
+            }
         }
-        let row = self.thread_row(id).await?;
-        if matches!(
-            row.thread.status,
-            ThreadStatus::Running | ThreadStatus::AwaitingApproval
-        ) {
-            return Err(KernelError::Conflict(format!(
-                "thread {id} has a running turn"
-            )));
-        }
-        if !row.archived {
-            self.end_repeats_on_archive(id).await?;
+        for row in &subtree {
+            if !row.archived {
+                self.end_repeats_on_archive(&row.thread.id).await?;
+            }
         }
         let thread = id.clone();
         self.inner
             .store
             .write(move |c| repo::thread_set_archived(c, &thread))
             .await?;
-        self.announce_row(id, WorkspaceEvent::ThreadArchived).await;
+        for row in &subtree {
+            if !row.archived || row.thread.id == *id {
+                self.announce_row(&row.thread.id, WorkspaceEvent::ThreadArchived)
+                    .await;
+            }
+        }
         Ok(())
     }
 
-    /// Restores an archived thread back into its workspace's active threads.
+    /// Restores an archived thread and any archived descendant sub-threads back into
+    /// their workspace's active threads.
     pub async fn thread_unarchive(&self, id: &ThreadId) -> KernelResult<Thread> {
         let thread = id.clone();
         let updated = self.now();
-        let row = self
+        let (root, restored) = self
             .inner
             .store
             .write(move |c| repo::thread_set_unarchived(c, &thread, &updated))
             .await?;
-        let public = row.public();
-        self.announce(WorkspaceEvent::ThreadUpdated(ThreadChange {
-            thread: public.clone(),
-        }));
-        Ok(public)
+        for row in restored {
+            self.announce(WorkspaceEvent::ThreadUpdated(ThreadChange {
+                thread: row.public(),
+            }));
+        }
+        Ok(root.public())
     }
 
     /// Permanently deletes a thread and its history. Fails with `conflict` while a turn runs.

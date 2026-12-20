@@ -282,6 +282,9 @@ export interface OpenViewOptions {
   pane?: 'active' | 'split';
   /** Focus an open instance of the view with the same `args` instead of opening another. */
   reuse?: boolean;
+  /** Open in a reusable preview tab (replacing any open preview tab of the same view in
+   * the same workspace) until pinned by opening without `preview` or marking dirty. */
+  preview?: boolean;
 }
 
 /** Props of a `view` mount. `connection` and `workspace` are the ones the view was opened
@@ -310,8 +313,17 @@ export interface SlotContributions {
     Record<string, never>
   >;
   /** `palette: false` leaves the view out of the palette's "Open …" entries, for a view
-   * that needs `args` to be useful (since 0.1.9). */
-  view: { id: string; title: string; palette?: boolean } & Placeable & Mountable<ViewProps>;
+   * that needs `args` to be useful (since 0.1.9). `singleton: true` keeps at most one
+   * instance per `(connection, workspace)`. `scope` controls whether the view is bound to
+   * its workspace (`'workspace'`) or may attach to any workspace (`'global'`). */
+  view: {
+    id: string;
+    title: string;
+    palette?: boolean;
+    singleton?: boolean;
+    scope?: 'workspace' | 'global';
+  } & Placeable &
+    Mountable<ViewProps>;
   /** Declared in a sandboxed panel plugin's manifest only (since 0.1.9). */
   'composer.button': PanelButton;
   /** Declared in a sandboxed panel plugin's manifest only (since 0.1.9). */

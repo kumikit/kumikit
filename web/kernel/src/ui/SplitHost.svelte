@@ -1,11 +1,23 @@
 <!-- Recursive split-pane container: renders horizontal (side-by-side) and vertical
-     (top-bottom) resizable splits with draggable dividers and keyboard resizing. -->
+     (top-bottom) resizable splits with draggable dividers, keyboard resizing, directional
+     tab drop-zone overlays, and nested attached view splits inside a `ThreadTab`. -->
 <script lang="ts">
   import type { Kernel } from '../app.svelte';
-  import { SvelteSet } from 'svelte/reactivity';
 
-  import { RATIO_MAX, RATIO_MIN, clampTabIndex, isViewTab, tabKey, type LayoutNode } from '../layout/layout';
+  import {
+    clampTabIndex,
+    isThreadTab,
+    isViewTab,
+    tabKey,
+    type AttachedNode,
+    type LayoutLeaf,
+    type LayoutNode,
+    type SplitDirection,
+  } from '../layout/layout';
+  import type { ThreadTab } from '../settings/settings.svelte';
   import ContextMenu, { type ContextMenuItem } from './ContextMenu.svelte';
+  import Icon from './Icon.svelte';
+  import { moveItems } from './placements';
   import SplitHost from './SplitHost.svelte';
   import TabBar from './TabBar.svelte';
   import ThreadPane from './ThreadPane.svelte';
@@ -15,253 +27,238 @@
 
   let container: HTMLElement | undefined = $state();
   let dragging = $state(false);
-  let paneMenu = $state<{ x: number; y: number; paneId: string } | undefined>();
+  let menu = $state<
+    | { kind: 'pane'; x: number; y: number; paneId: string }
+    | { kind: 'attached'; x: number; y: number; paneId: string; ownerKey: string; key: string; contribution: string }
+    | undefined
+  >();
 
   // A view tab mounts the first time it is shown and stays mounted while another tab of
   // the pane is in front, so a terminal or a page does not reload on every tab switch.
-  // Restored tabs that are never shown never mount (lazy by default).
-  const shown = new SvelteSet<string>();
+  const shown = $state<Record<string, true>>({});
   const leafTabs = $derived(node.kind === 'leaf' ? node.tabs : []);
   const activeTab = $derived(node.kind === 'leaf' ? node.tabs[clampTabIndex(node.tabs, node.activeTab)] : undefined);
   const activeViewKey = $derived(isViewTab(activeTab) ? activeTab.key : undefined);
+  const drag = $derived(kernel.tabDrag.active);
+  const paneDrop = $derived.by(() => {
+    if (node.kind !== 'leaf' || !drag?.target || drag.target.kind !== 'pane') return undefined;
+    if (drag.target.paneId !== node.id || drag.target.subLeaf !== undefined) return undefined;
+    return { zone: drag.target.zone, allowed: drag.allowed };
+  });
+  const subDrop = (paneId: string, subLeaf: string) => {
+    const t = drag?.target;
+    return drag && t?.kind === 'pane' && t.paneId === paneId && t.subLeaf === subLeaf ? { zone: t.zone, allowed: drag.allowed } : undefined;
+  };
   $effect(() => {
-    if (activeViewKey !== undefined) shown.add(activeViewKey);
+    if (activeViewKey !== undefined && !shown[activeViewKey]) shown[activeViewKey] = true;
   });
 
   function onPaneContextMenu(e: MouseEvent, paneId: string) {
-    const el = e.target as HTMLElement | null;
-    // Views own their context menu (a terminal, a page).
-    if (el?.closest('input, textarea, [contenteditable="true"], .view-slot')) return;
+    if ((e.target as HTMLElement | null)?.closest('input,textarea,[contenteditable="true"],.view-slot,.attached-head')) return;
     e.preventDefault();
     kernel.focusPane(paneId);
-    paneMenu = { x: e.clientX, y: e.clientY, paneId };
+    menu = { kind: 'pane', x: e.clientX, y: e.clientY, paneId };
   }
 
-  const paneMenuItems = $derived.by((): ContextMenuItem[] => {
-    const m = paneMenu;
+  const menuItems = $derived.by((): ContextMenuItem[] => {
+    const m = menu;
     if (!m) return [];
+    if (m.kind === 'attached') {
+      return [
+        {
+          id: 'detach',
+          label: 'Move to tab bar',
+          icon: 'split-h',
+          onSelect: () =>
+            kernel.executeTabDrop(
+              { kind: 'attached', paneId: m.paneId, ownerKey: m.ownerKey, key: m.key },
+              { kind: 'tabbar', paneId: m.paneId, insertIndex: node.kind === 'leaf' ? node.tabs.length : 0 },
+            ),
+        },
+        ...moveItems(kernel, m.contribution),
+        { id: 'close', label: 'Close', icon: 'x', onSelect: () => kernel.closeView(m.key, true) },
+      ];
+    }
     const mod = kernel.mac ? '⌘' : 'Ctrl+';
     return [
-      {
-        id: 'split-h',
-        label: 'Split horizontally',
-        icon: 'split-h',
-        shortcut: `${mod}\\`,
-        onSelect: () => kernel.splitPane('horizontal', m.paneId),
-      },
-      {
-        id: 'split-v',
-        label: 'Split vertically',
-        icon: 'split-v',
-        shortcut: `${mod}⇧\\`,
-        onSelect: () => kernel.splitPane('vertical', m.paneId),
-      },
+      { id: 'split-h', label: 'Split horizontally', icon: 'split-h', shortcut: `${mod}\\`, onSelect: () => kernel.splitPane('horizontal', m.paneId) },
+      { id: 'split-v', label: 'Split vertically', icon: 'split-v', shortcut: `${mod}⇧\\`, onSelect: () => kernel.splitPane('vertical', m.paneId) },
     ];
   });
 
-  function startDrag(e: PointerEvent, splitId: string, direction: 'horizontal' | 'vertical') {
-    if (!container) return;
+  function startDrag(e: PointerEvent, direction: SplitDirection, onRatio: (ratio: number) => void, box?: HTMLElement) {
+    const host = box ?? (e.currentTarget as HTMLElement).parentElement;
+    if (!host) return;
     e.preventDefault();
     const target = e.currentTarget as HTMLElement;
     target.setPointerCapture(e.pointerId);
     dragging = true;
-    const rect = container.getBoundingClientRect();
-
+    const rect = host.getBoundingClientRect();
     const onMove = (ev: PointerEvent) => {
       const size = direction === 'horizontal' ? rect.width : rect.height;
-      if (size <= 0) return;
-      const offset = direction === 'horizontal' ? ev.clientX - rect.left : ev.clientY - rect.top;
-      kernel.resizeSplit(splitId, offset / size);
+      if (size > 0) onRatio((direction === 'horizontal' ? ev.clientX - rect.left : ev.clientY - rect.top) / size);
     };
-    const onEnd = () => {
-      dragging = false;
-      target.removeEventListener('pointermove', onMove);
-      target.removeEventListener('pointerup', onEnd);
-      target.removeEventListener('pointercancel', onEnd);
+    const bind = (m: 'addEventListener' | 'removeEventListener') => {
+      target[m]('pointermove', onMove as EventListener);
+      target[m]('pointerup', onEnd);
+      target[m]('pointercancel', onEnd);
     };
-    target.addEventListener('pointermove', onMove);
-    target.addEventListener('pointerup', onEnd);
-    target.addEventListener('pointercancel', onEnd);
+    const onEnd = () => ((dragging = false), bind('removeEventListener'));
+    bind('addEventListener');
   }
 
-  function onSepKey(e: KeyboardEvent, splitId: string, direction: 'horizontal' | 'vertical', ratio: number) {
-    const step = 0.05;
-    if (direction === 'horizontal') {
-      if (e.key === 'ArrowLeft') kernel.resizeSplit(splitId, ratio - step);
-      else if (e.key === 'ArrowRight') kernel.resizeSplit(splitId, ratio + step);
-      else return;
-    } else {
-      if (e.key === 'ArrowUp') kernel.resizeSplit(splitId, ratio - step);
-      else if (e.key === 'ArrowDown') kernel.resizeSplit(splitId, ratio + step);
-      else return;
-    }
+  function onSepKey(e: KeyboardEvent, direction: SplitDirection, ratio: number, onRatio: (ratio: number) => void) {
+    const h = direction === 'horizontal';
+    if (e.key === (h ? 'ArrowLeft' : 'ArrowUp')) onRatio(ratio - 0.05);
+    else if (e.key === (h ? 'ArrowRight' : 'ArrowDown')) onRatio(ratio + 0.05);
+    else return;
     e.preventDefault();
-  }
-
-  /** Tracks pointer or keyboard entry into a leaf pane to keep focus synced. */
-  function focusPane(el: HTMLElement, id: string) {
-    let paneId = id;
-    const onEnter = () => kernel.focusPane(paneId);
-    el.addEventListener('pointerdown', onEnter);
-    el.addEventListener('focusin', onEnter);
-    return {
-      update(nextId: string) {
-        paneId = nextId;
-      },
-      destroy() {
-        el.removeEventListener('pointerdown', onEnter);
-        el.removeEventListener('focusin', onEnter);
-      },
-    };
   }
 </script>
 
-{#if node.kind === 'split'}
+{#snippet splitGutter(direction: SplitDirection, ratio: number, onRatio: (r: number) => void, box?: HTMLElement)}
   <div
-    class="split {node.direction}"
-    class:dragging
-    data-split={node.id}
-    bind:this={container}
-  >
-    <div class="kk-split-first slot">
-      <SplitHost {kernel} node={node.first} />
+    class="gutter {direction}"
+    role="slider"
+    tabindex="0"
+    aria-orientation={direction === 'horizontal' ? 'vertical' : 'horizontal'}
+    aria-label={`Resize ${direction} split`}
+    aria-valuemin={15}
+    aria-valuemax={85}
+    aria-valuenow={Math.round(ratio * 100)}
+    title="Drag to resize · Double-click to reset"
+    onpointerdown={(e) => startDrag(e, direction, onRatio, box)}
+    ondblclick={() => onRatio(0.5)}
+    onkeydown={(e) => onSepKey(e, direction, ratio, onRatio)}
+  ></div>
+{/snippet}
+
+{#snippet dropBox(drop?: { zone: string; allowed: boolean })}
+  {#if drop}<div class="kk-drop-overlay zone-{drop.zone}" class:denied={!drop.allowed} aria-hidden="true"></div>{/if}
+{/snippet}
+
+{#snippet attachedTree(aNode: AttachedNode, pane: LayoutLeaf, owner: ThreadTab)}
+  {@const ownerKey = tabKey(owner)}
+  {#if aNode.kind === 'split'}
+    <div class="split {aNode.direction}" class:dragging data-attached-split={aNode.id}>
+      <div class="kk-split-first slot">{@render attachedTree(aNode.first, pane, owner)}</div>
+      {@render splitGutter(aNode.direction, aNode.ratio, (r) => kernel.resizeAttachedSplit(pane.id, ownerKey, aNode.id, r))}
+      <div class="kk-split-second slot">{@render attachedTree(aNode.second, pane, owner)}</div>
     </div>
-    <div
-      class="gutter {node.direction}"
-      role="slider"
-      tabindex="0"
-      aria-orientation={node.direction === 'horizontal' ? 'vertical' : 'horizontal'}
-      aria-label={node.direction === 'horizontal' ? 'Resize horizontal split' : 'Resize vertical split'}
-      aria-valuemin={Math.round(RATIO_MIN * 100)}
-      aria-valuemax={Math.round(RATIO_MAX * 100)}
-      aria-valuenow={Math.round(node.ratio * 100)}
-      title="Drag to resize · Double-click to reset"
-      onpointerdown={(e) => startDrag(e, node.id, node.direction)}
-      ondblclick={() => kernel.resizeSplit(node.id, 0.5)}
-      onkeydown={(e) => onSepKey(e, node.id, node.direction, node.ratio)}
-    ></div>
-    <div class="kk-split-second slot">
-      <SplitHost {kernel} node={node.second} />
+  {:else if aNode.kind === 'thread'}
+    <div class="subleaf" data-dsl="thread">
+      <ThreadPane {kernel} {pane} />
+      {@render dropBox(subDrop(pane.id, 'thread'))}
     </div>
+  {:else}
+    {@const vtab = aNode.tab}
+    {@const title = kernel.viewTitle(vtab)}
+    {@const vs = kernel.viewState[vtab.key]}
+    <div class="subleaf" data-dsl={vtab.key}>
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        class="attached-head"
+        onpointerdown={(e) => kernel.tabDrag.begin(e, { kind: 'attached', paneId: pane.id, ownerKey, key: vtab.key }, title)}
+        oncontextmenu={(e) => {
+          e.preventDefault();
+          menu = { kind: 'attached', x: e.clientX, y: e.clientY, paneId: pane.id, ownerKey, key: vtab.key, contribution: `${vtab.plugin}/${vtab.view}` };
+        }}
+      >
+        <span class="attached-title" class:preview={vtab.preview} {title}>
+          {#if vs?.status && vs.status !== 'idle'}<span class="kk-status {vs.status}" aria-hidden="true"></span>{/if}
+          {title}
+          {#if vs?.dirty}<span class="dirty" aria-hidden="true">●</span>{/if}
+        </span>
+        <button
+          type="button"
+          class="attached-close"
+          aria-label={`Close ${title}`}
+          title={`Close ${title}`}
+          onclick={() => kernel.closeView(vtab.key, true)}
+        >
+          <Icon name="x" size={11} />
+        </button>
+      </div>
+      <div class="attached-body"><ViewPane {kernel} tab={vtab} /></div>
+      {@render dropBox(subDrop(pane.id, vtab.key))}
+    </div>
+  {/if}
+{/snippet}
+
+{#if node.kind === 'split'}
+  <div class="split {node.direction}" class:dragging data-split={node.id} bind:this={container}>
+    <div class="kk-split-first slot"><SplitHost {kernel} node={node.first} /></div>
+    {@render splitGutter(node.direction, node.ratio, (r) => kernel.resizeSplit(node.id, r), container)}
+    <div class="kk-split-second slot"><SplitHost {kernel} node={node.second} /></div>
   </div>
 {:else}
   {@const active = kernel.activePaneId === node.id}
   {@const isSplit = kernel.paneCount > 1}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="leaf"
     class:active={isSplit && active}
     class:inactive={isSplit && !active}
     data-pane={node.id}
-    use:focusPane={node.id}
+    onpointerdown={() => kernel.focusPane(node.id)}
+    onfocusin={() => kernel.focusPane(node.id)}
   >
     <TabBar {kernel} pane={node} />
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="leaf-body" oncontextmenu={(e) => onPaneContextMenu(e, node.id)}>
+    <div class="leaf-body" data-dp={node.id} oncontextmenu={(e) => onPaneContextMenu(e, node.id)}>
       {#if activeViewKey === undefined}
-        <ThreadPane {kernel} pane={node} />
+        {#if isThreadTab(activeTab) && activeTab.splits}
+          {@render attachedTree(activeTab.splits, node, activeTab)}
+        {:else}
+          <ThreadPane {kernel} pane={node} />
+        {/if}
       {/if}
       {#each leafTabs as tab (tabKey(tab))}
-        {#if isViewTab(tab) && (shown.has(tab.key) || tab.key === activeViewKey)}
+        {#if isViewTab(tab) && (shown[tab.key] || tab.key === activeViewKey)}
           <div class="view-slot" hidden={tab.key !== activeViewKey}>
             <ViewPane {kernel} {tab} />
           </div>
         {/if}
       {/each}
+      {@render dropBox(paneDrop)}
     </div>
   </div>
 {/if}
 
-{#if paneMenu}
+{#if menu}
   <ContextMenu
-    x={paneMenu.x}
-    y={paneMenu.y}
-    label="Pane actions"
-    items={paneMenuItems}
-    onClose={() => (paneMenu = undefined)}
+    x={menu.x}
+    y={menu.y}
+    label={menu.kind === 'attached' ? 'Attached view actions' : 'Pane actions'}
+    items={menuItems}
+    onClose={() => (menu = undefined)}
   />
 {/if}
 
 <style>
-  .split {
-    display: flex;
-    width: 100%;
-    height: 100%;
-    min-width: 0;
-    min-height: 0;
-  }
-  .split.horizontal {
-    flex-direction: row;
-  }
-  .split.vertical {
-    flex-direction: column;
-  }
-  .split.dragging {
-    user-select: none;
-  }
-  .slot {
-    display: flex;
-    min-width: 0;
-    min-height: 0;
-    overflow: hidden;
-  }
-  .gutter {
-    flex: none;
-    position: relative;
-    background: var(--kk-border-subtle, CanvasText);
-    transition: background var(--kk-motion-duration-short, 0ms) var(--kk-motion-ease-out, ease-out);
-  }
-  .gutter.horizontal {
-    width: 1px;
-    cursor: col-resize;
-  }
-  .gutter.vertical {
-    height: 1px;
-    cursor: row-resize;
-  }
-  .gutter::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-  }
-  .gutter.horizontal::after {
-    left: -3px;
-    right: -3px;
-  }
-  .gutter.vertical::after {
-    top: -3px;
-    bottom: -3px;
-  }
-  .gutter:hover,
-  .gutter:focus-visible {
-    background: var(--kk-accent, Highlight);
-  }
-  .leaf {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-width: 0;
-    min-height: 0;
-    background: var(--kk-surface-panel, Canvas);
-  }
-  .leaf.active {
-    border-top: 2px solid var(--kk-accent, Highlight);
-  }
-  .leaf.inactive {
-    border-top: 2px solid transparent;
-  }
-  .leaf-body {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .view-slot {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-  }
-  .view-slot[hidden] {
-    display: none;
-  }
+  .split { display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+  .split.horizontal { flex-direction: row; }
+  .split.vertical { flex-direction: column; }
+  .split.dragging { user-select: none; }
+  .slot { display: flex; min-width: 0; min-height: 0; overflow: hidden; }
+  .gutter { flex: none; position: relative; background: var(--kk-border-subtle, CanvasText); transition: background var(--kk-motion-duration-short, 0ms) var(--kk-motion-ease-out, ease-out); }
+  .gutter.horizontal { width: 1px; cursor: col-resize; }
+  .gutter.vertical { height: 1px; cursor: row-resize; }
+  .gutter::after { content: ''; position: absolute; inset: 0; }
+  .gutter.horizontal::after { left: -3px; right: -3px; }
+  .gutter.vertical::after { top: -3px; bottom: -3px; }
+  .gutter:hover, .gutter:focus-visible { background: var(--kk-accent, Highlight); }
+  .leaf { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--kk-surface-panel, Canvas); }
+  .leaf.active { border-top: 2px solid var(--kk-accent, Highlight); }
+  .leaf.inactive { border-top: 2px solid transparent; }
+  .leaf-body, .subleaf, .attached-body, .view-slot { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+  .subleaf { overflow: hidden; }
+  .view-slot[hidden] { display: none; }
+  .attached-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 24px; padding: 0 4px 0 8px; background: var(--kk-surface-frame, Canvas); border-bottom: 1px solid var(--kk-border-subtle, CanvasText); color: var(--kk-text-secondary, CanvasText); font-size: var(--kk-font-size-small, small); cursor: grab; user-select: none; flex: none; }
+  .attached-head:active { cursor: grabbing; }
+  .attached-title { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .attached-title.preview { font-style: italic; }
+  .attached-close { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--kk-radius-small, 0); background: transparent; color: var(--kk-text-muted, GrayText); cursor: pointer; flex: none; }
+  .attached-close:hover { background: var(--kk-surface-hover, ButtonFace); color: var(--kk-text-primary, CanvasText); }
+  .dirty { color: var(--kk-text-secondary, CanvasText); }
 </style>

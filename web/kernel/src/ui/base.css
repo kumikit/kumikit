@@ -186,12 +186,73 @@ kbd {
   background: var(--kk-state-danger, CanvasText);
 }
 
+.kk-panel-host {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--kk-surface-panel, Canvas);
+  overflow: hidden;
+}
+
 .kk-panel {
   display: block;
   width: 100%;
   height: 100%;
   border: 0;
   background: transparent;
+  opacity: 1;
+  transition: opacity var(--kk-motion-duration-short, 0ms) var(--kk-motion-ease-out, ease-out);
+}
+
+.kk-panel.kk-panel-loading {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.kk-panel-loader {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--kk-surface-panel, Canvas);
+  overflow: hidden;
+}
+
+.kk-panel-loader-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 35%;
+  height: 2px;
+  background: var(--kk-accent, Highlight);
+  opacity: 0;
+  animation: kk-panel-load 1.1s ease-in-out 120ms infinite;
+}
+
+@keyframes kk-panel-load {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0.7;
+  }
+  100% {
+    transform: translateX(320%);
+    opacity: 0.7;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kk-panel {
+    transition: none;
+  }
+  .kk-panel-loader-bar {
+    animation: none;
+    width: 100%;
+    opacity: 0.25;
+  }
 }
 
 /* Subtle scrollbars on supporting engines */
@@ -213,4 +274,80 @@ kbd {
   content: attr(data-kk-webview-title);
   color: var(--kk-text-muted);
   font: inherit;
+}
+
+/* Pointer-based tab drag-and-drop: keep pointer events flowing across sandboxed iframes,
+   draw directional split drop-zone previews, and show the floating drag ghost pill. */
+.kk-dragging-tab,
+.kk-dragging-tab * {
+  user-select: none !important;
+}
+.kk-dragging-tab iframe {
+  pointer-events: none !important;
+}
+
+.kk-drop-overlay {
+  position: absolute;
+  pointer-events: none;
+  z-index: 20;
+  border: 2px solid var(--kk-accent, Highlight);
+  border-radius: var(--kk-radius-small, 0);
+  background: color-mix(in srgb, var(--kk-accent, Highlight) 18%, transparent);
+}
+.kk-drop-overlay.denied {
+  border-color: var(--kk-state-danger, CanvasText);
+  background: color-mix(in srgb, var(--kk-state-danger, CanvasText) 12%, transparent);
+}
+.kk-drop-overlay.zone-left {
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc(50% - 6px);
+}
+.kk-drop-overlay.zone-right {
+  top: 4px;
+  bottom: 4px;
+  right: 4px;
+  width: calc(50% - 6px);
+}
+.kk-drop-overlay.zone-top {
+  top: 4px;
+  left: 4px;
+  right: 4px;
+  height: calc(50% - 6px);
+}
+.kk-drop-overlay.zone-bottom {
+  bottom: 4px;
+  left: 4px;
+  right: 4px;
+  height: calc(50% - 6px);
+}
+.kk-drop-overlay.zone-center {
+  inset: 4px;
+}
+
+.kk-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 100;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--kk-accent, Highlight);
+  border-radius: var(--kk-radius-small, 0);
+  background: var(--kk-surface-raised, Canvas);
+  color: var(--kk-text-primary, CanvasText);
+  font-size: var(--kk-font-size-small, small);
+  box-shadow: var(--kk-shadow-raised, none);
+  opacity: 0.94;
+  white-space: nowrap;
+}
+.kk-drag-ghost.denied {
+  border-color: var(--kk-state-danger, CanvasText);
+}
+.kk-drag-ghost-reason {
+  color: var(--kk-state-danger, CanvasText);
 }
