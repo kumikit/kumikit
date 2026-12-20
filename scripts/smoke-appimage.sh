@@ -9,6 +9,9 @@
 set -eu
 app=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 kumikit=$2
+# Fail at once if the core cannot run: otherwise every poll below fails silently and the
+# script only reports a timeout.
+test -x "$kumikit" || { echo "$kumikit is not executable" >&2; exit 1; }
 work=$(mktemp -d /tmp/kkaXXXX)
 chmod 700 "$work"
 cleanup() {
