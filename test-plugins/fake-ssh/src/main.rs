@@ -3,7 +3,7 @@
 //!
 //! - SSH mode (`-T`, `-o <option>` pairs, `--`, `<destination>`, `<command>`): ignores the
 //!   destination (failing on `denied`) and runs the command locally.
-//! - WSL mode (`--list --quiet` or `-d <distro> -- sh -c <command>`): lists fake distros
+//! - WSL mode (`--list --quiet` or `-d <distro> --exec sh -c <command>`): lists fake distros
 //!   or runs `<command>` locally (failing on `missing`).
 
 use std::process::{Command, ExitCode};
@@ -18,15 +18,15 @@ fn main() -> ExitCode {
     }
     if args.first().map(String::as_str) == Some("-d") {
         let Some(distro) = args.get(1) else {
-            eprintln!("usage: fake-wsl -d distro -- sh -c command");
+            eprintln!("usage: fake-wsl -d distro --exec sh -c command");
             return ExitCode::from(1);
         };
         if distro == "missing" {
             eprintln!("There is no distribution with the supplied name.");
             return ExitCode::from(1);
         }
-        let Some(sep) = args.iter().position(|a| a == "--") else {
-            eprintln!("usage: fake-wsl -d distro -- sh -c command");
+        let Some(sep) = args.iter().position(|a| a == "--exec") else {
+            eprintln!("usage: fake-wsl -d distro --exec sh -c command");
             return ExitCode::from(1);
         };
         let rest = &args[sep + 1..];

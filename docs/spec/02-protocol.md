@@ -17,7 +17,7 @@ for clients in other languages.
 | Named pipe (`\\.\pipe\kumikit-<user>`) | Local client on Windows | Pipe ACL restricted to the user |
 | WebSocket over TLS (`wss://host:port/rpc`) | Remote clients, browsers | Device token from pairing (below) |
 | Stdio over SSH (`ssh <host> kumikit bridge`) | Remote clients without an open port | SSH; the core sees a local connection of the same user ([ADR 0017](../decisions/0017-shell-remote-profiles-and-ssh.md)) |
-| Stdio over WSL (`wsl.exe -d <distro> -- sh -c ...`) | Windows desktop connecting to a core in WSL | Local Windows/WSL user boundary; the core sees a local connection ([ADR 0055](../decisions/0055-windows-wsl-stdio-profiles.md)) |
+| Stdio over WSL (`wsl.exe -d <distro> --exec sh -c ...`) | Windows desktop connecting to a core in WSL | Local Windows/WSL user boundary; the core sees a local connection ([ADR 0055](../decisions/0055-windows-wsl-stdio-profiles.md)) |
 
 Every transport carries the same framing: one JSON-RPC 2.0 message per WebSocket text
 frame, or newline-delimited JSON on sockets, pipes, SSH stdio and WSL stdio. A message is at most 8 MiB; a
@@ -98,7 +98,7 @@ connection.
 
 #### Stdio over WSL
 
-On Windows, the desktop shell starts `wsl.exe -d <distro> -- sh -c <command>` without a
+On Windows, the desktop shell starts `wsl.exe -d <distro> --exec sh -c <command>` without a
 console window (`WSL_UTF8=1`) and bridges newline-delimited JSON-RPC over its stdio to
 `kumikit bridge --start` inside the chosen Linux distribution. No `sshd`, SSH keys or
 open port is needed.

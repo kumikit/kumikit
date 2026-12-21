@@ -31,7 +31,7 @@ pub const LOCAL_BIN_BRIDGE_COMMAND: &str = "$HOME/.local/bin/kumikit bridge --st
 // All remote helper scripts are POSIX sh bodies with no embedded single quotes and no
 // file globs so they run identically both wrapped in `sh -c '...'` over SSH (regardless
 // of the remote login shell: `bash`, `zsh` with `NOMATCH`, `fish`, `csh`/`tcsh`, or
-// `dash`) and directly as `wsl.exe -d <distro> -- sh -c <inner>`.
+// `dash`) and directly as `wsl.exe -d <distro> --exec sh -c <inner>`.
 const PROBE_INNER: &str = concat!(
     "printf \"OS=%s\\nARCH=%s\\n\" \"$(uname -s)\" \"$(uname -m)\"; ",
     "BIN=$(command -v kumikit 2>/dev/null || true); ",
@@ -177,7 +177,7 @@ pub struct InstallOptions {
 pub enum Transport {
     /// System `ssh` to a remote host (`ssh -T -o BatchMode=yes ... -- <dest> <cmd>`).
     Ssh(PathBuf),
-    /// Direct `wsl.exe` to a Windows Subsystem for Linux distribution (`wsl.exe -d <distro> -- sh -c <cmd>`).
+    /// Direct `wsl.exe` to a Windows Subsystem for Linux distribution (`wsl.exe -d <distro> --exec sh -c <cmd>`).
     Wsl(PathBuf),
 }
 
@@ -305,6 +305,9 @@ fn ssh_args(destination: &str, command: &str) -> Result<Vec<String>, RemoteError
 }
 
 /// The arguments given to `wsl.exe` to execute `script` inside `distro` via POSIX `sh -c`.
+/// Uses `--exec` (not `--`) so `wsl.exe` parses arguments via `CommandLineToArgvW` and
+/// runs `sh -c <script>` directly instead of wrapping the raw Windows command line in
+/// `$SHELL -c` (which would double-expand `$HOME`, `$tmp`, and `$BIN`).
 fn wsl_args(distro: &str, script: &str) -> Result<Vec<String>, RemoteError> {
     check_wsl_distro(distro)?;
     if script.trim().is_empty() || script.chars().any(char::is_control) {
@@ -316,7 +319,7 @@ fn wsl_args(distro: &str, script: &str) -> Result<Vec<String>, RemoteError> {
     Ok(vec![
         "-d".into(),
         distro.into(),
-        "--".into(),
+        "--exec".into(),
         "sh".into(),
         "-c".into(),
         script.into(),
@@ -369,20 +372,28 @@ async fn run(
             format!("cannot start {}: {e}", transport.program().display()),
         )
     })?;
-    if let Some(bytes) = stdin
-        && let Some(mut pipe) = child.stdin.take()
-    {
-        pipe.write_all(bytes)
-            .await
-            .map_err(|e| RemoteError::new("unreachable", format!("{label} write failed: {e}")))?;
-        pipe.shutdown()
-            .await
-            .map_err(|e| RemoteError::new("unreachable", format!("{label} write failed: {e}")))?;
-    }
-    let output = tokio::time::timeout(Duration::from_secs(120), child.wait_with_output())
-        .await
-        .map_err(|_| RemoteError::new("unreachable", format!("{label} command timed out")))?
-        .map_err(|e| RemoteError::new("unreachable", e.to_string()))?;
+    let stdin_pipe = child.stdin.take();
+    // Write stdin concurrently with reading stdout/stderr so large archives cannot deadlock
+    // on pipe buffers, and an early child exit reports the child's stderr instead of a
+    // generic broken-pipe write error (os error 109 on Windows / EPIPE on Unix).
+    let write_fut = async move {
+        if let (Some(bytes), Some(mut pipe)) = (stdin, stdin_pipe) {
+            let res = async {
+                pipe.write_all(bytes).await?;
+                pipe.shutdown().await
+            }
+            .await;
+            drop(pipe);
+            res?;
+        }
+        Ok::<(), std::io::Error>(())
+    };
+    let (write_res, output_res) = tokio::time::timeout(Duration::from_secs(120), async {
+        tokio::join!(write_fut, child.wait_with_output())
+    })
+    .await
+    .map_err(|_| RemoteError::new("unreachable", format!("{label} command timed out")))?;
+    let output = output_res.map_err(|e| RemoteError::new("unreachable", e.to_string()))?;
     if !output.status.success() {
         let stderr = match transport {
             Transport::Wsl(_) => decode_wsl_text(&output.stderr),
@@ -394,6 +405,12 @@ async fn run(
             format!("{label}: {}", stderr.trim())
         };
         return Err(RemoteError::new("unreachable", detail));
+    }
+    if let Err(e) = write_res {
+        return Err(RemoteError::new(
+            "unreachable",
+            format!("{label} write failed: {e}"),
+        ));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -602,7 +619,7 @@ pub async fn install_with(
     })
 }
 
-/// A JSON-RPC client over `ssh <destination> <bridge command>` or `wsl.exe -d <distro> -- sh -c <bridge command>`.
+/// A JSON-RPC client over `ssh <destination> <bridge command>` or `wsl.exe -d <distro> --exec sh -c <bridge command>`.
 fn bridge(transport: &Transport, destination: &str, command: &str) -> Result<Rpc, RemoteError> {
     let mut cmd = transport_command(transport, destination, command)?;
     cmd.stdin(Stdio::piped())
@@ -871,7 +888,7 @@ mod tests {
         }
         assert_eq!(
             wsl_args("Ubuntu-24.04", PROBE_INNER).unwrap(),
-            ["-d", "Ubuntu-24.04", "--", "sh", "-c", PROBE_INNER]
+            ["-d", "Ubuntu-24.04", "--exec", "sh", "-c", PROBE_INNER]
         );
         let mut utf16 = vec![0xFF, 0xFE];
         for u in "no distribution".encode_utf16() {
@@ -1057,5 +1074,100 @@ fi
             "0.1.0-m8",
         );
         assert_eq!(after.status, "match");
+    }
+
+    /// When the remote command fails before reading a large stdin payload (for example a
+    /// broken archive transfer), `run` surfaces the child's stderr instead of masking it
+    /// behind a broken-pipe write error.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn run_reports_child_stderr_when_stdin_pipe_breaks() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let fake_wsl = dir.path().join("fake-wsl-fail");
+        std::fs::write(
+            &fake_wsl,
+            "#!/bin/sh\necho 'simulated remote failure' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_wsl, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let payload = vec![b'x'; 2 * 1024 * 1024];
+        let err = run(
+            &Transport::Wsl(fake_wsl),
+            "Ubuntu",
+            "ignored",
+            Some(&payload),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "unreachable");
+        assert!(
+            err.message.contains("simulated remote failure"),
+            "expected child stderr, got: {}",
+            err.message
+        );
+    }
+
+    /// `Transport::Wsl` passes `-d <distro> --exec sh -c <script>` verbatim so `$tmp` and
+    /// `$BIN` inside `PROBE_INNER` and `INSTALL_STREAM_INNER` are evaluated by `sh -c`, not
+    /// prematurely expanded by an outer login shell.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn wsl_transport_execs_probe_and_install_scripts_verbatim() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let remote_home = dir.path().join("wsl-home");
+        std::fs::create_dir_all(&remote_home).unwrap();
+
+        let fake_wsl = dir.path().join("fake-wsl");
+        let wsl_script = format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" != \"-d\" ] || [ \"$3\" != \"--exec\" ] || [ \"$4\" != \"sh\" ] || [ \"$5\" != \"-c\" ]; then\n\
+               echo \"unexpected wsl args: $*\" >&2\n\
+               exit 2\n\
+             fi\n\
+             HOME=\"{}\" PATH=\"/usr/bin:/bin\" exec sh -c \"$6\"\n",
+            remote_home.display()
+        );
+        std::fs::write(&fake_wsl, wsl_script).unwrap();
+        std::fs::set_permissions(&fake_wsl, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let transport = Transport::Wsl(fake_wsl);
+        let before = probe_with(&transport, "Ubuntu-24.04").await.unwrap();
+        assert_eq!(before.status, "missing");
+
+        // Build a minimal tar.gz containing a fake kumikit binary and stream it via INSTALL_STREAM_INNER.
+        let mut archive = Vec::new();
+        {
+            let enc = flate2::write::GzEncoder::new(&mut archive, flate2::Compression::default());
+            let mut tar = tar::Builder::new(enc);
+            let bin = b"#!/bin/sh\necho 'kumikit 0.3.0-nightly.20261221'\n";
+            let mut header = tar::Header::new_gnu();
+            header.set_size(bin.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            tar.append_data(&mut header, "kumikit", &bin[..]).unwrap();
+            tar.into_inner().unwrap().finish().unwrap();
+        }
+
+        let out = run(
+            &transport,
+            "Ubuntu-24.04",
+            INSTALL_STREAM_INNER,
+            Some(&archive),
+        )
+        .await
+        .unwrap();
+        assert!(out.contains("VER=kumikit 0.3.0-nightly.20261221"), "{out}");
+
+        let after = probe_with(&transport, "Ubuntu-24.04").await.unwrap();
+        assert_eq!(
+            after.remote_version.as_deref(),
+            Some("0.3.0-nightly.20261221")
+        );
+        assert!(after.remote_binary.is_some());
     }
 }
