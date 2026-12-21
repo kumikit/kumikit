@@ -64,11 +64,12 @@
 
   const fallbackInputId = `kk-draft-input-${untrack(() => paneId)}`;
   let inputId = $state(fallbackInputId);
+  const isActivePane = $derived(kernel.activePaneId === paneId);
 
   // Claim `#kk-chat-input` after DOM commit so any outgoing tab's composer has already
   // unmounted, while keeping every split pane's textarea id unique.
   $effect(() => {
-    void kernel.activePaneId;
+    void isActivePane;
     if (!textarea || typeof document === 'undefined') return;
     const existing = document.getElementById('kk-chat-input');
     inputId = !existing || existing === textarea ? 'kk-chat-input' : fallbackInputId;
@@ -122,18 +123,23 @@
     if (!permissionOverridden) permissionMode = def;
   });
 
-  // Focus the composer and reset permissions to the configured default when starting a fresh draft thread.
+  // Focus the composer and reset permissions to the configured default when starting a
+  // fresh draft thread. Avoid tracking unrelated `settings.value` updates (such as
+  // plugin storage or view title changes from an attached terminal split).
   let seenDraftNonce = untrack(() => kernel.draftFocusNonce);
+  let initialFocusDone = false;
   $effect(() => {
-    const nonce = kernel.draftFocusNonce;
-    const isFresh = nonce !== seenDraftNonce;
-    seenDraftNonce = nonce;
-    if (kernel.activePaneId === paneId) {
-      if (isFresh) {
-        permissionOverridden = false;
-        permissionMode = kernel.settings.value.defaultPermissionMode;
-      }
-      if (textarea) textarea.focus();
+    const isFresh = kernel.draftFocusNonce !== seenDraftNonce;
+    seenDraftNonce = kernel.draftFocusNonce;
+    if (!textarea) return;
+    const onPane = untrack(() => isActivePane);
+    if (isFresh && onPane) {
+      permissionOverridden = false;
+      permissionMode = untrack(() => kernel.settings.value.defaultPermissionMode);
+      textarea.focus();
+    } else if (!initialFocusDone) {
+      initialFocusDone = true;
+      if (onPane && !document.activeElement?.closest?.('[data-view-key], .attached-body')) textarea.focus();
     }
   });
 

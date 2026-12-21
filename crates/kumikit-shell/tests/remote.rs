@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use kumikit_protocol::PROTOCOL_VERSION;
 use kumikit_shell::bridge::{Bridge, Incoming};
-use kumikit_shell::connections::{Connections, Keepalive, PairRequest, SshRequest};
+use kumikit_shell::connections::{
+    Connections, Keepalive, PairRequest, SshRequest, WslRequest, WslUpdateRequest,
+};
 use kumikit_shell::local::CORE_BIN;
 use kumikit_shell::profiles::Profiles;
 use kumikit_shell::secrets::TokenStore;
@@ -150,6 +152,7 @@ fn connections(root: &Path, keepalive: Keepalive) -> Connections {
         profiles: Profiles::new(&client),
         secrets: TokenStore::for_platform(&client, true),
         ssh: PathBuf::from(kumikit_test_plugins::FAKE_SSH),
+        wsl: PathBuf::from(kumikit_test_plugins::FAKE_SSH),
         keepalive,
         device_name: "shell-test".into(),
     }
@@ -487,6 +490,86 @@ async fn ssh_add_auto_starts_a_stopped_core_through_bridge_start() {
             .unwrap();
         let _ = rx.recv().await;
         bridge.close(&id);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn wsl_profile_lists_distros_checks_handshake_and_bridges() {
+    within(async {
+        let root = scratch();
+        let core = Core::start(root.path(), "wsl").await;
+        let c = connections(root.path(), Keepalive::default());
+
+        let distros = c.list_wsl_distros().await.unwrap();
+        assert_eq!(distros, vec!["Ubuntu-24.04", "Debian"]);
+
+        let command = format!("{} bridge --socket {}", core_bin().display(), core.socket);
+
+        // Missing distro reports wsl's own error.
+        let err = c
+            .add_wsl(WslRequest {
+                name: "ubuntu".into(),
+                label: "Ubuntu".into(),
+                distro: "missing".into(),
+                command: Some(command.clone()),
+                auto_sync: false,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "unreachable");
+        assert!(err.message.contains("no distribution"), "{}", err.message);
+
+        // Distro starting with `-` is refused.
+        let err = c
+            .add_wsl(WslRequest {
+                name: "ubuntu".into(),
+                label: "Ubuntu".into(),
+                distro: "--exec".into(),
+                command: Some(command.clone()),
+                auto_sync: false,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "unreachable");
+
+        let info = c
+            .add_wsl(WslRequest {
+                name: "ubuntu".into(),
+                label: "Ubuntu WSL".into(),
+                distro: "Ubuntu-24.04".into(),
+                command: Some(command),
+                auto_sync: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(info.kind, "wsl");
+        assert_eq!(info.auto_sync, Some(false));
+
+        let updated = c
+            .update_wsl(WslUpdateRequest {
+                name: "ubuntu".into(),
+                auto_sync: true,
+            })
+            .unwrap();
+        assert_eq!(updated.auto_sync, Some(true));
+
+        // WSL port proxy resolves to localhost directly.
+        assert!(matches!(
+            c.proxy_target("ubuntu", "px-1", None).unwrap(),
+            kumikit_shell::proxy::Target::Direct
+        ));
+
+        let bridge = Bridge::default();
+        let (s, mut rx) = sink();
+        let id = c.connect(&bridge, "ubuntu", s).await.unwrap();
+        let result = hello(&bridge, &id, &mut rx).await;
+        assert_eq!(result["protocol"], PROTOCOL_VERSION.to_string());
+
+        bridge.close(&id);
+        assert!(matches!(rx.recv().await.unwrap(), Incoming::Closed { .. }));
+        assert!(c.remove("ubuntu").await.unwrap().revoked);
+        core.stop().await;
     })
     .await;
 }

@@ -173,18 +173,24 @@ enum Command {
 
 #[derive(Debug, Subcommand)]
 enum RemoteAction {
-    /// Show the host's OS, architecture and installed `kumikit` version.
+    /// Show the host's (or WSL distribution's) OS, architecture and installed `kumikit` version.
     Probe {
-        /// `user@host`, a host name, or a Host from ~/.ssh/config.
+        /// `user@host`, a host name, a Host from ~/.ssh/config, or (with `--wsl`) a WSL distribution name.
         destination: String,
+        /// Target a WSL distribution directly through `wsl.exe` instead of `ssh`.
+        #[arg(long)]
+        wsl: bool,
         /// Print one JSON line (for clients).
         #[arg(long)]
         json: bool,
     },
-    /// Install this version of `kumikit` (or --version) on the host and start its core.
+    /// Install this version of `kumikit` (or --version) on the host (or WSL distribution) and start its core.
     Install {
-        /// `user@host`, a host name, or a Host from ~/.ssh/config.
+        /// `user@host`, a host name, a Host from ~/.ssh/config, or (with `--wsl`) a WSL distribution name.
         destination: String,
+        /// Target a WSL distribution directly through `wsl.exe` instead of `ssh`.
+        #[arg(long)]
+        wsl: bool,
         /// The release to install. Default: this `kumikit`'s version.
         #[arg(long)]
         version: Option<String>,
@@ -549,11 +555,14 @@ fn main() -> Result<()> {
         Command::Remote { action } => runtime.block_on(async {
             use cli::remote::{Action, InstallOptions, command};
             match action {
-                RemoteAction::Probe { destination, json } => {
-                    command(&destination, Action::Probe, json).await
-                }
+                RemoteAction::Probe {
+                    destination,
+                    wsl,
+                    json,
+                } => command(&destination, Action::Probe, wsl, json).await,
                 RemoteAction::Install {
                     destination,
+                    wsl,
                     version,
                     bridge_command,
                     force,
@@ -568,7 +577,7 @@ fn main() -> Result<()> {
                         wait_idle,
                         cache_dir,
                     };
-                    command(&destination, Action::Install(options), json).await
+                    command(&destination, Action::Install(options), wsl, json).await
                 }
             }
         }),

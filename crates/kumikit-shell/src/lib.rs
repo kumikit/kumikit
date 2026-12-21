@@ -28,3 +28,4 @@ pub mod test_hooks;
 pub mod transport;
 pub mod updater;
 pub mod webview;
+pub mod wsl;

@@ -28,9 +28,19 @@ use super::{Out, Rpc};
 /// The remote command that reaches (and starts) a core installed by `install`.
 pub const LOCAL_BIN_BRIDGE_COMMAND: &str = "$HOME/.local/bin/kumikit bridge --start";
 
-// All remote helper scripts are wrapped in `sh -c '...'` with no embedded single quotes
-// and no file globs so they run identically regardless of the remote user's login shell
-// (`bash`, `zsh` with `NOMATCH`, `fish`, `csh`/`tcsh`, or `dash`).
+// All remote helper scripts are POSIX sh bodies with no embedded single quotes and no
+// file globs so they run identically both wrapped in `sh -c '...'` over SSH (regardless
+// of the remote login shell: `bash`, `zsh` with `NOMATCH`, `fish`, `csh`/`tcsh`, or
+// `dash`) and directly as `wsl.exe -d <distro> -- sh -c <inner>`.
+const PROBE_INNER: &str = concat!(
+    "printf \"OS=%s\\nARCH=%s\\n\" \"$(uname -s)\" \"$(uname -m)\"; ",
+    "BIN=$(command -v kumikit 2>/dev/null || true); ",
+    "if [ -z \"$BIN\" ] && [ -x \"$HOME/.local/bin/kumikit\" ]; then BIN=\"$HOME/.local/bin/kumikit\"; fi; ",
+    "printf \"BIN=%s\\n\" \"$BIN\"; ",
+    "if [ -n \"$BIN\" ]; then VER=$(\"$BIN\" --version 2>/dev/null | head -n 1 || true); else VER=\"\"; fi; ",
+    "printf \"VER=%s\\n\" \"$VER\""
+);
+
 const PROBE_SCRIPT: &str = concat!(
     "sh -c '",
     "printf \"OS=%s\\nARCH=%s\\n\" \"$(uname -s)\" \"$(uname -m)\"; ",
@@ -40,6 +50,25 @@ const PROBE_SCRIPT: &str = concat!(
     "if [ -n \"$BIN\" ]; then VER=$(\"$BIN\" --version 2>/dev/null | head -n 1 || true); else VER=\"\"; fi; ",
     "printf \"VER=%s\\n\" \"$VER\"",
     "'"
+);
+
+const INSTALL_STREAM_INNER: &str = concat!(
+    "set -eu; ",
+    "mkdir -p \"$HOME/.local/bin\"; ",
+    "tmp=$(mktemp -d \"$HOME/.local/bin/.kumikit-install.XXXXXX\"); ",
+    "cleanup() { rm -rf \"$tmp\"; }; ",
+    "trap cleanup EXIT; ",
+    "tar -xzf - -C \"$tmp\"; ",
+    "chmod 755 \"$tmp/kumikit\"; ",
+    "mv -f \"$tmp/kumikit\" \"$HOME/.local/bin/kumikit\"; ",
+    "if [ -d \"$tmp/core-plugins\" ]; then ",
+    "mkdir -p \"$HOME/.local/share/kumikit\"; ",
+    "rm -rf \"$HOME/.local/share/kumikit/core-plugins\"; ",
+    "mkdir -p \"$HOME/.local/share/kumikit/core-plugins\"; ",
+    "cp -R \"$tmp/core-plugins/.\" \"$HOME/.local/share/kumikit/core-plugins/\"; ",
+    "fi; ",
+    "printf \"BIN=%s\\n\" \"$HOME/.local/bin/kumikit\"; ",
+    "printf \"VER=%s\\n\" \"$(\"$HOME/.local/bin/kumikit\" --version 2>/dev/null | head -n 1 || true)\""
 );
 
 const INSTALL_STREAM_SCRIPT: &str = concat!(
@@ -143,11 +172,91 @@ pub struct InstallOptions {
     pub cache_dir: Option<PathBuf>,
 }
 
+/// How `kumikit remote` reaches the target machine: over `ssh` or directly through `wsl.exe`.
+#[derive(Debug, Clone)]
+pub enum Transport {
+    /// System `ssh` to a remote host (`ssh -T -o BatchMode=yes ... -- <dest> <cmd>`).
+    Ssh(PathBuf),
+    /// Direct `wsl.exe` to a Windows Subsystem for Linux distribution (`wsl.exe -d <distro> -- sh -c <cmd>`).
+    Wsl(PathBuf),
+}
+
+impl Transport {
+    fn program(&self) -> &Path {
+        match self {
+            Transport::Ssh(p) | Transport::Wsl(p) => p,
+        }
+    }
+
+    fn label(&self) -> &'static str {
+        match self {
+            Transport::Ssh(_) => "ssh",
+            Transport::Wsl(_) => "wsl",
+        }
+    }
+}
+
 /// The `ssh` program: `KUMIKIT_SSH`, or `ssh` on `PATH`.
 pub fn ssh_program(env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
     env("KUMIKIT_SSH")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "ssh.exe" } else { "ssh" }))
+}
+
+/// The `wsl` program: `KUMIKIT_WSL`, or `wsl.exe` on Windows (`wsl` elsewhere).
+pub fn wsl_program(env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
+    env("KUMIKIT_WSL")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "wsl.exe" } else { "wsl" }))
+}
+
+/// Checks a WSL distribution name: not empty, no leading `-`, no leading/trailing
+/// whitespace or control characters.
+pub fn check_wsl_distro(distro: &str) -> Result<(), RemoteError> {
+    let ok = !distro.is_empty()
+        && distro.len() <= 255
+        && distro.trim() == distro
+        && !distro.starts_with('-')
+        && !distro.chars().any(char::is_control);
+    if ok {
+        Ok(())
+    } else {
+        Err(RemoteError::new(
+            "invalid",
+            "a WSL distribution name must be non-empty, without leading - or control characters",
+        ))
+    }
+}
+
+/// Decodes text that `wsl.exe` may emit as UTF-16LE (with or without BOM) or UTF-8.
+fn decode_wsl_text(bytes: &[u8]) -> String {
+    let text = if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        let units: Vec<u16> = rest
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else if bytes.len() >= 2
+        && bytes.len().is_multiple_of(2)
+        && bytes[1..].iter().step_by(2).any(|&b| b == 0)
+    {
+        let units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(bytes)
+            .trim_start_matches('\u{FEFF}')
+            .to_owned()
+    };
+    text.replace('\0', "")
 }
 
 /// Checks a destination: not empty, no leading `-` (it would be read as an option), no
@@ -195,12 +304,43 @@ fn ssh_args(destination: &str, command: &str) -> Result<Vec<String>, RemoteError
     .collect())
 }
 
-fn ssh_command(ssh: &Path, destination: &str, command: &str) -> Result<Command, RemoteError> {
-    let mut cmd = Command::new(ssh);
-    cmd.args(ssh_args(destination, command)?).kill_on_drop(true);
+/// The arguments given to `wsl.exe` to execute `script` inside `distro` via POSIX `sh -c`.
+fn wsl_args(distro: &str, script: &str) -> Result<Vec<String>, RemoteError> {
+    check_wsl_distro(distro)?;
+    if script.trim().is_empty() || script.chars().any(char::is_control) {
+        return Err(RemoteError::new(
+            "invalid",
+            "the remote command must be one line",
+        ));
+    }
+    Ok(vec![
+        "-d".into(),
+        distro.into(),
+        "--".into(),
+        "sh".into(),
+        "-c".into(),
+        script.into(),
+    ])
+}
+
+fn transport_command(
+    transport: &Transport,
+    target: &str,
+    command: &str,
+) -> Result<Command, RemoteError> {
+    let mut cmd = Command::new(transport.program());
+    match transport {
+        Transport::Ssh(_) => {
+            cmd.args(ssh_args(target, command)?);
+        }
+        Transport::Wsl(_) => {
+            cmd.args(wsl_args(target, command)?).env("WSL_UTF8", "1");
+        }
+    }
+    cmd.kill_on_drop(true);
     #[cfg(windows)]
     {
-        // No console window for ssh.exe when a GUI client runs this command.
+        // No console window for ssh.exe / wsl.exe when a GUI client runs this command.
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
@@ -209,12 +349,12 @@ fn ssh_command(ssh: &Path, destination: &str, command: &str) -> Result<Command, 
 
 /// Runs a remote command, optionally feeding `stdin`, and returns its stdout.
 async fn run(
-    ssh: &Path,
-    destination: &str,
+    transport: &Transport,
+    target: &str,
     command: &str,
     stdin: Option<&[u8]>,
 ) -> Result<String, RemoteError> {
-    let mut cmd = ssh_command(ssh, destination, command)?;
+    let mut cmd = transport_command(transport, target, command)?;
     cmd.stdin(if stdin.is_some() {
         Stdio::piped()
     } else {
@@ -222,10 +362,11 @@ async fn run(
     })
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
+    let label = transport.label();
     let mut child = cmd.spawn().map_err(|e| {
         RemoteError::new(
             "unreachable",
-            format!("cannot start {}: {e}", ssh.display()),
+            format!("cannot start {}: {e}", transport.program().display()),
         )
     })?;
     if let Some(bytes) = stdin
@@ -233,21 +374,24 @@ async fn run(
     {
         pipe.write_all(bytes)
             .await
-            .map_err(|e| RemoteError::new("unreachable", format!("ssh write failed: {e}")))?;
+            .map_err(|e| RemoteError::new("unreachable", format!("{label} write failed: {e}")))?;
         pipe.shutdown()
             .await
-            .map_err(|e| RemoteError::new("unreachable", format!("ssh write failed: {e}")))?;
+            .map_err(|e| RemoteError::new("unreachable", format!("{label} write failed: {e}")))?;
     }
     let output = tokio::time::timeout(Duration::from_secs(120), child.wait_with_output())
         .await
-        .map_err(|_| RemoteError::new("unreachable", "ssh command timed out"))?
+        .map_err(|_| RemoteError::new("unreachable", format!("{label} command timed out")))?
         .map_err(|e| RemoteError::new("unreachable", e.to_string()))?;
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = match transport {
+            Transport::Wsl(_) => decode_wsl_text(&output.stderr),
+            Transport::Ssh(_) => String::from_utf8_lossy(&output.stderr).into_owned(),
+        };
         let detail = if stderr.trim().is_empty() {
-            format!("ssh exited with status {}", output.status)
+            format!("{label} exited with status {}", output.status)
         } else {
-            format!("ssh: {}", stderr.trim())
+            format!("{label}: {}", stderr.trim())
         };
         return Err(RemoteError::new("unreachable", detail));
     }
@@ -256,7 +400,16 @@ async fn run(
 
 /// `kumikit remote probe`: the remote host's OS, architecture and installed `kumikit`.
 pub async fn probe(ssh: &Path, destination: &str) -> Result<Probe, RemoteError> {
-    let stdout = run(ssh, destination, PROBE_SCRIPT, None).await?;
+    probe_with(&Transport::Ssh(ssh.to_path_buf()), destination).await
+}
+
+/// Like [`probe`], selecting either SSH or direct WSL transport.
+pub async fn probe_with(transport: &Transport, target: &str) -> Result<Probe, RemoteError> {
+    let script = match transport {
+        Transport::Ssh(_) => PROBE_SCRIPT,
+        Transport::Wsl(_) => PROBE_INNER,
+    };
+    let stdout = run(transport, target, script, None).await?;
     Ok(parse_probe_output(&stdout, VERSION))
 }
 
@@ -330,7 +483,25 @@ pub async fn install(
     options: &InstallOptions,
     out: &mut dyn Out,
 ) -> Result<Installed, RemoteError> {
-    let probed = probe(ssh, destination).await?;
+    install_with(
+        &Transport::Ssh(ssh.to_path_buf()),
+        release,
+        destination,
+        options,
+        out,
+    )
+    .await
+}
+
+/// Like [`install`], selecting either SSH or direct WSL transport.
+pub async fn install_with(
+    transport: &Transport,
+    release: &ReleaseClient,
+    destination: &str,
+    options: &InstallOptions,
+    out: &mut dyn Out,
+) -> Result<Installed, RemoteError> {
+    let probed = probe_with(transport, destination).await?;
     let Some(target) = probed.target.as_deref() else {
         return Err(RemoteError::new(
             "unsupported",
@@ -355,7 +526,7 @@ pub async fn install(
         return Err(RemoteError::new(
             "unsupported",
             format!(
-                "installing over SSH needs a tar.gz core archive, not {}",
+                "installing remotely needs a tar.gz core archive, not {}",
                 asset.format
             ),
         ));
@@ -382,17 +553,21 @@ pub async fn install(
     // Stop a running core first, never starting one (no `--start`) and never interrupting
     // agents unless forced.
     if let Some(existing) = probed.remote_binary.as_deref() {
-        let bridge = options
+        let bridge_cmd = options
             .bridge_command
             .as_deref()
             .map(strip_bridge_start)
             .filter(|c| !c.is_empty())
             .unwrap_or_else(|| format!("{existing} bridge"));
-        stop_remote_core(ssh, destination, &bridge, options, out).await?;
+        stop_remote_core(transport, destination, &bridge_cmd, options, out).await?;
     }
 
     out.line(&format!("Installing on {destination}..."));
-    let stdout = run(ssh, destination, INSTALL_STREAM_SCRIPT, Some(&bytes)).await?;
+    let install_script = match transport {
+        Transport::Ssh(_) => INSTALL_STREAM_SCRIPT,
+        Transport::Wsl(_) => INSTALL_STREAM_INNER,
+    };
+    let stdout = run(transport, destination, install_script, Some(&bytes)).await?;
     let mut remote_binary = "$HOME/.local/bin/kumikit".to_owned();
     let mut installed_version = version.clone();
     for line in stdout.lines() {
@@ -406,9 +581,9 @@ pub async fn install(
         }
     }
 
-    // One SSH round trip starts the core and proves it answers (avoids tripping
-    // `ufw limit 22/tcp`).
-    let mut rpc = bridge(ssh, destination, LOCAL_BIN_BRIDGE_COMMAND).map_err(|e| {
+    // One round trip starts the core and proves it answers (avoids tripping
+    // `ufw limit 22/tcp` over SSH).
+    let mut rpc = bridge(transport, destination, LOCAL_BIN_BRIDGE_COMMAND).map_err(|e| {
         RemoteError::new(
             "unreachable",
             format!("installed kumikit, but starting the core failed: {e}"),
@@ -427,17 +602,21 @@ pub async fn install(
     })
 }
 
-/// A JSON-RPC client over `ssh <destination> <bridge command>`.
-fn bridge(ssh: &Path, destination: &str, command: &str) -> Result<Rpc, RemoteError> {
-    let mut cmd = ssh_command(ssh, destination, command)?;
+/// A JSON-RPC client over `ssh <destination> <bridge command>` or `wsl.exe -d <distro> -- sh -c <bridge command>`.
+fn bridge(transport: &Transport, destination: &str, command: &str) -> Result<Rpc, RemoteError> {
+    let mut cmd = transport_command(transport, destination, command)?;
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    let label = transport.label();
     let mut child = cmd
         .spawn()
-        .map_err(|e| RemoteError::new("unreachable", format!("cannot start ssh: {e}")))?;
+        .map_err(|e| RemoteError::new("unreachable", format!("cannot start {label}: {e}")))?;
     let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-        return Err(RemoteError::new("internal", "ssh's pipes are missing"));
+        return Err(RemoteError::new(
+            "internal",
+            format!("{label}'s pipes are missing"),
+        ));
     };
     // The child is killed when the pipes close; reap it whenever it exits.
     tokio::spawn(async move {
@@ -476,13 +655,13 @@ async fn hello_any(rpc: &mut Rpc) -> Result<(), String> {
 
 /// Stops a running remote core over `bridge` (no core answering: nothing to stop).
 async fn stop_remote_core(
-    ssh: &Path,
+    transport: &Transport,
     destination: &str,
     bridge_command: &str,
     options: &InstallOptions,
     out: &mut dyn Out,
 ) -> Result<(), RemoteError> {
-    let Ok(mut rpc) = bridge(ssh, destination, bridge_command) else {
+    let Ok(mut rpc) = bridge(transport, destination, bridge_command) else {
         return Ok(());
     };
     if hello_any(&mut rpc).await.is_err() {
@@ -527,16 +706,25 @@ impl Out for Stderr {
     }
 }
 
-/// Runs `kumikit remote <action> <destination>`. With `json`, stdout carries exactly one
-/// JSON line: the result, or `{"error":{"code","message"}}` (and the command fails);
-/// progress goes to stderr.
-pub async fn command(destination: &str, action: Action, json: bool) -> anyhow::Result<()> {
-    let ssh = ssh_program(&crate::paths::process_env);
+/// Runs `kumikit remote <action> [--wsl] <destination>`. With `json`, stdout carries
+/// exactly one JSON line: the result, or `{"error":{"code","message"}}` (and the command
+/// fails); progress goes to stderr.
+pub async fn command(
+    destination: &str,
+    action: Action,
+    wsl: bool,
+    json: bool,
+) -> anyhow::Result<()> {
+    let transport = if wsl {
+        Transport::Wsl(wsl_program(&crate::paths::process_env))
+    } else {
+        Transport::Ssh(ssh_program(&crate::paths::process_env))
+    };
     let mut stdout = super::Stdout;
     let mut stderr = Stderr;
     let out: &mut dyn Out = if json { &mut stderr } else { &mut stdout };
     let result = match action {
-        Action::Probe => probe(&ssh, destination).await.map(|p| {
+        Action::Probe => probe_with(&transport, destination).await.map(|p| {
             let human = match p.status {
                 "match" => format!("{destination}: kumikit {} matches", p.local_version),
                 "missing" => format!("{destination}: no kumikit installed ({} {})", p.os, p.arch),
@@ -555,7 +743,7 @@ pub async fn command(destination: &str, action: Action, json: bool) -> anyhow::R
             );
             match ReleaseClient::from_env(&crate::paths::process_env, channel) {
                 Err(e) => Err(RemoteError::new("unavailable", e.to_string())),
-                Ok(release) => install(&ssh, &release, destination, &options, out)
+                Ok(release) => install_with(&transport, &release, destination, &options, out)
                     .await
                     .map(|i| {
                         let human = format!(
@@ -667,6 +855,29 @@ mod tests {
                 "kumikit bridge"
             ]
         );
+    }
+
+    #[test]
+    fn wsl_distros_args_and_utf16_decoding() {
+        for ok in ["Ubuntu", "Ubuntu-24.04", "Debian", "Arch Linux"] {
+            assert_eq!(check_wsl_distro(ok), Ok(()), "{ok}");
+        }
+        for bad in ["", " Ubuntu", "Ubuntu ", "-d", "--exec", "a\nb", "a\0b"] {
+            assert_eq!(
+                check_wsl_distro(bad).unwrap_err().code,
+                "invalid",
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            wsl_args("Ubuntu-24.04", PROBE_INNER).unwrap(),
+            ["-d", "Ubuntu-24.04", "--", "sh", "-c", PROBE_INNER]
+        );
+        let mut utf16 = vec![0xFF, 0xFE];
+        for u in "no distribution".encode_utf16() {
+            utf16.extend_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(decode_wsl_text(&utf16), "no distribution");
     }
 
     #[cfg(unix)]

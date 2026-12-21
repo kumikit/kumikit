@@ -13,6 +13,7 @@ use crate::profiles::{Kind, LOCAL, Profile, ProfileError, ProfileInfo, Profiles}
 use crate::remote::{self, RemoteError};
 use crate::secrets::TokenStore;
 use crate::ssh;
+use crate::wsl;
 
 /// Keepalive of remote connections.
 #[derive(Debug, Clone, Copy)]
@@ -122,6 +123,34 @@ pub struct SshUpdateRequest {
     pub auto_sync: bool,
 }
 
+/// `profile_add_wsl`'s request.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WslRequest {
+    /// The new profile's name.
+    pub name: String,
+    /// Its label.
+    pub label: String,
+    /// The WSL distribution name.
+    pub distro: String,
+    /// The Linux command; `kumikit bridge --start` by default.
+    #[serde(default)]
+    pub command: Option<String>,
+    /// Automatically keep matching `kumikit` synced in this WSL distribution.
+    #[serde(default)]
+    pub auto_sync: bool,
+}
+
+/// `profile_update_wsl`'s request.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WslUpdateRequest {
+    /// The WSL profile's name.
+    pub name: String,
+    /// Whether to automatically keep matching `kumikit` synced in this WSL distribution.
+    pub auto_sync: bool,
+}
+
 /// `profile_remove`'s answer.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -142,6 +171,8 @@ pub struct Connections {
     pub secrets: TokenStore,
     /// The `ssh` program.
     pub ssh: PathBuf,
+    /// The `wsl` program (`wsl.exe` on Windows).
+    pub wsl: PathBuf,
     /// Keepalive of TLS connections.
     pub keepalive: Keepalive,
     /// The default device name (this computer's host name).
@@ -224,6 +255,45 @@ impl Connections {
         Ok(updated.info())
     }
 
+    /// `wsl_distros`: lists installed WSL distributions via `wsl.exe --list --quiet`.
+    pub async fn list_wsl_distros(&self) -> Result<Vec<String>, CommandError> {
+        wsl::list_distros(&self.wsl)
+            .await
+            .map_err(|m| CommandError::new("unreachable", m))
+    }
+
+    /// `profile_add_wsl`: checks the WSL distribution reaches a core, then saves it.
+    pub async fn add_wsl(&self, req: WslRequest) -> Result<ProfileInfo, CommandError> {
+        self.profiles.check_new(&req.name, &req.label)?;
+        let command = req.command.filter(|c| !c.trim().is_empty());
+        let run = command.as_deref().unwrap_or(wsl::DEFAULT_COMMAND);
+        let started = wsl::spawn(&self.wsl, &req.distro, run)
+            .map_err(|e| CommandError::new("unreachable", e.to_string()))?;
+        ssh::check(started.stdout, started.stdin, &started.stderr)
+            .await
+            .map_err(|m| CommandError::new("unreachable", m))?;
+        let profile = Profile {
+            name: req.name,
+            label: req.label,
+            kind: Kind::Wsl {
+                distro: req.distro,
+                command,
+                auto_sync: req.auto_sync,
+            },
+        };
+        let info = profile.info();
+        self.profiles.add(profile)?;
+        Ok(info)
+    }
+
+    /// `profile_update_wsl`: updates a WSL profile's `auto_sync` preference.
+    pub fn update_wsl(&self, req: WslUpdateRequest) -> Result<ProfileInfo, CommandError> {
+        let updated = self
+            .profiles
+            .update_wsl(&req.name, None, Some(req.auto_sync))?;
+        Ok(updated.info())
+    }
+
     /// `profile_remove`: revokes this device on the core if it answers within 2 s, then
     /// forgets the token and the profile.
     pub async fn remove(&self, name: &str) -> Result<Removed, CommandError> {
@@ -301,6 +371,8 @@ impl Connections {
                 program: self.ssh.clone(),
                 destination,
             }),
+            // WSL 2 forwards Linux loopback listeners onto Windows localhost directly.
+            Kind::Wsl { .. } => Ok(crate::proxy::Target::Direct),
         }
     }
 
@@ -344,6 +416,20 @@ impl Connections {
                     started.stdin,
                     sink,
                     move |reason| async move { stderr.explain(reason).await },
+                ))
+            }
+            Kind::Wsl {
+                distro, command, ..
+            } => {
+                let run = command.as_deref().unwrap_or(wsl::DEFAULT_COMMAND);
+                let started = wsl::spawn(&self.wsl, &distro, run)
+                    .map_err(|e| CommandError::new("unreachable", e.to_string()))?;
+                let stderr = started.stderr;
+                Ok(bridge.attach_halves(
+                    started.stdout,
+                    started.stdin,
+                    sink,
+                    move |reason| async move { stderr.explain_wsl(reason).await },
                 ))
             }
         }

@@ -1,7 +1,12 @@
 <!-- The window: thin top toolbar, resizable left sidebar, resizable split workspace
      (always mounted underneath overlay sheets), resizable right inspector dock, thin
      bottom status bar, and overlay sheets for Settings, Plugins and Cores. -->
+<script module lang="ts">
+  declare const __KK_PLATFORM__: 'tauri' | 'relay' | 'browser' | undefined;
+</script>
+
 <script lang="ts">
+  import { mount, unmount } from 'svelte';
   import type { Kernel } from '../app.svelte';
   import { LEFT_MAX, LEFT_MIN, RIGHT_MAX, RIGHT_MIN } from '../layout/layout';
   import type { ResizeDirection } from '../platform/index';
@@ -11,7 +16,6 @@
   import CoresView from './CoresView.svelte';
   import OpenFolder from './OpenFolder.svelte';
   import OverlaySheet from './OverlaySheet.svelte';
-  import PairBrowser from './PairBrowser.svelte';
   import Palette from './Palette.svelte';
   import PluginsView from './PluginsView.svelte';
   import RightSidebar from './RightSidebar.svelte';
@@ -25,9 +29,35 @@
 
   let { kernel }: { kernel: Kernel } = $props();
   // In a browser served by a core, an unpaired browser sees only the pairing screen.
-  const pairing = $derived(kernel.platform.browser !== undefined && kernel.connections[0]?.status === 'unauthorized');
+  // Tree-shaken out of the desktop bundle where `platform.browser` is never present.
+  const isBrowser = typeof __KK_PLATFORM__ === 'undefined' || __KK_PLATFORM__ === 'browser';
+  const pairing = $derived(
+    isBrowser && kernel.platform.browser !== undefined && kernel.connections[0]?.status === 'unauthorized',
+  );
+  function mountPair(el: HTMLElement) {
+    if (!isBrowser) return;
+    let view: Record<string, unknown> | undefined;
+    let dead = false;
+    void import('./PairBrowser.svelte').then((m) => {
+      if (!dead) view = mount(m.default, { target: el, props: { kernel } });
+    });
+    return {
+      destroy() {
+        dead = true;
+        if (view) void unmount(view);
+      },
+    };
+  }
   const mainView = $derived(kernel.main);
-  const isOverlay = $derived(mainView.kind === 'settings' || mainView.kind === 'plugins' || mainView.kind === 'cores');
+  const overlay = $derived(
+    mainView.kind === 'settings'
+      ? { title: 'Settings', subtitle: `Client & ${kernel.connection.label}` }
+      : mainView.kind === 'cores'
+        ? { title: 'Cores', subtitle: `Local & remote cores over TLS${kernel.platform.profiles.addWsl ? ', SSH or WSL' : ' or SSH'}` }
+        : mainView.kind === 'plugins'
+          ? { title: mainView.starter ? 'Starter pack' : 'Plugins', subtitle: 'Core plugins, UI plugins & registries' }
+          : undefined,
+  );
   let resizing = $state(false);
 
   // Keep the CSP-safe constructed layout stylesheet synced with sidebar widths & split ratios.
@@ -60,8 +90,7 @@
     const target = e.target as HTMLElement | null;
     if (
       target &&
-      ((target instanceof HTMLInputElement && !target.readOnly && !target.disabled) ||
-        (target instanceof HTMLTextAreaElement && !target.readOnly && !target.disabled) ||
+      (((target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) && !target.readOnly && !target.disabled) ||
         target.isContentEditable)
     ) {
       return;
@@ -82,39 +111,31 @@
       if (side === 'left') kernel.setLeftSidebarWidth(startWidth + delta);
       else kernel.setRightSidebarWidth(startWidth - delta);
     };
-    const onEnd = () => {
-      resizing = false;
-      target.removeEventListener('pointermove', onMove);
-      target.removeEventListener('pointerup', onEnd);
-      target.removeEventListener('pointercancel', onEnd);
+    const bind = (m: 'addEventListener' | 'removeEventListener') => {
+      target[m]('pointermove', onMove as EventListener);
+      target[m]('pointerup', onEnd);
+      target[m]('pointercancel', onEnd);
     };
-    target.addEventListener('pointermove', onMove);
-    target.addEventListener('pointerup', onEnd);
-    target.addEventListener('pointercancel', onEnd);
+    const onEnd = () => ((resizing = false), bind('removeEventListener'));
+    bind('addEventListener');
   }
 
   function onSidebarSepKey(e: KeyboardEvent, side: 'left' | 'right') {
-    const step = 16;
-    if (e.key === 'ArrowLeft') {
-      if (side === 'left') kernel.setLeftSidebarWidth(kernel.leftSidebarWidth - step);
-      else kernel.setRightSidebarWidth(kernel.rightSidebarWidth + step);
-    } else if (e.key === 'ArrowRight') {
-      if (side === 'left') kernel.setLeftSidebarWidth(kernel.leftSidebarWidth + step);
-      else kernel.setRightSidebarWidth(kernel.rightSidebarWidth - step);
-    } else {
-      return;
-    }
+    const delta = e.key === 'ArrowLeft' ? -16 : e.key === 'ArrowRight' ? 16 : 0;
+    if (!delta) return;
+    if (side === 'left') kernel.setLeftSidebarWidth(kernel.leftSidebarWidth + delta);
+    else kernel.setRightSidebarWidth(kernel.rightSidebarWidth - delta);
     e.preventDefault();
   }
-  const RESIZE_EDGES: { dir: ResizeDirection; cls: string }[] = [
-    { dir: 'North', cls: 'edge-n' },
-    { dir: 'South', cls: 'edge-s' },
-    { dir: 'West', cls: 'edge-w' },
-    { dir: 'East', cls: 'edge-e' },
-    { dir: 'NorthWest', cls: 'edge-nw' },
-    { dir: 'NorthEast', cls: 'edge-ne' },
-    { dir: 'SouthWest', cls: 'edge-sw' },
-    { dir: 'SouthEast', cls: 'edge-se' },
+  const RESIZE_EDGES: readonly [ResizeDirection, string][] = [
+    ['North', 'n'],
+    ['South', 's'],
+    ['West', 'w'],
+    ['East', 'e'],
+    ['NorthWest', 'nw'],
+    ['NorthEast', 'ne'],
+    ['SouthWest', 'sw'],
+    ['SouthEast', 'se'],
   ];
 
   function startEdgeResize(e: MouseEvent, dir: ResizeDirection) {
@@ -124,10 +145,27 @@
   }
 </script>
 
+{#snippet sidebarResizer(side: 'left' | 'right', min: number, max: number, value: number, resetWidth: number)}
+  <div
+    class="resizer"
+    role="slider"
+    tabindex="0"
+    aria-orientation="vertical"
+    aria-label="Resize {side} sidebar"
+    aria-valuemin={min}
+    aria-valuemax={max}
+    aria-valuenow={value}
+    title="Drag to resize · Double-click to reset"
+    onpointerdown={(e) => dragSidebar(e, side)}
+    ondblclick={() => (side === 'left' ? kernel.setLeftSidebarWidth(resetWidth) : kernel.setRightSidebarWidth(resetWidth))}
+    onkeydown={(e) => onSidebarSepKey(e, side)}
+  ></div>
+{/snippet}
+
 <svelte:window onkeydown={onKey} oncontextmenu={onContextMenu} />
 
 {#if pairing}
-  <PairBrowser {kernel} />
+  <div class="frame" use:mountPair></div>
 {:else}
   <div
     class="frame"
@@ -137,9 +175,9 @@
     )}
   >
     {#if kernel.showCustomResizeHandles}
-      {#each RESIZE_EDGES as edge (edge.dir)}
+      {#each RESIZE_EDGES as [dir, cls] (dir)}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div class="win-edge {edge.cls}" aria-hidden="true" onmousedown={(e) => startEdgeResize(e, edge.dir)}></div>
+        <div class="win-edge edge-{cls}" aria-hidden="true" onmousedown={(e) => startEdgeResize(e, dir)}></div>
       {/each}
     {/if}
     <TopBar {kernel} />
@@ -148,27 +186,14 @@
         <aside class="dock left" aria-label="Workspace sidebar">
           <Sidebar {kernel} />
         </aside>
-        <div
-          class="resizer"
-          role="slider"
-          tabindex="0"
-          aria-orientation="vertical"
-          aria-label="Resize left sidebar"
-          aria-valuemin={LEFT_MIN}
-          aria-valuemax={LEFT_MAX}
-          aria-valuenow={kernel.leftSidebarWidth}
-          title="Drag to resize left sidebar · Double-click to reset"
-          onpointerdown={(e) => dragSidebar(e, 'left')}
-          ondblclick={() => kernel.setLeftSidebarWidth(256)}
-          onkeydown={(e) => onSidebarSepKey(e, 'left')}
-        ></div>
+        {@render sidebarResizer('left', LEFT_MIN, LEFT_MAX, kernel.leftSidebarWidth, 256)}
       {/if}
 
       <main>
         {#if kernel.platform.safeMode}
           <div class="banner" role="status">Safe mode: no UI plugins are loaded. Remove a broken plugin in Manage plugins, then restart.</div>
         {/if}
-        {#if mainView.kind !== 'tab' && !isOverlay}
+        {#if mainView.kind !== 'tab' && !overlay}
           <TabBar {kernel} />
         {/if}
         <div class="content">
@@ -181,51 +206,26 @@
           {/if}
         </div>
 
-        {#if mainView.kind === 'settings'}
+        {#if overlay}
           <OverlaySheet
-            title="Settings"
-            subtitle={`Client & ${kernel.connection.label}`}
+            title={overlay.title}
+            subtitle={overlay.subtitle}
             hasNestedDialog={Boolean(kernel.dialog)}
             onclose={() => (kernel.main = { kind: 'tab' })}
           >
-            <SettingsView {kernel} page={mainView.page} />
-          </OverlaySheet>
-        {:else if mainView.kind === 'plugins'}
-          <OverlaySheet
-            title={mainView.starter ? 'Starter pack' : 'Plugins'}
-            subtitle="Core plugins, UI plugins & registries"
-            hasNestedDialog={Boolean(kernel.dialog)}
-            onclose={() => (kernel.main = { kind: 'tab' })}
-          >
-            <PluginsView {kernel} starter={mainView.starter ?? false} />
-          </OverlaySheet>
-        {:else if mainView.kind === 'cores'}
-          <OverlaySheet
-            title="Cores"
-            subtitle="Local & remote cores over TLS or SSH"
-            hasNestedDialog={Boolean(kernel.dialog)}
-            onclose={() => (kernel.main = { kind: 'tab' })}
-          >
-            <CoresView {kernel} />
+            {#if mainView.kind === 'settings'}
+              <SettingsView {kernel} page={mainView.page} />
+            {:else if mainView.kind === 'plugins'}
+              <PluginsView {kernel} starter={mainView.starter ?? false} />
+            {:else}
+              <CoresView {kernel} />
+            {/if}
           </OverlaySheet>
         {/if}
       </main>
 
       {#if kernel.rightSidebarOpen}
-        <div
-          class="resizer"
-          role="slider"
-          tabindex="0"
-          aria-orientation="vertical"
-          aria-label="Resize right inspector"
-          aria-valuemin={RIGHT_MIN}
-          aria-valuemax={RIGHT_MAX}
-          aria-valuenow={kernel.rightSidebarWidth}
-          title="Drag to resize right inspector · Double-click to reset"
-          onpointerdown={(e) => dragSidebar(e, 'right')}
-          ondblclick={() => kernel.setRightSidebarWidth(340)}
-          onkeydown={(e) => onSidebarSepKey(e, 'right')}
-        ></div>
+        {@render sidebarResizer('right', RIGHT_MIN, RIGHT_MAX, kernel.rightSidebarWidth, 340)}
         <aside class="dock right" aria-label="Inspector">
           <RightSidebar {kernel} />
         </aside>

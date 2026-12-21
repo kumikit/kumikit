@@ -3,16 +3,7 @@
   their state, adding one by address and pairing code (the fingerprint shown for the user
   to compare before the code is sent) or by SSH destination, and removing one.
 -->
-<script lang="ts">
-  import { isComposing } from '@kumikit/ui-sdk';
-  import type { Kernel } from '../app.svelte';
-  import type { CoreConnection } from '../connections/connection.svelte';
-  import { asConnectError, type SshProbeResult } from '../platform/index';
-  import { PHASE_TEXT } from '../updates/core-updates.svelte';
-  import { trapFocus } from './dialog';
-
-  let { kernel }: { kernel: Kernel } = $props();
-
+<script module lang="ts">
   const statusText: Record<string, string> = {
     ready: 'Connected',
     connecting: 'Connecting…',
@@ -25,25 +16,36 @@
     local: 'This computer',
     tls: 'Paired over the network',
     ssh: 'Through SSH',
+    wsl: 'Through WSL',
     core: 'The core serving this page',
   };
+  const statusTone = (s: string): 'ok' | 'warn' | 'err' => (s === 'ready' ? 'ok' : s === 'connecting' || s === 'reconnecting' ? 'warn' : 'err');
+</script>
 
-  function statusTone(status: string): 'ok' | 'warn' | 'err' {
-    if (status === 'ready') return 'ok';
-    if (status === 'connecting' || status === 'reconnecting') return 'warn';
-    return 'err';
-  }
+<script lang="ts">
+  import { isComposing } from '@kumikit/ui-sdk';
+  import type { Kernel } from '../app.svelte';
+  import type { CoreConnection } from '../connections/connection.svelte';
+  import { asConnectError, type SshProbeResult } from '../platform/index';
+  import { PHASE_TEXT } from '../updates/core-updates.svelte';
+  import { trapFocus } from './dialog';
 
-  type Mode = 'none' | 'pair' | 'ssh';
+  let { kernel }: { kernel: Kernel } = $props();
+
+  type Mode = 'none' | 'pair' | 'ssh' | 'wsl';
+  const profiles = $derived(kernel.platform.profiles);
+  const wslSupported = $derived(Boolean(profiles.addWsl));
   let mode = $state<Mode>('none');
   let label = $state('');
   let address = $state('');
   let code = $state('');
   let destination = $state('');
+  let distros = $state.raw<string[]>([]);
+  let loadingDistros = $state(false);
   let command = $state('');
-  let sshAutoSync = $state(false);
-  /** Remote SSH probe shown when `kumikit` is missing or mismatched during Add SSH. */
-  let sshProbe = $state.raw<SshProbeResult | undefined>(undefined);
+  let remoteAutoSync = $state(false);
+  /** Remote SSH/WSL probe shown when `kumikit` is missing or mismatched during Add. */
+  let remoteProbe = $state.raw<SshProbeResult | undefined>(undefined);
   let syncingCore = $state<string | undefined>(undefined);
   /** The fingerprint the core showed, waiting for the user to confirm it. */
   let fingerprint = $state<string | undefined>();
@@ -57,12 +59,7 @@
 
   /** A connection id from a label: lowercase letters, digits and dashes, unique here. */
   function nameFor(text: string): string {
-    const base =
-      text
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-        .slice(0, 28) || 'core';
+    const base = text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 28) || 'core';
     const taken = new Set(kernel.connections.map((c) => c.id));
     let name = base === 'local' ? 'local-2' : base;
     for (let i = 2; taken.has(name); i++) name = `${base}-${i}`;
@@ -72,123 +69,127 @@
   function reset(next: Mode = 'none') {
     mode = next;
     label = address = code = destination = command = '';
-    sshAutoSync = false;
-    sshProbe = undefined;
-    fingerprint = undefined;
-    problem = undefined;
+    remoteAutoSync = false;
+    remoteProbe = fingerprint = problem = undefined;
+    loadingDistros = false;
   }
 
-  async function check(e: Event) {
-    e.preventDefault();
+  async function refreshWslDistros() {
+    if (!profiles.listWslDistros) return;
+    loadingDistros = true;
+    problem = undefined;
+    try {
+      const list = await profiles.listWslDistros();
+      distros = list;
+      if (!destination.trim() && list[0]) destination = list[0];
+    } catch (err) {
+      distros = [];
+      problem = `Could not list WSL distributions: ${asConnectError(err).message}`;
+    }
+    loadingDistros = false;
+  }
+
+  async function runBusy(fn: () => Promise<void>) {
     if (busy) return;
     busy = true;
     problem = undefined;
     try {
-      fingerprint = await kernel.platform.profiles.probe(address.trim());
+      await fn();
     } catch (err) {
       problem = asConnectError(err).message;
     }
     busy = false;
   }
 
-  async function pair() {
-    if (!fingerprint || busy) return;
-    busy = true;
-    problem = undefined;
-    const text = label.trim() || address.trim();
-    try {
-      const info = await kernel.platform.profiles.pair({ name: nameFor(text), label: text, address: address.trim(), fingerprint, code: code.trim() });
-      kernel.addedCore(info);
-      kernel.notify(`Paired with ${info.label}`, 'success');
-      reset();
-    } catch (err) {
-      const e = asConnectError(err);
-      problem = e.code === 'unauthorized' ? 'The core refused the code: it is wrong, used or expired. Run `kumikit pair` again.' : e.message;
-      if (e.code === 'certificate_changed') fingerprint = undefined;
-    }
-    busy = false;
+  const check = (e: Event) => {
+    e.preventDefault();
+    void runBusy(async () => {
+      fingerprint = await profiles.probe(address.trim());
+    });
+  };
+
+  function finishAdd(info: Awaited<ReturnType<typeof saveRemote>>, msg: string) {
+    kernel.addedCore(info);
+    kernel.notify(msg, 'success');
+    reset();
   }
 
-  async function addSsh(e: Event) {
+  const pair = () => {
+    if (!fingerprint) return;
+    void runBusy(async () => {
+      const text = label.trim() || address.trim();
+      try {
+        const info = await profiles.pair({ name: nameFor(text), label: text, address: address.trim(), fingerprint: fingerprint!, code: code.trim() });
+        finishAdd(info, `Paired with ${info.label}`);
+      } catch (err) {
+        const e = asConnectError(err);
+        if (e.code === 'certificate_changed') fingerprint = undefined;
+        throw new Error(e.code === 'unauthorized' ? 'Wrong, used or expired code. Run `kumikit pair` again.' : e.message);
+      }
+    });
+  };
+
+  function saveRemote(isWsl: boolean, target: string, cmd?: string) {
+    const text = label.trim() || target;
+    const base = { name: nameFor(text), label: text, ...(cmd ? { command: cmd } : {}), autoSync: remoteAutoSync };
+    return isWsl ? profiles.addWsl!({ ...base, distro: target }) : profiles.addSsh({ ...base, destination: target });
+  }
+
+  const addRemote = (e: Event) => {
     e.preventDefault();
-    if (busy) return;
-    busy = true;
-    problem = undefined;
-    sshProbe = undefined;
-    const text = label.trim() || destination.trim();
-    try {
-      const request: { name: string; label: string; destination: string; command?: string; autoSync?: boolean } = {
-        name: nameFor(text),
-        label: text,
-        destination: destination.trim(),
-        autoSync: sshAutoSync,
-      };
-      if (command.trim()) request.command = command.trim();
-      const info = await kernel.platform.profiles.addSsh(request);
-      kernel.addedCore(info);
-      kernel.notify(`Added ${info.label}`, 'success');
-      reset();
-    } catch (err) {
-      problem = asConnectError(err).message;
-      // Probe the SSH host to offer installing a matching Kumikit binary if missing/mismatched.
-      if (kernel.platform.profiles.probeSsh && destination.trim()) {
+    const target = destination.trim();
+    const isWsl = mode === 'wsl';
+    if (!target || (isWsl && !profiles.addWsl)) return;
+    remoteProbe = undefined;
+    void runBusy(async () => {
+      try {
+        const info = await saveRemote(isWsl, target, command.trim() || undefined);
+        finishAdd(info, `Added ${info.label}`);
+      } catch (err) {
+        problem = asConnectError(err).message;
         try {
-          const p = await kernel.platform.profiles.probeSsh({ destination: destination.trim() });
-          if (p.supported && (p.status === 'missing' || p.status === 'mismatch')) {
-            sshProbe = p;
-          }
+          const p = isWsl ? await profiles.probeWsl?.({ distro: target }) : await profiles.probeSsh?.({ destination: target });
+          if (p?.supported && (p.status === 'missing' || p.status === 'mismatch')) remoteProbe = p;
         } catch {
           // Keep the original connection error.
         }
       }
-    }
-    busy = false;
-  }
+    });
+  };
 
-  async function installAndAddSsh() {
-    if (busy || !kernel.platform.profiles.syncSsh || !destination.trim()) return;
-    busy = true;
-    problem = undefined;
-    try {
-      const synced = await kernel.platform.profiles.syncSsh({
-        destination: destination.trim(),
-        ...(command.trim() ? { command: command.trim() } : {}),
-        ifIdle: true,
-      });
-      const text = label.trim() || destination.trim();
-      const effectiveCmd = command.trim() || '$HOME/.local/bin/kumikit bridge --start';
-      const info = await kernel.platform.profiles.addSsh({
-        name: nameFor(text),
-        label: text,
-        destination: destination.trim(),
-        command: effectiveCmd,
-        autoSync: sshAutoSync,
-      });
-      kernel.addedCore(info);
-      kernel.notify(`Installed Kumikit ${synced.installedVersion} on ${info.label} and connected`, 'success');
-      reset();
-    } catch (err) {
-      problem = asConnectError(err).message;
-    }
-    busy = false;
-  }
+  const installAndAddRemote = () => {
+    const target = destination.trim();
+    const isWsl = mode === 'wsl';
+    const syncFn = syncFor(mode);
+    if (!syncFn || !target || (isWsl && !profiles.addWsl)) return;
+    void runBusy(async () => {
+      const cmd = command.trim() || undefined;
+      const synced = await syncFn({ ...(isWsl ? { distro: target } : { destination: target }), ...(cmd ? { command: cmd } : {}), ifIdle: true });
+      const info = await saveRemote(isWsl, target, cmd ?? '$HOME/.local/bin/kumikit bridge --start');
+      finishAdd(info, `Installed Kumikit ${synced.installedVersion} on ${info.label}`);
+    });
+  };
 
-  function promptSyncSsh(c: CoreConnection) {
-    if (!kernel.platform.profiles.syncSsh || syncingCore) return;
+  const syncFor = (kind: string) => (kind === 'wsl' ? profiles.syncWsl : kind === 'ssh' ? profiles.syncSsh : undefined);
+  const canAutoSync = (kind: string) => Boolean(kind === 'wsl' ? profiles.updateWsl : kind === 'ssh' ? profiles.updateSsh : undefined);
+
+  function promptSyncRemote(c: CoreConnection) {
+    const syncFn = syncFor(c.kind);
+    if (!syncFn || syncingCore) return;
     kernel.dialog = {
       kind: 'confirm',
       title: `Install matching Kumikit on ${c.label}?`,
-      message: `Downloads Kumikit core v${localCoreVersion ?? 'current'} (this computer's core) locally, verifies its Ed25519 signature, streams it over SSH into ~/.local/bin/kumikit, and restarts the remote core only if remote agents are idle.`,
+      message: `Downloads Kumikit core v${localCoreVersion ?? 'current'} locally, verifies its signature, installs it into ~/.local/bin/kumikit, and restarts the core when idle.`,
       confirmLabel: 'Download & install',
       tone: 'primary',
       onConfirm: async () => {
         syncingCore = c.id;
         try {
-          const res = await kernel.platform.profiles.syncSsh!({ profile: c.id, ifIdle: true });
+          const res = await syncFn({ profile: c.id, ifIdle: true });
           kernel.notify(`Installed Kumikit ${res.installedVersion} on ${c.label}`, 'success');
           c.reconnectNow();
         } catch (err) {
-          kernel.notify(`SSH sync failed: ${asConnectError(err).message}`, 'danger');
+          kernel.notify(`Sync failed: ${asConnectError(err).message}`, 'danger');
         } finally {
           syncingCore = undefined;
         }
@@ -196,22 +197,9 @@
     };
   }
 
-  async function remove() {
-    const c = removing;
-    removing = undefined;
-    if (c) await kernel.removeCore(c.id);
-  }
-
   /** Moves focus into a form when it appears, so keyboard users land on its first field. */
   function focusFirst(node: HTMLElement) {
     node.querySelector<HTMLElement>('[data-autofocus], input, button')?.focus();
-  }
-
-  function onKey(e: KeyboardEvent, close: () => void) {
-    if (!isComposing(e) && e.key === 'Escape') {
-      e.stopPropagation();
-      close();
-    }
   }
 </script>
 
@@ -227,11 +215,9 @@
       {#each kernel.connections as c (c.id)}
         {@const tone = statusTone(c.status)}
         {@const canReconnect = c.status !== 'ready' && c.status !== 'unauthorized'}
-        {@const canRemove = kernel.platform.profiles.editable && c.id !== kernel.platform.home}
-        {@const canSyncSsh =
-          c.kind === 'ssh' &&
-          Boolean(kernel.platform.profiles.syncSsh) &&
-          (c.status === 'mismatch' || c.status === 'reconnecting')}
+        {@const canRemove = profiles.editable && c.id !== kernel.platform.home}
+        {@const canSyncRemote = Boolean(syncFor(c.kind)) && (c.status === 'mismatch' || c.status === 'reconnecting')}
+        {@const canEditAutoSync = canAutoSync(c.kind)}
         {@const update = kernel.coreUpdates.for(c)}
         <li class="card" data-core={c.id}>
           <div class="card-top">
@@ -245,7 +231,7 @@
             </span>
           </div>
           {#if c.error && c.status !== 'ready'}<p class="problem">{c.error}</p>{/if}
-          {#if c.kind === 'ssh' && kernel.platform.profiles.updateSsh}
+          {#if canEditAutoSync}
             <label class="inline-check">
               <input
                 type="checkbox"
@@ -285,14 +271,14 @@
               </div>
             </div>
           {/if}
-          {#if canReconnect || canSyncSsh || canRemove}
+          {#if canReconnect || canSyncRemote || canRemove}
             <div class="actions">
-              {#if canSyncSsh}
+              {#if canSyncRemote}
                 <button
                   type="button"
                   class="kk-button primary"
                   disabled={syncingCore === c.id}
-                  onclick={() => promptSyncSsh(c)}
+                  onclick={() => promptSyncRemote(c)}
                 >
                   {syncingCore === c.id ? 'Installing…' : 'Install matching version…'}
                 </button>
@@ -310,23 +296,24 @@
     </ul>
   </section>
 
-  {#if kernel.platform.profiles.editable}
+  {#if profiles.editable}
     <section class="group" aria-labelledby="kk-add-core">
-      <div class="head">
-        <h2 id="kk-add-core">Add a core</h2>
-      </div>
+      <div class="head"><h2 id="kk-add-core">Add a core</h2></div>
       <div class="add-card">
         {#if mode === 'none'}
-          <p class="note kk-muted">A core on another machine: run <code>kumikit serve --listen &lt;address&gt;</code> there, then <code>kumikit pair</code> for a code. Or reach it through SSH, where <code>kumikit</code> is installed and a core runs.</p>
+          <p class="note kk-muted">Run <code>kumikit serve --listen &lt;address&gt;</code> and <code>kumikit pair</code> for a code, or connect through SSH{wslSupported ? ' or WSL' : ''}.</p>
           <div class="actions start">
             <button type="button" class="kk-button primary" onclick={() => reset('pair')}>With a pairing code…</button>
             <button type="button" class="kk-button" onclick={() => reset('ssh')}>Through SSH…</button>
+            {#if wslSupported}
+              <button type="button" class="kk-button" onclick={() => { reset('wsl'); void refreshWslDistros(); }}>Through WSL…</button>
+            {/if}
           </div>
         {:else if mode === 'pair'}
           {#if !fingerprint}
             <form onsubmit={check} aria-label="Pair with a core" use:focusFirst>
               <label>
-                <span>Address <span class="kk-muted">(host:port, or the address <code>kumikit pair</code> printed)</span></span>
+                <span>Address <span class="kk-muted">(host:port or <code>kumikit pair</code> URL)</span></span>
                 <input class="kk-input" bind:value={address} required data-autofocus autocomplete="off" spellcheck="false" />
               </label>
               <label>
@@ -346,7 +333,7 @@
           {:else}
             <div class="confirm" role="group" aria-labelledby="kk-fingerprint-title" use:focusFirst>
               <h3 id="kk-fingerprint-title">Is this the core's fingerprint?</h3>
-              <p class="note kk-muted">Compare it with the fingerprint <code>kumikit pair</code> printed on the core's machine. If they differ, something else answered at this address: cancel.</p>
+              <p class="note kk-muted">Compare with what <code>kumikit pair</code> printed. If they differ, cancel.</p>
               <p class="fingerprint" data-fingerprint>{fingerprint}</p>
               {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
               <div class="actions">
@@ -356,10 +343,32 @@
             </div>
           {/if}
         {:else}
-          <form onsubmit={addSsh} aria-label="Add a core through SSH" use:focusFirst>
+          {@const isWsl = mode === 'wsl'}
+          <form onsubmit={addRemote} aria-label={isWsl ? 'Add a core through WSL' : 'Add a core through SSH'} use:focusFirst>
             <label>
-              <span>SSH destination <span class="kk-muted">(a host from ~/.ssh/config, or user@host)</span></span>
-              <input class="kk-input" bind:value={destination} required data-autofocus autocomplete="off" spellcheck="false" />
+              <span>{isWsl ? 'WSL distribution' : 'SSH destination'} <span class="kk-muted">{isWsl ? '(direct stdio via wsl.exe)' : '(~/.ssh/config host or user@host)'}</span></span>
+              <div class="distro-row">
+                {#if isWsl && distros.length > 0}
+                  <select class="kk-input" bind:value={destination} required data-autofocus disabled={loadingDistros}>
+                    {#each distros as d (d)}<option value={d}>{d}</option>{/each}
+                  </select>
+                {:else}
+                  <input
+                    class="kk-input"
+                    bind:value={destination}
+                    placeholder={isWsl ? 'Ubuntu-24.04' : ''}
+                    required
+                    data-autofocus
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                {/if}
+                {#if isWsl && profiles.listWslDistros}
+                  <button type="button" class="kk-button" disabled={loadingDistros || busy} onclick={() => void refreshWslDistros()}>
+                    Refresh
+                  </button>
+                {/if}
+              </div>
             </label>
             <label>
               <span>Remote command <span class="kk-muted">(optional; default <code>kumikit bridge --start</code>)</span></span>
@@ -370,29 +379,26 @@
               <input class="kk-input" bind:value={label} placeholder={destination} />
             </label>
             <label class="inline-check">
-              <input type="checkbox" bind:checked={sshAutoSync} />
-              <span>Automatically keep Kumikit in sync on this SSH host</span>
+              <input type="checkbox" bind:checked={remoteAutoSync} />
+              <span>Automatically keep Kumikit in sync</span>
             </label>
-            <p class="note kk-muted">The app runs <code>ssh</code> without a terminal, so it cannot ask for a password or a new host key: connect once with <code>ssh</code> in a terminal first.</p>
+            <p class="note kk-muted">
+              {isWsl
+                ? 'Connects directly via wsl.exe; no SSH server or keys needed.'
+                : 'Runs ssh non-interactively: connect once in a terminal first for passwords or host keys.'}
+            </p>
             {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
-            {#if sshProbe}
+            {#if remoteProbe}
               <div class="sync-prompt" role="status">
                 <p class="note">
-                  {#if sshProbe.status === 'missing'}
-                    Kumikit is not installed on <code>{destination}</code> ({sshProbe.os} {sshProbe.arch}).
-                  {:else}
-                    <code>{destination}</code> has Kumikit <code>{sshProbe.remoteVersion ?? 'unknown'}</code> ({sshProbe.os} {sshProbe.arch}); this app is <code>{sshProbe.localVersion}</code>.
-                  {/if}
-                  Download the verified matching binary locally and install it to <code>~/.local/bin/kumikit</code> over SSH?
+                  {remoteProbe.status === 'missing'
+                    ? `Kumikit is not installed on ${destination} (${remoteProbe.os} ${remoteProbe.arch}).`
+                    : `${destination} has Kumikit ${remoteProbe.remoteVersion ?? 'unknown'} (${remoteProbe.os} ${remoteProbe.arch}); this app is ${remoteProbe.localVersion}.`}
+                  Install the verified binary to <code>~/.local/bin/kumikit</code>?
                 </p>
                 <div class="actions start">
-                  <button
-                    type="button"
-                    class="kk-button primary"
-                    disabled={busy}
-                    onclick={() => void installAndAddSsh()}
-                  >
-                    {busy ? 'Installing…' : `Install Kumikit v${sshProbe.localVersion} & connect`}
+                  <button type="button" class="kk-button primary" disabled={busy} onclick={() => void installAndAddRemote()}>
+                    {busy ? 'Installing…' : `Install Kumikit v${remoteProbe.localVersion} & connect`}
                   </button>
                 </div>
               </div>
@@ -411,12 +417,12 @@
 {#if removing}
   {@const c = removing}
   <div class="scrim" role="presentation" onclick={() => (removing = undefined)}></div>
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="kk-remove-core" tabindex="-1" use:trapFocus onkeydown={(e) => onKey(e, () => (removing = undefined))}>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="kk-remove-core" tabindex="-1" use:trapFocus onkeydown={(e) => { if (!isComposing(e) && e.key === 'Escape') { e.stopPropagation(); removing = undefined; } }}>
     <h2 id="kk-remove-core">Remove {c.label}?</h2>
-    <p>This window forgets the core{#if c.kind === 'tls'} and its token, and this computer is unpaired there if the core can be reached{/if}. Agents on that core keep running; its tabs say the core was removed.</p>
+    <p>This window forgets the core{#if c.kind === 'tls'} and its token, unpairing if reachable{/if}. Running agents are unaffected.</p>
     <div class="actions">
       <button type="button" class="kk-button" data-autofocus onclick={() => (removing = undefined)}>Cancel</button>
-      <button type="button" class="kk-button danger" onclick={remove}>Remove</button>
+      <button type="button" class="kk-button danger" onclick={() => { const id = c.id; removing = undefined; void kernel.removeCore(id); }}>Remove</button>
     </div>
   </div>
 {/if}
@@ -564,6 +570,15 @@
     gap: 4px;
     font-size: var(--kk-font-size-small, small);
     color: var(--kk-text-primary, CanvasText);
+  }
+  .distro-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .distro-row .kk-input {
+    flex: 1;
+    min-width: 0;
   }
   .inline-check {
     display: flex;

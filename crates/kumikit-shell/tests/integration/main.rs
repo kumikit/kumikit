@@ -95,7 +95,7 @@ fn main_capability_allows_every_non_test_command() {
     let tauri_ts_path = manifest_dir.join("../../web/kernel/src/platform/tauri.ts");
     let tauri_ts = std::fs::read_to_string(&tauri_ts_path).unwrap();
     let mut ts_cmds = 0usize;
-    for marker in ["call<", "invoke<", "invoke("] {
+    for marker in ["call<", "req<", "invoke<", "invoke("] {
         for part in tauri_ts.split(marker).skip(1) {
             let after_paren = if marker == "invoke(" {
                 part

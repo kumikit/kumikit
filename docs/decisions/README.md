@@ -78,3 +78,4 @@ Small, local choices do not need one; a clear commit message is enough.
 | [0052](0052-plugin-contracts-bus-and-plugin-calls.md) | Plugin contracts, bus and plugin calls | Accepted |
 | [0053](0053-core-and-client-release-independently.md) | The core and the client release independently | Accepted |
 | [0054](0054-json-schema-for-the-protocol.md) | A JSON Schema of the protocol, generated with schemars | Accepted |
+| [0055](0055-windows-wsl-stdio-profiles.md) | Direct Windows WSL profiles over `wsl.exe` stdio | Accepted |
