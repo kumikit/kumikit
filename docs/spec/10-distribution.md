@@ -522,7 +522,7 @@ channels ([ADR 0044](../decisions/0044-release-channels.md)):
 | Channel | Version | Core tag | Desktop tag | Built from | Manifest on the `release-manifest` branch |
 |---|---|---|---|---|---|
 | `stable` | `X.Y.Z` | `vX.Y.Z` | `desktop-vX.Y.Z` | a `release/X.Y` branch, a few times a year, plus patch releases | `release.json` (root) |
-| `nightly` | `X.Y.0-nightly.YYYYMMDD` | `v` + version | `desktop-v` + version | `main`, daily when that train's sources changed and CI passed | `nightly/release.json` |
+| `nightly` | `X.Y.0-nightly.YYYYMMDD` (or `.N` for extra builds the same day) | `v` + version | `desktop-v` + version | `main`, daily when that train's sources changed and CI passed | `nightly/release.json` |
 
 - A core release builds the `kumikit` archives and no installer; a desktop release builds
   the installers and no core. A core fix ships without new installers.

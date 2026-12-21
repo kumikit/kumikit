@@ -103,6 +103,7 @@ Each train has two channels ([ADR 0044](docs/decisions/0044-release-channels.md)
 
 - **Nightly**: built from `main` every day that the train's sources changed and CI passed,
   as `vX.Y.0-nightly.YYYYMMDD` (core) or `desktop-vX.Y.0-nightly.YYYYMMDD` (desktop),
+  appending `.1`, `.2`, … when another nightly is cut the same UTC day,
   where `X.Y` is the next minor version after that train's latest stable release.
   [scripts/release-sources.sh](scripts/release-sources.sh) lists which paths belong to
   which train. A desktop nightly seeds the newest core nightly. The
