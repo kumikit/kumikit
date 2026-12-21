@@ -95,6 +95,20 @@ describe('CoresView WSL option', () => {
     });
     expect(kernel.connectionFor('ubuntu')?.kind).toBe('wsl');
     expect(target.textContent).toContain('Through WSL');
+
+    // Removing the added core through the confirmation dialog removes it cleanly.
+    const card = target.querySelector<HTMLLIElement>('li[data-core="ubuntu"]');
+    expect(card).not.toBeNull();
+    const removeOpen = [...card!.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Remove…');
+    removeOpen!.click();
+    flushSync();
+    const dialog = target.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    const confirmRemove = [...dialog!.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Remove');
+    confirmRemove!.click();
+    await settle();
+    flushSync();
+    expect(kernel.connectionFor('ubuntu')).toBeUndefined();
     void unmount(view);
   });
 

@@ -422,7 +422,7 @@
     <p>This window forgets the core{#if c.kind === 'tls'} and its token, unpairing if reachable{/if}. Running agents are unaffected.</p>
     <div class="actions">
       <button type="button" class="kk-button" data-autofocus onclick={() => (removing = undefined)}>Cancel</button>
-      <button type="button" class="kk-button danger" onclick={() => { removing = undefined; void kernel.removeCore(c.id); }}>Remove</button>
+      <button type="button" class="kk-button danger" onclick={() => { const id = c.id; removing = undefined; void kernel.removeCore(id); }}>Remove</button>
     </div>
   </div>
 {/if}
