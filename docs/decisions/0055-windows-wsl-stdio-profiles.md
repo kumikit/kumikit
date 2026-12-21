@@ -21,7 +21,7 @@ piped stdio (as Zed and VS Code do).
   `profile_update_wsl`, `wsl_probe`, `wsl_sync`) are enabled only on Windows; non-Windows
   builds return `unsupported` from those commands and omit the UI option.
 - **Direct stdio bridge via `wsl.exe`.** The shell starts `wsl.exe` (`KUMIKIT_WSL`
-  overrides it for tests) as `wsl.exe -d <distro> -- sh -c <command>` with
+  overrides it for tests) as `wsl.exe -d <distro> --exec sh -c <command>` with
   `CREATE_NO_WINDOW` and `WSL_UTF8=1`. The default command changes into `$HOME`, locates
   `kumikit` on `PATH` or `$HOME/.local/bin/kumikit`, and runs `exec "$BIN" bridge
   --start`. Because `kumikit bridge` connects to the WSL distribution's local Unix

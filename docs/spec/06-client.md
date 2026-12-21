@@ -73,7 +73,7 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
     WSL distribution name and optional Linux command (default: changes into `$HOME`,
     locates `kumikit` on `PATH` or `$HOME/.local/bin/kumikit`, and runs `kumikit bridge
     --start`). The shell runs `wsl.exe` (`KUMIKIT_WSL` overrides it) as `wsl.exe -d
-    <distro> -- sh -c <command>` with `WSL_UTF8=1` and no console window; a distribution
+    <distro> --exec sh -c <command>` with `WSL_UTF8=1` and no console window; a distribution
     name starting with `-` or holding leading/trailing whitespace or control characters is
     refused.
 

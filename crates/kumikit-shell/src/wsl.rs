@@ -2,7 +2,7 @@
 //! (`docs/spec/02-protocol.md#stdio-over-wsl`,
 //! [ADR 0055](../../../docs/decisions/0055-windows-wsl-stdio-profiles.md)).
 //!
-//! On Windows, the shell runs `wsl.exe -d <distro> -- sh -c <command>` directly over
+//! On Windows, the shell runs `wsl.exe -d <distro> --exec sh -c <command>` directly over
 //! stdio without needing `sshd`, SSH keys, or open ports. Inside WSL, `kumikit bridge
 //! --start` connects to (or starts detached) that distribution's local core.
 
@@ -64,13 +64,15 @@ pub fn check_command(command: &str) -> Result<(), WslError> {
 }
 
 /// The exact arguments passed to `wsl.exe` for bridging into `distro`.
+/// Uses `--exec` (not `--`) so `wsl.exe` parses arguments via `CommandLineToArgvW` and
+/// runs `sh -c <command>` directly without an outer `$SHELL -c` expansion pass.
 pub fn args(distro: &str, command: &str) -> Result<Vec<String>, WslError> {
     check_distro(distro)?;
     check_command(command)?;
     Ok(vec![
         "-d".into(),
         distro.into(),
-        "--".into(),
+        "--exec".into(),
         "sh".into(),
         "-c".into(),
         command.into(),
@@ -147,7 +149,7 @@ pub async fn list_distros(program: &Path) -> Result<Vec<String>, String> {
     Ok(parse_distro_list(&output.stdout))
 }
 
-/// Starts `wsl.exe -d <distro> -- sh -c <command>` with piped stdio. The child ends when
+/// Starts `wsl.exe -d <distro> --exec sh -c <command>` with piped stdio. The child ends when
 /// its stdin closes and is reaped in the background.
 pub fn spawn(program: &Path, distro: &str, command: &str) -> std::io::Result<SshStream> {
     let args = args(distro, command)
@@ -181,7 +183,7 @@ mod tests {
             [
                 "-d",
                 "Ubuntu-24.04",
-                "--",
+                "--exec",
                 "sh",
                 "-c",
                 "$HOME/.local/bin/kumikit bridge --start"
