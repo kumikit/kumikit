@@ -19,6 +19,7 @@ use tokio::process::Command;
 use crate::connections::CommandError;
 use crate::profiles::{Kind, Profiles};
 use crate::ssh;
+use crate::wsl;
 
 /// The remote command for the binary `kumikit remote install` puts in `$HOME/.local/bin`.
 pub const LOCAL_BIN_BRIDGE_COMMAND: &str = "$HOME/.local/bin/kumikit bridge --start";
@@ -90,6 +91,26 @@ pub struct SshSyncResult {
     pub updated_command: Option<String>,
 }
 
+/// Target of a `wsl_probe` or `wsl_sync` call: either a saved WSL profile name (so the
+/// webview never learns its distro) or a new distribution being added.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WslTargetRequest {
+    /// Saved WSL profile name.
+    #[serde(default)]
+    pub profile: Option<String>,
+    /// New WSL distribution name, when not yet saved.
+    #[serde(default)]
+    pub distro: Option<String>,
+    /// Optional custom bridge command.
+    #[serde(default)]
+    pub command: Option<String>,
+    /// When true (default), refuse with `busy` while agents are working instead of
+    /// stopping the running WSL core.
+    #[serde(default = "default_true")]
+    pub if_idle: bool,
+}
+
 struct ResolvedTarget {
     profile_name: Option<String>,
     destination: String,
@@ -112,7 +133,7 @@ fn resolve_target(
                 destination,
                 command,
             }),
-            Kind::Tls { .. } => Err(CommandError::new(
+            Kind::Tls { .. } | Kind::Wsl { .. } => Err(CommandError::new(
                 "invalid",
                 format!("core `{name}` is not an SSH profile"),
             )),
@@ -132,11 +153,49 @@ fn resolve_target(
     }
 }
 
+fn resolve_wsl_target(
+    profiles: &Profiles,
+    req: &WslTargetRequest,
+) -> Result<ResolvedTarget, CommandError> {
+    if let Some(name) = req.profile.as_deref().filter(|s| !s.trim().is_empty()) {
+        let profile = profiles.get(name)?;
+        match profile.kind {
+            Kind::Wsl {
+                distro, command, ..
+            } => Ok(ResolvedTarget {
+                profile_name: Some(profile.name),
+                destination: distro,
+                command,
+            }),
+            Kind::Tls { .. } | Kind::Ssh { .. } => Err(CommandError::new(
+                "invalid",
+                format!("core `{name}` is not a WSL profile"),
+            )),
+        }
+    } else if let Some(distro) = req.distro.as_deref().filter(|s| !s.trim().is_empty()) {
+        wsl::check_distro(distro).map_err(|e| CommandError::new("invalid", e.to_string()))?;
+        Ok(ResolvedTarget {
+            profile_name: None,
+            destination: distro.to_owned(),
+            command: req.command.clone().filter(|c| !c.trim().is_empty()),
+        })
+    } else {
+        Err(CommandError::new(
+            "invalid",
+            "provide either a WSL profile name or a WSL distribution name",
+        ))
+    }
+}
+
 /// The arguments of `kumikit remote probe`.
-fn probe_args(destination: &str) -> Vec<String> {
-    ["remote", "probe", "--json", "--", destination]
-        .map(str::to_owned)
-        .to_vec()
+fn probe_args(destination: &str, wsl: bool) -> Vec<String> {
+    let mut args: Vec<String> = ["remote", "probe", "--json"].map(str::to_owned).to_vec();
+    if wsl {
+        args.push("--wsl".into());
+    }
+    args.push("--".into());
+    args.push(destination.to_owned());
+    args
 }
 
 /// The arguments of `kumikit remote install`.
@@ -145,11 +204,15 @@ fn install_args(
     bridge_command: Option<&str>,
     if_idle: bool,
     cache_dir: &Path,
+    wsl: bool,
 ) -> Vec<String> {
     let mut args: Vec<String> = ["remote", "install", "--json", "--cache-dir"]
         .map(str::to_owned)
         .to_vec();
     args.push(cache_dir.to_string_lossy().into_owned());
+    if wsl {
+        args.push("--wsl".into());
+    }
     if let Some(command) = bridge_command {
         args.push("--bridge-command".into());
         args.push(command.to_owned());
@@ -170,7 +233,30 @@ pub async fn probe(
     req: &SshTargetRequest,
 ) -> Result<SshProbeResult, CommandError> {
     let target = resolve_target(profiles, req)?;
-    run_cli(core_bin, ssh_program, &probe_args(&target.destination)).await
+    run_cli(
+        core_bin,
+        "KUMIKIT_SSH",
+        ssh_program,
+        &probe_args(&target.destination, false),
+    )
+    .await
+}
+
+/// Inspects a WSL distribution's OS, architecture and installed `kumikit` version.
+pub async fn probe_wsl(
+    core_bin: &Path,
+    wsl_program: &Path,
+    profiles: &Profiles,
+    req: &WslTargetRequest,
+) -> Result<SshProbeResult, CommandError> {
+    let target = resolve_wsl_target(profiles, req)?;
+    run_cli(
+        core_bin,
+        "KUMIKIT_WSL",
+        wsl_program,
+        &probe_args(&target.destination, true),
+    )
+    .await
 }
 
 /// Installs the local `kumikit`'s version on the host and starts its core, then points a
@@ -189,8 +275,9 @@ pub async fn sync(
         target.command.as_deref(),
         req.if_idle,
         &client_dir.join("remote-cache"),
+        false,
     );
-    let mut result: SshSyncResult = run_cli(core_bin, ssh_program, &args).await?;
+    let mut result: SshSyncResult = run_cli(core_bin, "KUMIKIT_SSH", ssh_program, &args).await?;
     if let Some(name) = target.profile_name.as_deref()
         && matches!(
             target.command.as_deref(),
@@ -204,10 +291,43 @@ pub async fn sync(
     Ok(result)
 }
 
-/// Runs the local `kumikit` with `args` and `KUMIKIT_SSH`, and reads its one JSON line.
+/// Installs the local `kumikit`'s version inside a WSL distribution and starts its core,
+/// then points a saved WSL profile that used the default command at the installed binary.
+pub async fn sync_wsl(
+    core_bin: &Path,
+    wsl_program: &Path,
+    profiles: &Profiles,
+    client_dir: &Path,
+    req: &WslTargetRequest,
+) -> Result<SshSyncResult, CommandError> {
+    let target = resolve_wsl_target(profiles, req)?;
+    let args = install_args(
+        &target.destination,
+        target.command.as_deref(),
+        req.if_idle,
+        &client_dir.join("remote-cache"),
+        true,
+    );
+    let mut result: SshSyncResult = run_cli(core_bin, "KUMIKIT_WSL", wsl_program, &args).await?;
+    if let Some(name) = target.profile_name.as_deref()
+        && matches!(
+            target.command.as_deref(),
+            None | Some(LEGACY_LOCAL_BIN_BRIDGE_COMMAND)
+        )
+    {
+        let command = LOCAL_BIN_BRIDGE_COMMAND.to_owned();
+        profiles.update_wsl(name, Some(Some(command.clone())), None)?;
+        result.updated_command = Some(command);
+    }
+    Ok(result)
+}
+
+/// Runs the local `kumikit` with `args` and `program_env` (`KUMIKIT_SSH` or
+/// `KUMIKIT_WSL`), and reads its one JSON line.
 async fn run_cli<T: DeserializeOwned>(
     core_bin: &Path,
-    ssh_program: &Path,
+    program_env: &str,
+    program: &Path,
     args: &[String],
 ) -> Result<T, CommandError> {
     if !core_bin.is_file() {
@@ -218,7 +338,7 @@ async fn run_cli<T: DeserializeOwned>(
     }
     let mut cmd = Command::new(core_bin);
     cmd.args(args)
-        .env("KUMIKIT_SSH", ssh_program)
+        .env(program_env, program)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -226,7 +346,7 @@ async fn run_cli<T: DeserializeOwned>(
     ssh::configure_no_window(&mut cmd);
     let output = tokio::time::timeout(Duration::from_secs(600), cmd.output())
         .await
-        .map_err(|_| CommandError::new("unreachable", "installing over SSH timed out"))?
+        .map_err(|_| CommandError::new("unreachable", "installing remote core timed out"))?
         .map_err(|e| CommandError::new("internal", format!("cannot run kumikit: {e}")))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     parse_cli_output(&stdout).unwrap_or_else(|| {
@@ -289,15 +409,20 @@ mod tests {
     #[test]
     fn the_cli_arguments_are_exact() {
         assert_eq!(
-            probe_args("devbox"),
+            probe_args("devbox", false),
             ["remote", "probe", "--json", "--", "devbox"]
+        );
+        assert_eq!(
+            probe_args("Ubuntu-24.04", true),
+            ["remote", "probe", "--json", "--wsl", "--", "Ubuntu-24.04"]
         );
         assert_eq!(
             install_args(
                 "me@devbox",
                 Some("kumikit bridge --start"),
                 false,
-                Path::new("/c/remote-cache")
+                Path::new("/c/remote-cache"),
+                false,
             ),
             [
                 "remote",
@@ -313,7 +438,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            install_args("devbox", None, true, Path::new("/c")),
+            install_args("devbox", None, true, Path::new("/c"), false),
             [
                 "remote",
                 "install",
@@ -322,6 +447,19 @@ mod tests {
                 "/c",
                 "--",
                 "devbox"
+            ]
+        );
+        assert_eq!(
+            install_args("Ubuntu-24.04", None, true, Path::new("/c"), true),
+            [
+                "remote",
+                "install",
+                "--json",
+                "--cache-dir",
+                "/c",
+                "--wsl",
+                "--",
+                "Ubuntu-24.04"
             ]
         );
     }
@@ -414,7 +552,69 @@ mod tests {
             Kind::Ssh { command, .. } => {
                 assert_eq!(command.as_deref(), Some(LOCAL_BIN_BRIDGE_COMMAND))
             }
-            Kind::Tls { .. } => panic!("not an SSH profile"),
+            Kind::Tls { .. } | Kind::Wsl { .. } => panic!("not an SSH profile"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn sync_wsl_runs_the_bundled_cli_and_updates_a_default_profile() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("args");
+        let bin = dir.path().join("kumikit");
+        std::fs::write(
+            &bin,
+            format!(
+                "#!/bin/sh\necho \"$KUMIKIT_WSL $*\" > \"{}\"\n\
+                 echo progress >&2\n\
+                 echo '{{\"installedVersion\":\"0.2.0\",\"remoteBinary\":\"/home/me/.local/bin/kumikit\",\"startedCore\":true}}'\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let profiles = Profiles::new(dir.path());
+        profiles
+            .add(crate::profiles::Profile {
+                name: "ubuntu".into(),
+                label: "Ubuntu".into(),
+                kind: Kind::Wsl {
+                    distro: "Ubuntu-24.04".into(),
+                    command: None,
+                    auto_sync: false,
+                },
+            })
+            .unwrap();
+        let request = WslTargetRequest {
+            profile: Some("ubuntu".into()),
+            distro: None,
+            command: None,
+            if_idle: true,
+        };
+        let result = sync_wsl(&bin, Path::new("/x/wsl"), &profiles, dir.path(), &request)
+            .await
+            .unwrap();
+        assert_eq!(result.installed_version, "0.2.0");
+        assert_eq!(
+            result.updated_command.as_deref(),
+            Some(LOCAL_BIN_BRIDGE_COMMAND)
+        );
+        let args = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(
+            args.trim(),
+            format!(
+                "/x/wsl remote install --json --cache-dir {}/remote-cache --wsl -- Ubuntu-24.04",
+                dir.path().display()
+            )
+        );
+        match profiles.get("ubuntu").unwrap().kind {
+            Kind::Wsl { command, .. } => {
+                assert_eq!(command.as_deref(), Some(LOCAL_BIN_BRIDGE_COMMAND))
+            }
+            Kind::Tls { .. } | Kind::Ssh { .. } => panic!("not a WSL profile"),
         }
     }
 }

@@ -36,6 +36,16 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 
 export function tauriPlatform(): Platform {
   const windows = navigator.userAgent.includes('Windows');
+  const req = <T, R>(cmd: string) => (request: R) => call<T>(cmd, { request });
+  const wsl = windows
+    ? {
+        listWslDistros: () => call<string[]>('wsl_distros'),
+        addWsl: req<ProfileInfo, Parameters<NonNullable<Platform['profiles']['addWsl']>>[0]>('profile_add_wsl'),
+        updateWsl: req<ProfileInfo, Parameters<NonNullable<Platform['profiles']['updateWsl']>>[0]>('profile_update_wsl'),
+        probeWsl: req<SshProbeResult, Parameters<NonNullable<Platform['profiles']['probeWsl']>>[0]>('wsl_probe'),
+        syncWsl: req<SshSyncResult, Parameters<NonNullable<Platform['profiles']['syncWsl']>>[0]>('wsl_sync'),
+      }
+    : {};
   return {
     kind: 'tauri',
     home: 'local',
@@ -58,11 +68,12 @@ export function tauriPlatform(): Platform {
       editable: true,
       list: () => call<ProfileInfo[]>('profiles_list'),
       probe: (address) => call<string>('profile_probe', { address }),
-      pair: (request) => call<ProfileInfo>('profile_pair', { request }),
-      addSsh: (request) => call<ProfileInfo>('profile_add_ssh', { request }),
-      updateSsh: (request) => call<ProfileInfo>('profile_update_ssh', { request }),
-      probeSsh: (request) => call<SshProbeResult>('ssh_probe', { request }),
-      syncSsh: (request) => call<SshSyncResult>('ssh_sync', { request }),
+      pair: req<ProfileInfo, Parameters<Platform['profiles']['pair']>[0]>('profile_pair'),
+      addSsh: req<ProfileInfo, Parameters<Platform['profiles']['addSsh']>[0]>('profile_add_ssh'),
+      updateSsh: req<ProfileInfo, Parameters<NonNullable<Platform['profiles']['updateSsh']>>[0]>('profile_update_ssh'),
+      probeSsh: req<SshProbeResult, Parameters<NonNullable<Platform['profiles']['probeSsh']>>[0]>('ssh_probe'),
+      syncSsh: req<SshSyncResult, Parameters<NonNullable<Platform['profiles']['syncSsh']>>[0]>('ssh_sync'),
+      ...wsl,
       remove: (name) => call<Removed>('profile_remove', { name }),
     },
     pickBytes: (accept) => pickWithInput(accept),

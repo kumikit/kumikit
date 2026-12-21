@@ -54,6 +54,17 @@ pub enum Kind {
         #[serde(default, rename = "autoSync", skip_serializing_if = "is_false")]
         auto_sync: bool,
     },
+    /// A Windows Subsystem for Linux distribution reached directly through `wsl.exe`.
+    Wsl {
+        /// The WSL distribution name (from `wsl.exe --list --quiet`).
+        distro: String,
+        /// The Linux command; locates `kumikit` and runs `bridge --start` when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+        /// Automatically download and install matching `kumikit` inside WSL when missing or mismatched.
+        #[serde(default, rename = "autoSync", skip_serializing_if = "is_false")]
+        auto_sync: bool,
+    },
 }
 
 /// What the webview may see of a profile: no address, host or fingerprint.
@@ -64,9 +75,9 @@ pub struct ProfileInfo {
     pub name: String,
     /// The label.
     pub label: String,
-    /// `local`, `tls` or `ssh`.
+    /// `local`, `tls`, `ssh` or `wsl`.
     pub kind: &'static str,
-    /// Present for `ssh` profiles: whether matching `kumikit` is synced automatically.
+    /// Present for `ssh` and `wsl` profiles: whether matching `kumikit` is synced automatically.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_sync: Option<bool>,
 }
@@ -80,9 +91,10 @@ impl Profile {
             kind: match self.kind {
                 Kind::Tls { .. } => "tls",
                 Kind::Ssh { .. } => "ssh",
+                Kind::Wsl { .. } => "wsl",
             },
             auto_sync: match self.kind {
-                Kind::Ssh { auto_sync, .. } => Some(auto_sync),
+                Kind::Ssh { auto_sync, .. } | Kind::Wsl { auto_sync, .. } => Some(auto_sync),
                 Kind::Tls { .. } => None,
             },
         }
@@ -219,7 +231,44 @@ impl Profiles {
                     *cur_sync = next_sync;
                 }
             }
-            Kind::Tls { .. } => return Err(ProfileError::Unknown(name.to_owned())),
+            Kind::Tls { .. } | Kind::Wsl { .. } => {
+                return Err(ProfileError::Unknown(name.to_owned()));
+            }
+        }
+        let updated = profile.clone();
+        self.save(&all)?;
+        Ok(updated)
+    }
+
+    /// Updates a WSL profile's optional command and/or `auto_sync` flag.
+    pub fn update_wsl(
+        &self,
+        name: &str,
+        command: Option<Option<String>>,
+        auto_sync: Option<bool>,
+    ) -> Result<Profile, ProfileError> {
+        let _guard = self.write.lock().unwrap_or_else(|p| p.into_inner());
+        let mut all = self.list()?;
+        let profile = all
+            .iter_mut()
+            .find(|p| p.name == name)
+            .ok_or_else(|| ProfileError::Unknown(name.to_owned()))?;
+        match &mut profile.kind {
+            Kind::Wsl {
+                command: cur_cmd,
+                auto_sync: cur_sync,
+                ..
+            } => {
+                if let Some(next_cmd) = command {
+                    *cur_cmd = next_cmd;
+                }
+                if let Some(next_sync) = auto_sync {
+                    *cur_sync = next_sync;
+                }
+            }
+            Kind::Tls { .. } | Kind::Ssh { .. } => {
+                return Err(ProfileError::Unknown(name.to_owned()));
+            }
         }
         let updated = profile.clone();
         self.save(&all)?;
@@ -331,5 +380,49 @@ mod tests {
             info,
             serde_json::json!({"name": "devbox", "label": "Dev box", "kind": "tls"})
         );
+        let wsl_profile = Profile {
+            name: "ubuntu".into(),
+            label: "Ubuntu WSL".into(),
+            kind: Kind::Wsl {
+                distro: "Ubuntu-24.04".into(),
+                command: None,
+                auto_sync: true,
+            },
+        };
+        let wsl_info = serde_json::to_value(wsl_profile.info()).unwrap();
+        assert_eq!(
+            wsl_info,
+            serde_json::json!({"name": "ubuntu", "label": "Ubuntu WSL", "kind": "wsl", "autoSync": true})
+        );
+    }
+
+    #[test]
+    fn wsl_profile_round_trips_and_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Profiles::new(dir.path());
+        p.add(Profile {
+            name: "ubuntu".into(),
+            label: "Ubuntu".into(),
+            kind: Kind::Wsl {
+                distro: "Ubuntu-24.04".into(),
+                command: None,
+                auto_sync: false,
+            },
+        })
+        .unwrap();
+        let updated = p
+            .update_wsl(
+                "ubuntu",
+                Some(Some("$HOME/.local/bin/kumikit bridge --start".into())),
+                Some(true),
+            )
+            .unwrap();
+        assert_eq!(updated.info().kind, "wsl");
+        assert_eq!(updated.info().auto_sync, Some(true));
+        let text = std::fs::read_to_string(dir.path().join("profiles.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v[0]["kind"], "wsl");
+        assert_eq!(v[0]["distro"], "Ubuntu-24.04");
+        assert_eq!(v[0]["autoSync"], true);
     }
 }

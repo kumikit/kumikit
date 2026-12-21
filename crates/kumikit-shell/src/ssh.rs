@@ -141,6 +141,23 @@ impl Stderr {
         }
     }
 
+    /// Like [`Stderr::explain`] for `wsl.exe`: decodes any stray NUL bytes and prefixes
+    /// with `wsl: `.
+    pub async fn explain_wsl(&self, reason: String) -> String {
+        match self.written().await {
+            Some(s) => {
+                let cleaned = s.replace('\0', "");
+                let trimmed = cleaned.trim();
+                if trimmed.is_empty() {
+                    reason
+                } else {
+                    format!("wsl: {trimmed}")
+                }
+            }
+            None => reason,
+        }
+    }
+
     /// Like [`Stderr::explain`] for the local `kumikit bridge`: its error message (for
     /// example a core that refused to start) without the `Error: ` prefix.
     pub async fn explain_local(&self, reason: String) -> String {
@@ -192,8 +209,22 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<std::ffi::OsStr>,
 {
+    spawn_args_env(program, args, std::iter::empty::<(&str, &str)>())
+}
+
+/// Like [`spawn_args`], also setting extra environment variables on the spawned process
+/// (for example `WSL_UTF8=1` for `wsl.exe`).
+pub fn spawn_args_env<I, S, E, K, V>(program: &Path, args: I, envs: E) -> std::io::Result<SshStream>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+    E: IntoIterator<Item = (K, V)>,
+    K: AsRef<std::ffi::OsStr>,
+    V: AsRef<std::ffi::OsStr>,
+{
     let mut cmd = Command::new(program);
     cmd.args(args)
+        .envs(envs)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -202,7 +233,7 @@ where
     let mut child: Child = cmd.spawn().map_err(|e| {
         std::io::Error::new(e.kind(), format!("cannot start {}: {e}", program.display()))
     })?;
-    let missing = || std::io::Error::other("ssh's pipes are missing");
+    let missing = || std::io::Error::other("child pipes are missing");
     let stdin = child.stdin.take().ok_or_else(missing)?;
     let stdout = child.stdout.take().ok_or_else(missing)?;
     let errors = child.stderr.take().ok_or_else(missing)?;

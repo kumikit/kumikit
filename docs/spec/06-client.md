@@ -69,8 +69,15 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
     destination that starts with `-` or holds whitespace or control characters is refused.
     `BatchMode` means ssh never prompts: an unknown host key or a locked key fails with
     ssh's message, shown to the user.
+  - `wsl` (Windows only, [ADR 0055](../decisions/0055-windows-wsl-stdio-profiles.md)): a
+    WSL distribution name and optional Linux command (default: changes into `$HOME`,
+    locates `kumikit` on `PATH` or `$HOME/.local/bin/kumikit`, and runs `kumikit bridge
+    --start`). The shell runs `wsl.exe` (`KUMIKIT_WSL` overrides it) as `wsl.exe -d
+    <distro> -- sh -c <command>` with `WSL_UTF8=1` and no console window; a distribution
+    name starting with `-` or holding leading/trailing whitespace or control characters is
+    refused.
 
-  Commands: `profiles_list` (names, labels, kinds and SSH `autoSync` only), `profile_probe(address)` (a TLS
+  Commands: `profiles_list` (names, labels, kinds and SSH/WSL `autoSync` only), `profile_probe(address)` (a TLS
   handshake that returns the certificate's fingerprint and sends nothing),
   `profile_pair({ name, label, address, fingerprint, code, deviceName? })` (pinned to
   `fingerprint`; sends `auth.pair`, keeps the token, saves the profile; the device name
@@ -78,14 +85,19 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   command?, autoSync? })` (checks it with a `core.hello` over its own connection),
   `profile_update_ssh({ name, autoSync })` (updates an SSH profile's auto-sync preference),
   `profile_remove(name)` (revokes its own device on the core if it can reach it within 2 s,
-  then forgets the token and profile), and the SSH install commands
-  `ssh_probe({ profile? | destination? })` and `ssh_sync({ profile? | destination?, ifIdle? })`.
-  These two resolve a saved profile to its destination and run the bundled `kumikit remote
-  probe|install <destination> --json`
-  ([10](10-distribution.md#remote-installation)), with `KUMIKIT_SSH` set to the shell's `ssh`
-  and `--cache-dir <client data>/remote-cache`; `ifIdle: false` adds `--force`. The CLI does
-  the work; after an install, a saved profile on the default command is pointed at
-  `$HOME/.local/bin/kumikit bridge --start`.
+  then forgets the token and profile), the SSH install commands
+  `ssh_probe({ profile? | destination? })` and `ssh_sync({ profile? | destination?, ifIdle? })`,
+  and (on Windows only; non-Windows builds return `unsupported`) the WSL commands
+  `wsl_distros` (lists distributions via `wsl.exe --list --quiet`),
+  `profile_add_wsl({ name, label, distro, command?, autoSync? })`,
+  `profile_update_wsl({ name, autoSync })`,
+  `wsl_probe({ profile? | distro? })` and `wsl_sync({ profile? | distro?, ifIdle? })`.
+  The probe and sync commands resolve a saved profile to its destination or distro and run
+  the bundled `kumikit remote probe|install [--wsl] <target> --json`
+  ([10](10-distribution.md#remote-installation)), with `KUMIKIT_SSH`/`KUMIKIT_WSL` set to
+  the shell's program and `--cache-dir <client data>/remote-cache`; `ifIdle: false` adds
+  `--force`. The CLI does the work; after an install, a saved profile on the default
+  command is pointed at `$HOME/.local/bin/kumikit bridge --start`.
   After a profile is added the webview never sees its address again.
 - **Application updates** ([ADR 0031](../decisions/0031-signed-release-manifest-and-updates.md)):
   `app_update_info` (current stamped version, target triple, install kind, whether in-place
@@ -179,7 +191,8 @@ The shell's jobs, and its only commands ([ADR 0013](../decisions/0013-desktop-sh
   `takeSnapshotWithConfiguration:`, `CapturePreview`).
 - **Port proxies** (ADR 0042): after the UI kernel called `proxy.open` on a connection,
   `proxy_listen(connection, id, port, ticket?)` returns the URL to load here. For the local
-  core it is `http://localhost:<port>/`. For a core over TLS the shell listens on a free
+  core and for a Windows WSL core (via WSL localhost forwarding) it is
+  `http://localhost:<port>/`. For a core over TLS the shell listens on a free
   `127.0.0.1` port and tunnels each TCP connection through its own `/proxy` WebSocket
   ([02](02-protocol.md#remote-transport)), attached with the device token, which stays in
   the shell, and the ticket. For a core over SSH each TCP connection runs `ssh -T -o
@@ -194,7 +207,7 @@ override the defaults: `KUMIKIT_SOCKET` (the local address), `KUMIKIT_CORE_DATA_
 seeding), `KUMIKIT_CORE_INSTALL_DIR` (where the seed core is installed and run from),
 `KUMIKIT_LOCAL_IDLE_EXIT_MS` (idle-exit grace in milliseconds for the desktop-started
 local core, or `0`/`off` to disable), `KUMIKIT_SSH`
-(the `ssh` program), `KUMIKIT_CLIENT_SECRETS=file`, `KUMIKIT_DEFAULT_REGISTRY` (the
+(the `ssh` program), `KUMIKIT_WSL` (the `wsl` program), `KUMIKIT_CLIENT_SECRETS=file`, `KUMIKIT_DEFAULT_REGISTRY` (the
 default registry URL, also read by the core), and the app's
 resource directories `KUMIKIT_UI_DIR`, `KUMIKIT_BUNDLED_UI_PLUGINS` and
 `KUMIKIT_BUNDLED_CORE_PLUGINS`.
@@ -260,7 +273,7 @@ Svelte 5 with runes, TypeScript strict, Vite
 | Plugin manager | Overlay sheet covering most of the window (closes via its close button, Escape, or clicking outside) to discover, install, update and configure plugins on the client and on each core; agents are managed in Settings → Agents instead ([below](#agents)) |
 | Sidebar | One group per connection (label and status), with its workspaces and their threads (tree or active-threads view, each thread showing its agent provider icon and indicating live status via its title text color, worktree threads marked under their parent workspace, and spawned/side threads nested in a collapsible tree under their parent thread), quick per-workspace thread creation, thread menu by right-click or the row's `⋯` button (Rename, Archive, Delete), a collapsible filterable **Archived** section at the bottom (collapsed by default, preserving parent/sub-thread grouping in a collapsible tree, right-click or `⋯` Unarchive or Delete; when it scrolls, its scrollbar never covers the row buttons), kept current by the `workspace:<id>` topic, plus docked `sidebar.section` plugin panels |
 | Inspector dock | Resizable right-hand sidebar hosting `inspector.tab` plugin contributions for the active tab's core and workspace, with closable open tabs and a `+` icon menu that opens a plugin as a new tab or focuses its existing tab |
-| Cores view | Overlay sheet covering most of the window (closes via its close button, Escape, or clicking outside) that lists connections, adds a core by address and pairing code (showing the fingerprint before the code is sent) or by SSH destination, and removes one |
+| Cores view | Overlay sheet covering most of the window (closes via its close button, Escape, or clicking outside) that lists connections, adds a core by address and pairing code (showing the fingerprint before the code is sent), by SSH destination, or (on Windows only) directly in a WSL distribution, and removes one |
 | Notifications | Stacked toast notifications (at most five at once) with a close button and automatic dismissal after 5 seconds |
 
 The plugin manager is part of the UI kernel, not a plugin, so the user can always remove

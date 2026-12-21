@@ -23,6 +23,8 @@ import type {
 } from '@kumikit/ui-sdk';
 
 import { CommandRegistry, type WhenContext } from './commands/registry.svelte';
+
+declare const __KK_PLATFORM__: 'tauri' | 'relay' | 'browser' | undefined;
 import { CoreCommands, type CoreView } from './commands/core.svelte';
 import { ClientPlugins } from './plugins/client.svelte';
 import { CorePlugins } from './plugins/core.svelte';
@@ -356,35 +358,31 @@ export class Kernel {
     return c;
   }
 
-  /** Tracks which SSH connections already triggered an automatic sync attempt in this session. */
+  /** Tracks which SSH/WSL connections already triggered an automatic sync attempt in this session. */
   #sshAutoSynced = new Set<string>();
 
   async #maybeAutoSyncSsh(c: CoreConnection): Promise<void> {
-    if (c.kind !== 'ssh' || c.status !== 'mismatch') return;
+    if ((c.kind !== 'ssh' && c.kind !== 'wsl') || c.status !== 'mismatch') return;
     if (!this.settings.value.autoSyncSsh && !c.autoSync) return;
-    if (!this.platform.profiles.syncSsh || this.#sshAutoSynced.has(c.id)) return;
+    const sync = c.kind === 'wsl' ? this.platform.profiles.syncWsl : this.platform.profiles.syncSsh;
+    if (!sync || this.#sshAutoSynced.has(c.id)) return;
     this.#sshAutoSynced.add(c.id);
-    this.notify(`Installing matching Kumikit on ${c.label} over SSH…`, 'info');
+    this.notify(`Installing matching Kumikit on ${c.label}…`, 'info');
     try {
-      const res = await this.platform.profiles.syncSsh({ profile: c.id, ifIdle: true });
+      const res = await sync({ profile: c.id, ifIdle: true });
       this.notify(`Installed Kumikit ${res.installedVersion} on ${c.label}. Reconnecting…`, 'success');
       c.reconnectNow();
     } catch (e) {
-      this.notify(
-        `Cannot auto-sync ${c.label}: ${e instanceof Error ? e.message : String(e)}`,
-        'warning',
-      );
+      this.notify(`Cannot auto-sync ${c.label}: ${e instanceof Error ? e.message : String(e)}`, 'warning');
     }
   }
 
-  /** Updates an SSH profile's per-host auto-sync setting. */
+  /** Updates an SSH or WSL profile's per-core auto-sync setting. */
   async setCoreAutoSync(name: string, autoSync: boolean): Promise<boolean> {
-    if (!this.platform.profiles.updateSsh) return false;
     const c = this.connectionFor(name);
-    if (!c || c.kind !== 'ssh') return false;
-    const updated = await this.attempt('Cannot update SSH core setting', () =>
-      this.platform.profiles.updateSsh!({ name, autoSync }),
-    );
+    const update = c?.kind === 'wsl' ? this.platform.profiles.updateWsl : c?.kind === 'ssh' ? this.platform.profiles.updateSsh : undefined;
+    if (!c || !update) return false;
+    const updated = await this.attempt('Cannot update core setting', () => update({ name, autoSync }));
     if (!updated) return false;
     c.autoSync = updated.autoSync === true;
     return true;
@@ -2002,7 +2000,8 @@ export class Kernel {
       this.main = { kind: 'plugins' };
       await this.registries.checkUpdates();
     });
-    const browser = this.platform.browser;
+    const browser =
+      typeof __KK_PLATFORM__ === 'undefined' || __KK_PLATFORM__ === 'browser' ? this.platform.browser : undefined;
     if (browser) {
       c.register({ id: 'core.signOut', title: 'Sign out of this core' }, async () => {
         await this.attempt('Cannot sign out', () => browser.signOut());

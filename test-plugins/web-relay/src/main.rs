@@ -208,6 +208,7 @@ async fn main() -> Result<()> {
         profiles: Profiles::new(&client),
         secrets: TokenStore::for_platform(&client, true),
         ssh: PathBuf::from(kumikit_test_plugins::FAKE_SSH),
+        wsl: PathBuf::from(kumikit_test_plugins::FAKE_SSH),
         // Short, so a cut network is noticed in a second or two.
         keepalive: Keepalive {
             ping: std::time::Duration::from_millis(200),

@@ -24,12 +24,15 @@ use kumikit_shell::client_registry::{
 };
 use kumikit_shell::connections::{
     CommandError, Connections, Keepalive, PairRequest, Removed, SshRequest, SshUpdateRequest,
+    WslRequest, WslUpdateRequest,
 };
 use kumikit_shell::local::{self, LocalConnectGate, LocalCore};
 use kumikit_shell::profiles::{LOCAL, ProfileInfo, Profiles};
 use kumikit_shell::proxy::LocalProxies;
 use kumikit_shell::secrets::TokenStore;
-use kumikit_shell::ssh_install::{self, SshProbeResult, SshSyncResult, SshTargetRequest};
+use kumikit_shell::ssh_install::{
+    self, SshProbeResult, SshSyncResult, SshTargetRequest, WslTargetRequest,
+};
 use kumikit_shell::store::{Entry, Store};
 use kumikit_shell::updater::{
     AppUpdater, UpdateApplyRequest, UpdateApplyResult, UpdateCheckResult, UpdateDownloadResult,
@@ -214,6 +217,119 @@ fn profile_update_ssh(
     request: SshUpdateRequest,
 ) -> Result<ProfileInfo, CommandError> {
     shell.connections.update_ssh(request)
+}
+
+#[cfg(not(windows))]
+fn wsl_unsupported() -> CommandError {
+    CommandError::new(
+        "unsupported",
+        "WSL connections are only available on Windows",
+    )
+}
+
+/// Lists installed WSL distributions on Windows.
+#[tauri::command]
+async fn wsl_distros(shell: State<'_, Shell>) -> Result<Vec<String>, CommandError> {
+    #[cfg(windows)]
+    {
+        shell.connections.list_wsl_distros().await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = shell;
+        Err(wsl_unsupported())
+    }
+}
+
+/// Adds a core reached directly inside a WSL distribution on Windows.
+#[tauri::command]
+async fn profile_add_wsl(
+    shell: State<'_, Shell>,
+    request: WslRequest,
+) -> Result<ProfileInfo, CommandError> {
+    #[cfg(windows)]
+    {
+        shell.connections.add_wsl(request).await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (shell, request);
+        Err(wsl_unsupported())
+    }
+}
+
+/// Updates a WSL profile's auto-sync preference on Windows.
+#[tauri::command]
+fn profile_update_wsl(
+    shell: State<'_, Shell>,
+    request: WslUpdateRequest,
+) -> Result<ProfileInfo, CommandError> {
+    #[cfg(windows)]
+    {
+        shell.connections.update_wsl(request)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (shell, request);
+        Err(wsl_unsupported())
+    }
+}
+
+/// Inspects a WSL distribution's OS, architecture, and installed `kumikit` version on Windows.
+#[tauri::command]
+async fn wsl_probe(
+    shell: State<'_, Shell>,
+    request: WslTargetRequest,
+) -> Result<SshProbeResult, CommandError> {
+    #[cfg(windows)]
+    {
+        shell
+            .local_gate
+            .ensure_installed(&shell.local)
+            .await
+            .map_err(|e| CommandError::new("unavailable", e.to_string()))?;
+        ssh_install::probe_wsl(
+            &shell.local.core_bin,
+            &shell.connections.wsl,
+            &shell.connections.profiles,
+            &request,
+        )
+        .await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (shell, request);
+        Err(wsl_unsupported())
+    }
+}
+
+/// Installs the local core's version inside a WSL distribution on Windows.
+#[tauri::command]
+async fn wsl_sync(
+    shell: State<'_, Shell>,
+    request: WslTargetRequest,
+) -> Result<SshSyncResult, CommandError> {
+    #[cfg(windows)]
+    {
+        shell
+            .local_gate
+            .ensure_installed(&shell.local)
+            .await
+            .map_err(|e| CommandError::new("unavailable", e.to_string()))?;
+        ssh_install::sync_wsl(
+            &shell.local.core_bin,
+            &shell.connections.wsl,
+            &shell.connections.profiles,
+            &shell.client_dir,
+            &request,
+        )
+        .await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (shell, request);
+        Err(wsl_unsupported())
+    }
 }
 
 /// Inspects a remote SSH host's OS, architecture, and installed `kumikit` version.
@@ -1110,9 +1226,14 @@ fn main() {
         profile_pair,
         profile_add_ssh,
         profile_update_ssh,
+        profile_add_wsl,
+        profile_update_wsl,
         profile_remove,
         ssh_probe,
         ssh_sync,
+        wsl_distros,
+        wsl_probe,
+        wsl_sync,
         app_update_info,
         app_update_check,
         app_update_download,
@@ -1154,9 +1275,14 @@ fn main() {
         profile_pair,
         profile_add_ssh,
         profile_update_ssh,
+        profile_add_wsl,
+        profile_update_wsl,
         profile_remove,
         ssh_probe,
         ssh_sync,
+        wsl_distros,
+        wsl_probe,
+        wsl_sync,
         app_update_info,
         app_update_check,
         app_update_download,
@@ -1238,6 +1364,7 @@ fn main() {
                     env("KUMIKIT_CLIENT_SECRETS").as_deref() == Some("file"),
                 ),
                 ssh: kumikit_shell::ssh::program(env),
+                wsl: kumikit_shell::wsl::program(env),
                 keepalive: keepalive(),
                 device_name: local::host_name(),
             };

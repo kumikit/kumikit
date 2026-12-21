@@ -17,9 +17,10 @@ for clients in other languages.
 | Named pipe (`\\.\pipe\kumikit-<user>`) | Local client on Windows | Pipe ACL restricted to the user |
 | WebSocket over TLS (`wss://host:port/rpc`) | Remote clients, browsers | Device token from pairing (below) |
 | Stdio over SSH (`ssh <host> kumikit bridge`) | Remote clients without an open port | SSH; the core sees a local connection of the same user ([ADR 0017](../decisions/0017-shell-remote-profiles-and-ssh.md)) |
+| Stdio over WSL (`wsl.exe -d <distro> -- sh -c ...`) | Windows desktop connecting to a core in WSL | Local Windows/WSL user boundary; the core sees a local connection ([ADR 0055](../decisions/0055-windows-wsl-stdio-profiles.md)) |
 
 Every transport carries the same framing: one JSON-RPC 2.0 message per WebSocket text
-frame, or newline-delimited JSON on sockets, pipes and SSH's stdio. A message is at most 8 MiB; a
+frame, or newline-delimited JSON on sockets, pipes, SSH stdio and WSL stdio. A message is at most 8 MiB; a
 longer line gets an `invalid_request` error and the connection is closed. JSON-RPC batches (arrays) are not supported and get a
 single `-32600` error. A core listens only on the local socket unless it is started with
 `--listen` (below).
@@ -85,14 +86,22 @@ Decided in [ADR 0016](../decisions/0016-remote-transport-and-pairing.md).
   `POST /auth/logout`, which revokes the cookie's device. Both `POST`s need
   `Content-Type: application/json` and the core's own `Origin`.
 
-### Stdio over SSH
+### Stdio over SSH and WSL
 
 `kumikit bridge` connects to the local socket (or pipe) of the machine it runs on and
 copies newline-delimited messages between it and its stdin and stdout, with the 8 MiB
 limit. The bridge ends when either side does: the client closed stdin, or the core closed
 the connection (the client then sees stdout end). Clients run it through the system `ssh`
-for SSH cores, and directly for the core on their own machine; either way the core sees an
-ordinary local connection.
+for SSH cores, through `wsl.exe` on Windows for WSL cores ([ADR 0055](../decisions/0055-windows-wsl-stdio-profiles.md)),
+and directly for the core on their own machine; either way the core sees an ordinary local
+connection.
+
+#### Stdio over WSL
+
+On Windows, the desktop shell starts `wsl.exe -d <distro> -- sh -c <command>` without a
+console window (`WSL_UTF8=1`) and bridges newline-delimited JSON-RPC over its stdio to
+`kumikit bridge --start` inside the chosen Linux distribution. No `sshd`, SSH keys or
+open port is needed.
 
 #### Starting a core
 

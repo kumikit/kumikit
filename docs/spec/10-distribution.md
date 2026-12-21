@@ -393,18 +393,20 @@ All take `--socket` (and `devices` and `bridge` take `--data-dir`).
 
 ### Remote installation
 
-`kumikit remote` installs a core on another machine over the system `ssh`
+`kumikit remote` installs a core on another machine over the system `ssh` — or, with
+`--wsl`, directly into a Windows Subsystem for Linux distribution over `wsl.exe`
 ([ADR 0032](../decisions/0032-ssh-remote-core-sync.md),
-[ADR 0053](../decisions/0053-core-and-client-release-independently.md)). The desktop app's
+[ADR 0053](../decisions/0053-core-and-client-release-independently.md),
+[ADR 0055](../decisions/0055-windows-wsl-stdio-profiles.md)). The desktop app's
 **Cores** view runs the same commands through the local core's `kumikit`
 ([06](06-client.md#the-local-core)), so it installs that core's version.
 
-- `kumikit remote probe <destination> [--json]` runs one `uname -s`, `uname -m` and
-  `kumikit --version` over `ssh` and reports the host's OS, architecture, release target,
+- `kumikit remote probe [--wsl] <destination> [--json]` runs one `uname -s`, `uname -m` and
+  `kumikit --version` over `ssh` (or `wsl.exe`) and reports the host's OS, architecture, release target,
   the `kumikit` it found (on `PATH` or in `$HOME/.local/bin`) and its version, and a
   status: `match`, `missing`, `mismatch` (another version than this `kumikit`) or
   `unsupported` (no release for that platform).
-- `kumikit remote install <destination> [--version <v>] [--bridge-command <cmd>] [--force]
+- `kumikit remote install [--wsl] <destination> [--version <v>] [--bridge-command <cmd>] [--force]
   [--wait-idle] [--cache-dir <dir>] [--json]` installs this `kumikit`'s version (or
   `--version`). It downloads the release for the host's target **on this machine** and
   checks its signature and hash, as `kumikit update` does, so the host needs no internet

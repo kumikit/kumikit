@@ -158,9 +158,9 @@ export interface ProfileInfo {
   /** The connection id in addresses. */
   name: string;
   label: string;
-  /** `local` (this computer), `tls` (paired), `ssh`, or `core` (the core serving a browser). */
-  kind: 'local' | 'tls' | 'ssh' | 'core';
-  /** Present on SSH profiles: whether matching `kumikit` is synced automatically. */
+  /** `local` (this computer), `tls` (paired), `ssh`, `wsl` (Windows only), or `core` (the core serving a browser). */
+  kind: 'local' | 'tls' | 'ssh' | 'wsl' | 'core';
+  /** Present on SSH and WSL profiles: whether matching `kumikit` is synced automatically. */
   autoSync?: boolean;
 }
 
@@ -191,6 +191,26 @@ export interface SshUpdateRequest {
 export interface SshTargetRequest {
   profile?: string;
   destination?: string;
+  command?: string;
+  ifIdle?: boolean;
+}
+
+export interface WslRequest {
+  name: string;
+  label: string;
+  distro: string;
+  command?: string;
+  autoSync?: boolean;
+}
+
+export interface WslUpdateRequest {
+  name: string;
+  autoSync: boolean;
+}
+
+export interface WslTargetRequest {
+  profile?: string;
+  distro?: string;
   command?: string;
   ifIdle?: boolean;
 }
@@ -343,6 +363,12 @@ export interface Platform {
     updateSsh?(request: SshUpdateRequest): Promise<ProfileInfo>;
     probeSsh?(request: SshTargetRequest): Promise<SshProbeResult>;
     syncSsh?(request: SshTargetRequest): Promise<SshSyncResult>;
+    /** Windows only: direct stdio connections to cores running inside WSL distributions. */
+    listWslDistros?(): Promise<string[]>;
+    addWsl?(request: WslRequest): Promise<ProfileInfo>;
+    updateWsl?(request: WslUpdateRequest): Promise<ProfileInfo>;
+    probeWsl?(request: WslTargetRequest): Promise<SshProbeResult>;
+    syncWsl?(request: WslTargetRequest): Promise<SshSyncResult>;
     remove(name: string): Promise<Removed>;
   };
   /** A file's contents, picked with a file input (for uploads to a core). */
