@@ -36,47 +36,47 @@
     }
   },
   "desktop": {
-    "version": "0.3.0-nightly.20261221",
-    "tag": "desktop-v0.3.0-nightly.20261221",
-    "publishedAt": "2026-12-21T09:16:03.720726433Z",
-    "notesUrl": "https://github.com/kumikit/kumikit/releases/tag/desktop-v0.3.0-nightly.20261221",
+    "version": "0.3.0-nightly.20261221.1",
+    "tag": "desktop-v0.3.0-nightly.20261221.1",
+    "publishedAt": "2026-12-21T16:49:19.312633919Z",
+    "notesUrl": "https://github.com/kumikit/kumikit/releases/tag/desktop-v0.3.0-nightly.20261221.1",
     "protocol": "0.27",
-    "seedCore": "0.3.0-nightly.20261220",
+    "seedCore": "0.3.0-nightly.20261221",
     "assets": {
       "linux-x86_64-appimage": {
-        "url": "https://github.com/kumikit/kumikit/releases/download/desktop-v0.3.0-nightly.20261221/Kumikit-v0.3.0-nightly.20261221-x86_64.AppImage",
-        "sha256": "a7e3912e92005287d1521c6adb55154d27673416c477a2149fd4819b4f47643f",
-        "size": 93899256,
+        "url": "https://github.com/kumikit/kumikit/releases/download/desktop-v0.3.0-nightly.20261221.1/Kumikit-v0.3.0-nightly.20261221.1-x86_64.AppImage",
+        "sha256": "60692856335d69b53f17a823fa1a4e8d42bbfb529eb5518761eb469baf28e2f1",
+        "size": 93923832,
         "format": "appimage"
       },
       "linux-x86_64-deb": {
-        "url": "https://github.com/kumikit/kumikit/releases/download/desktop-v0.3.0-nightly.20261221/Kumikit-v0.3.0-nightly.20261221-x86_64.deb",
-        "sha256": "38e4fe973976c48bad3966362bd26b81238fbf0099b3e86c811238da2aced598",
-        "size": 11986664,
+        "url": "https://github.com/kumikit/kumikit/releases/download/desktop-v0.3.0-nightly.20261221.1/Kumikit-v0.3.0-nightly.20261221.1-x86_64.deb",
+        "sha256": "8864d1556a2897415edd9055d3bc05b865d88f257db37256882100449d643c49",
+        "size": 12007778,
         "format": "deb"
       },
       "linux-x86_64-rpm": {
-        "url": "https://github.com/kumikit/kumikit/releases/download/desktop-v0.3.0-nightly.20261221/Kumikit-v0.3.0-nightly.20261221-x86_64.rpm",
-        "sha256": "dce3396dcedb2543d02a8e970e0171914c3954b6a690c7179f62b9f7adad3210",
-        "size": 15575577,
+        "url": "https://github.com/kumikit/kumikit/releases/download/desktop-v0.3.0-nightly.20261221.1/Kumikit-v0.3.0-nightly.20261221.1-x86_64.rpm",
+        "sha256": "1925703a0de97ad8b44dce6cd8d6ee2ccb1f1b50497500d5636cdb1b9fd462d8",
+        "size": 15598595,
         "format": "rpm"
       },
       "macos-aarch64-app": {
-        "url": "https://github.com/kumikit/kumikit/releases/download/desktop-v0.3.0-nightly.20261221/Kumikit-v0.3.0-nightly.20261221-aarch64.app.tar.gz",
-        "sha256": "61b599b38142a05135d4a02f40c5bdd6343bb7ed1d27a8da2c07a201232a8a7b",
-        "size": 14089977,
+        "url": "https://github.com/kumikit/kumikit/releases/download/desktop-v0.3.0-nightly.20261221.1/Kumikit-v0.3.0-nightly.20261221.1-aarch64.app.tar.gz",
+        "sha256": "e07f980e5240341ca5c3c052ef83de73fa53086970fe069a244cf30c55abde12",
+        "size": 14114082,
         "format": "app.tar.gz"
       },
       "macos-aarch64-dmg": {
-        "url": "https://github.com/kumikit/kumikit/releases/download/desktop-v0.3.0-nightly.20261221/Kumikit-v0.3.0-nightly.20261221-aarch64.dmg",
-        "sha256": "11a0a84797619b12c213145866fea0cc110ec8a1cfc690d40e434d5101a6e20a",
-        "size": 14241184,
+        "url": "https://github.com/kumikit/kumikit/releases/download/desktop-v0.3.0-nightly.20261221.1/Kumikit-v0.3.0-nightly.20261221.1-aarch64.dmg",
+        "sha256": "01d685dce538ab7294cf9f999fff1b7eb124a9d52a2955af9c01fc4ff667edbf",
+        "size": 14265514,
         "format": "dmg"
       },
       "windows-x86_64-nsis": {
-        "url": "https://github.com/kumikit/kumikit/releases/download/desktop-v0.3.0-nightly.20261221/Kumikit-v0.3.0-nightly.20261221-x86_64-setup.exe",
-        "sha256": "21f3e1f93dc5424c8e818c6d9f8525f0efdf460249c64f8b9af102b37e0c9caf",
-        "size": 13843057,
+        "url": "https://github.com/kumikit/kumikit/releases/download/desktop-v0.3.0-nightly.20261221.1/Kumikit-v0.3.0-nightly.20261221.1-x86_64-setup.exe",
+        "sha256": "f796027d3c6228b8743a50afe28ed1bcbfd7e85458065a6fd568d1b27783d41a",
+        "size": 13864629,
         "format": "nsis"
       }
     }
