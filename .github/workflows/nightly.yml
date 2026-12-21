@@ -3,8 +3,9 @@ name: Nightly
 # Builds main once a day when its CI passed (ADR 0044), on two trains (ADR 0053): the core
 # as vX.Y.0-nightly.YYYYMMDD when its sources changed since the last core nightly, and the
 # desktop as desktop-vX.Y.0-nightly.YYYYMMDD when its sources changed since the last
-# desktop nightly. X.Y is the minor after that train's latest stable release. A desktop
-# nightly bundles the newest core nightly (built first when both change) as its seed core.
+# desktop nightly (appending .1, .2, … if a tag for that UTC day already exists). X.Y is
+# the minor after that train's latest stable release. A desktop nightly bundles the newest
+# core nightly (built first when both change) as its seed core.
 on:
   schedule:
     - cron: '17 2 * * *'
@@ -56,12 +57,23 @@ jobs:
           fi
 
           # The next nightly of a train: the minor after its latest stable release. The
-          # desktop had no train of its own before 0.2, so it starts from the core's.
+          # desktop had no train of its own before 0.2, so it starts from the core's. If a
+          # nightly was already tagged today, append .1, .2, … (valid semver, sorting after
+          # today's earlier tag and before tomorrow's).
           next() {
             stable=$(git tag --list "$1*" | grep -E "^$1[0-9]+\.[0-9]+\.[0-9]+\$" | sort -V | tail -n 1 || true)
             [ -n "$stable" ] || stable=$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
             v=${stable#"$1"}; v=${v#v}
-            echo "$1$(echo "$v" | cut -d. -f1).$(( $(echo "$v" | cut -d. -f2) + 1 )).0-nightly.$date"
+            base="$1$(echo "$v" | cut -d. -f1).$(( $(echo "$v" | cut -d. -f2) + 1 )).0-nightly.$date"
+            escaped=$(printf '%s' "$base" | sed 's/\./\\./g')
+            last_today=$(git tag --list "$base" "$base.*" | grep -E "^${escaped}(\.[0-9]+)?\$" | sort -V | tail -n 1 || true)
+            if [ -z "$last_today" ]; then
+              echo "$base"
+            elif [ "$last_today" = "$base" ]; then
+              echo "$base.1"
+            else
+              echo "$base.$(( ${last_today#"$base."} + 1 ))"
+            fi
           }
           # Whether a train needs a nightly today: forced, or its sources changed since its
           # last nightly (scripts/release-sources.sh).
